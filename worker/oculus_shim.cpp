@@ -228,6 +228,7 @@ OC_EXPORT char *oc_decl_text(void *unit, int32_t index, int32_t field) {
     case ClangDeclText_returns_kind: return fresh(decl->returns_kind);
     case ClangDeclText_enum_value: return fresh(decl->enum_value);
     case ClangDeclText_shape: return fresh(decl->shape);
+    case ClangDeclText_pos_macro: return fresh(decl->pos.macro);
     default: return fresh("");
     }
 }
@@ -334,6 +335,7 @@ OC_EXPORT char *oc_node_text(void *unit, int32_t index, int32_t field) {
     case ClangNodeText_role: return fresh(node->role);
     case ClangNodeText_before: return fresh(node->before);
     case ClangNodeText_shape: return fresh(node->shape);
+    case ClangNodeText_pos_macro: return fresh(node->pos.macro);
     default: return fresh("");
     }
 }

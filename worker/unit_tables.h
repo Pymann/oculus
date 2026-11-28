@@ -14,6 +14,7 @@
 
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ParentMapContext.h"
+#include "clang/AST/RecordLayout.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/Type.h"
@@ -71,6 +72,9 @@ struct SrcPos {
     Pos spelling;
     Pos expansion;
     bool from_macro = false;
+    // the user macro whose body spells it ("" when written in the source or a
+    // macro argument, or spelled in a system macro)
+    std::string macro;
 };
 
 struct Origin {
@@ -453,7 +457,19 @@ public:
         pos.from_macro = loc.isMacroID();
         pos.spelling = pos_of(sm_.getSpellingLoc(loc));
         pos.expansion = pos_of(sm_.getExpansionLoc(loc));
+        pos.macro = body_macro(loc);
         return pos;
+    }
+
+    // The user macro whose replacement list spells `loc`, through macro
+    // argument expansions; "" for a location written in the source or in a
+    // macro argument there, and for system macros.
+    std::string body_macro(SourceLocation loc) const {
+        while (loc.isMacroID() && sm_.isMacroArgExpansion(loc)) loc = sm_.getImmediateSpellingLoc(loc);
+        if (!loc.isMacroID()) return "";
+        SourceLocation spelled = sm_.getSpellingLoc(loc);
+        if (spelled.isInvalid() || sm_.isInSystemHeader(spelled) || sm_.isWrittenInScratchSpace(spelled)) return "";
+        return Lexer::getImmediateMacroName(loc, sm_, context_.getLangOpts()).str();
     }
 
     Origin origin_of(const Decl *decl) {
@@ -837,6 +853,7 @@ public:
         note_batch42_decl(decl);
         note_batch45_decl(decl);
         note_batch47_decl(decl);
+        note_batch49_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -2652,6 +2669,7 @@ public:
         finish_batch45();
         finish_batch47();
         finish_batch48();
+        finish_batch49();
         if (creates_threads_) {
             for (SourceLocation call : unsafe_calls_) add_ast_mark("unsafe_in_threads", call);
         }
@@ -4699,6 +4717,50 @@ public:
 
     // The type an argument points to as written (before the conversion to
     // void *), arrays reduced to their elements; null when unknown or void.
+    // An object type whose representation has padding on the target
+    // (OC-0428): gaps between or after the members of a structure, a union
+    // member smaller than the union, unused bits next to bit-fields, also in
+    // nested members and array elements. C++ classes with bases or virtual
+    // functions, incomplete types and dependent types count as without.
+    bool has_padding(QualType type, uint64_t limit, int depth) const {
+        if (depth > 8 || type.isNull() || type->isDependentType() || type->isIncompleteType()) return false;
+        if (const auto *array = context_.getAsConstantArrayType(type)) return has_padding(array->getElementType(), limit, depth + 1);
+        const auto *tag = type->getAs<RecordType>();
+        if (tag == nullptr) return false;
+        const RecordDecl *record = tag->getDecl()->getDefinition();
+        if (record == nullptr || record->isInvalidDecl()) return false;
+        if (const auto *cxx = dyn_cast<CXXRecordDecl>(record)) {
+            if (cxx->getNumBases() > 0 || cxx->isDynamicClass()) return false;
+        }
+        const ASTRecordLayout &layout = context_.getASTRecordLayout(record);
+        uint64_t size = static_cast<uint64_t>(context_.toBits(layout.getSize()));
+        uint64_t expected = 0;
+        for (const FieldDecl *field : record->fields()) {
+            QualType member = field->getType();
+            if (member->isIncompleteArrayType()) break;
+            if (member->isIncompleteType() || member->isDependentType()) return false;
+            uint64_t offset = layout.getFieldOffset(field->getFieldIndex());
+            uint64_t width = context_.getTypeSize(member);
+            if (field->isBitField()) {
+                if (field->getBitWidth()->isValueDependent()) return false;
+#if CLANG_VERSION_MAJOR >= 20
+                width = field->getBitWidthValue();
+#else
+                width = field->getBitWidthValue(context_);
+#endif
+            }
+            if (offset >= limit) break;
+            if (record->isUnion()) {
+                if (width != size && width < limit) return true;
+            } else if (offset != expected) {
+                return true;
+            }
+            if (!field->isBitField() && has_padding(member, limit - offset, depth + 1)) return true;
+            if (!record->isUnion()) expected = offset + width;
+        }
+        return record->isUnion() ? false : (expected != size && expected < limit);
+    }
+
     QualType written_pointee(const Expr *arg) const {
         QualType type = arg->IgnoreParenImpCasts()->getType();
         QualType target;
@@ -4786,7 +4848,23 @@ public:
                 add_ast_mark("incompatible_copy", call->getArg(1)->getBeginLoc());
             }
         }
-        if (name == "memcmp" && count == 3 && !lang.CPlusPlus) {
+        bool padded = false;
+        if (name == "memcmp" && count == 3) {
+            // only the bytes the size argument covers, when it is a constant
+            uint64_t limit = UINT64_MAX;
+            Expr::EvalResult bytes;
+            if (!call->getArg(2)->isValueDependent() && call->getArg(2)->EvaluateAsInt(bytes, context_)) {
+                limit = bytes.Val.getInt().getZExtValue() * context_.getCharWidth();
+            }
+            for (unsigned at = 0; at < 2 && !padded; ++at) {
+                QualType target = written_pointee(call->getArg(at));
+                if (!target.isNull() && has_padding(target, limit, 0)) {
+                    add_ast_mark("padding_memcmp", call->getArg(at)->getBeginLoc());
+                    padded = true;
+                }
+            }
+        }
+        if (name == "memcmp" && count == 3 && !lang.CPlusPlus && !padded) {
             for (unsigned at = 0; at < 2; ++at) {
                 QualType target = written_pointee(call->getArg(at));
                 bool fits = target.isNull() || target->isIntegerType() || target->isPointerType() || target->isBooleanType() || target->isEnumeralType();
@@ -5563,6 +5641,8 @@ public:
     // Batch 48 unit facts: read_write_same_file (a fopen of a literal name
     // for one direction after a fopen of the same name for the other, in one
     // function, with no fclose or freopen in between).
+    std::map<std::string, std::vector<const NamedDecl *>> named_entities_;
+
     void finish_batch48() {
         std::sort(file_events_.begin(), file_events_.end(), [](const FileEvent &left, const FileEvent &right) { return left.offset < right.offset; });
         for (size_t at = 0; at < file_events_.size(); ++at) {
@@ -5575,6 +5655,66 @@ public:
                 if (earlier.path == open.path && earlier.direction != open.direction) {
                     add_ast_mark("read_write_same_file", open.call->getBeginLoc());
                     break;
+                }
+            }
+        }
+    }
+
+    // Batch 49 declaration facts (C): the user's named entities by name, for
+    // typedef names and tags used for another entity in the unit (OC-0035,
+    // OC-0036; other units in phase 2).
+    void note_batch49_decl(const Decl *decl) {
+        if (context_.getLangOpts().CPlusPlus || decl->isImplicit() || !user_location(sm_, decl->getLocation())) return;
+        const auto *named = dyn_cast<NamedDecl>(decl);
+        if (named == nullptr || !named->getDeclName().isIdentifier() || named->getName().empty()) return;
+        bool entity = isa<TagDecl>(decl) || isa<TypedefNameDecl>(decl) || isa<VarDecl>(decl) || isa<FieldDecl>(decl) ||
+                      isa<FunctionDecl>(decl) || isa<EnumConstantDecl>(decl) || isa<LabelDecl>(decl);
+        if (entity) named_entities_[named->getName().str()].push_back(named);
+    }
+
+    // The tag a typedef names directly (typedef struct name name;).
+    static const TagDecl *typedef_tag(const TypedefNameDecl *alias) {
+        const auto *tag = alias->getUnderlyingType()->getAs<TagType>();
+        return tag != nullptr ? tag->getDecl()->getCanonicalDecl() : nullptr;
+    }
+
+    // Two declarations of one name that are the same entity for OC-0035 and
+    // OC-0036: one tag, a typedef of that tag, or the same typedef repeated
+    // at file scope.
+    bool same_entity(const NamedDecl *left, const NamedDecl *right) const {
+        const auto *left_tag = dyn_cast<TagDecl>(left);
+        const auto *right_tag = dyn_cast<TagDecl>(right);
+        const auto *left_alias = dyn_cast<TypedefNameDecl>(left);
+        const auto *right_alias = dyn_cast<TypedefNameDecl>(right);
+        if (left_tag != nullptr && right_tag != nullptr) return left_tag->getCanonicalDecl() == right_tag->getCanonicalDecl();
+        if (left_tag != nullptr && right_alias != nullptr) return typedef_tag(right_alias) == left_tag->getCanonicalDecl();
+        if (left_alias != nullptr && right_tag != nullptr) return typedef_tag(left_alias) == right_tag->getCanonicalDecl();
+        if (left_alias != nullptr && right_alias != nullptr) {
+            return left_alias->getDeclContext()->isFileContext() && right_alias->getDeclContext()->isFileContext() &&
+                   context_.hasSameType(left_alias->getUnderlyingType(), right_alias->getUnderlyingType());
+        }
+        return false;
+    }
+
+    void finish_batch49() {
+        for (const auto &entry : named_entities_) {
+            const std::vector<const NamedDecl *> &decls = entry.second;
+            bool any = false;
+            for (const NamedDecl *decl : decls) any = any || isa<TagDecl>(decl) || isa<TypedefNameDecl>(decl);
+            if (!any) continue;
+            for (size_t at = 0; at < decls.size(); ++at) {
+                for (size_t other = at + 1; other < decls.size(); ++other) {
+                    const NamedDecl *first = decls[at];
+                    const NamedDecl *second = decls[other];
+                    bool special = isa<TagDecl>(first) || isa<TypedefNameDecl>(first) || isa<TagDecl>(second) || isa<TypedefNameDecl>(second);
+                    if (!special || same_entity(first, second)) continue;
+                    if (sm_.isBeforeInTranslationUnit(second->getLocation(), first->getLocation())) std::swap(first, second);
+                    // The finding goes to the entity that is not the typedef
+                    // (tag), or to the later one when both are.
+                    const NamedDecl *alias = isa<TypedefNameDecl>(first) ? first : (isa<TypedefNameDecl>(second) ? second : nullptr);
+                    const NamedDecl *tag = isa<TagDecl>(first) ? first : (isa<TagDecl>(second) ? second : nullptr);
+                    if (alias != nullptr) add_ast_mark("typedef_name_reused", (alias == second && !isa<TypedefNameDecl>(first)) ? first->getLocation() : second->getLocation());
+                    if (tag != nullptr) add_ast_mark("tag_name_reused", (tag == second && !isa<TagDecl>(first)) ? first->getLocation() : second->getLocation());
                 }
             }
         }

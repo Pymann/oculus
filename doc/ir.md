@@ -39,12 +39,14 @@ checker reports wrongly. Section 9 checks the format against representative rule
 ```
 Loc      { file: FileId, line: u32, col: u32 }        # 1-based, col in bytes
 Range    { begin: Loc, end: Loc }                      # end is exclusive
-SrcPos   { spelling: Range, expansion: Range, macro: MacroExpId? }
+SrcPos   { spelling: Range, expansion: Range, macro: string }
 ```
 
 - `spelling` is where the characters are written; `expansion` is where the code
   takes effect (the macro call site). For code not produced by a macro both are equal
-  and `macro` is empty.
+  and `macro` is empty. `macro` names the user macro whose replacement list spells
+  the position (looking through macro arguments); it is empty for code written in
+  the source or in a macro argument there, and for system macros.
 - Findings use the position a rule chooses, by default `expansion.begin`. The
   catalogue tests (`expected.txt`, `file:line:col`) are compared against it.
 
@@ -239,10 +241,13 @@ Two facts every structural rule needs (built: `src/ir/nodes.aiml`):
   skipped an `#if` branch inside it. The node shows one configuration of the build;
   another one may have more `case` labels, a `default`, an `else` or the `goto` of
   a label. Rules about the shape of such a statement do not judge it.
-- A node written in a macro body is reported at its spelling (the `#define`), once,
-  not at every expansion (`written_pos` in `src/rules/rule_kit.aiml`). A binary
-  operator whose operator token is in the macro body and whose operands are macro
-  arguments sits at the operator.
+- A node or declaration written in a macro body is reported at every use of the
+  macro (its expansion), and the message ends with `(via macro NAME)`
+  (`src_finding` in `src/rules/rule_kit.aiml`): what the code does depends on where
+  it is expanded. Rules about how characters are written report at the spelling
+  (the `#define`), once: OC-0042, OC-0043, OC-0044, OC-0328, OC-0109, OC-0258, OC-0229 and OC-0234
+  (`written_pos`). A binary operator whose operator token is in the macro body and
+  whose operands are macro arguments sits at the operator.
 
 Expressions add:
 
@@ -877,7 +882,17 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   all 0 or powers of two and that have more than two are taken as flags)
   and `read_write_same_file` (a fopen of a literal name for reading after
   one for writing or the other way round, modes without `+`, in one
-  function with no fclose or freopen in between).  IrDecl shape `unused_static` (C): a static object of
+  function with no fclose or freopen in between).  Batch 49 marks:
+  `padding_memcmp` (a memcmp argument that points to a structure or union with
+  padding on the target: gaps between or after members, a union member smaller
+  than the union, unused bits beside bit-fields, also in nested members and
+  array elements; C++ classes with bases or virtual functions are left out;
+  OC-0202's `memcmp_type` is then not set for the call), and in C
+  `typedef_name_reused` and `tag_name_reused` (a user declaration of an object,
+  function, member, enumerator, label, tag or typedef with the name of a
+  typedef or tag of the unit that is not the same entity: `typedef struct name
+  name;` and a typedef repeated at file scope with the same type are; the mark
+  goes to the other entity, or to the later of two typedefs or tags).  IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
   Literals in skipped code and on `#include`,

@@ -51,5 +51,5 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^(CXXThrowExpr)$", rec.kind] }, 0] }, { eq: [rec.child_count, 0] }, { eq: [{ call: [inside_handler, info, rec.uid] }, false] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 305, "throw; outside a catch handler calls std::terminate when no exception is being handled"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 305, "throw; outside a catch handler calls std::terminate when no exception is being handled"] }]
                   - set: [idx, { "+": [idx, 1] }]

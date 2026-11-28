@@ -138,6 +138,7 @@
 - import: "src/rules/library_buffers.aiml"
 - import: "src/rules/variadic_lists.aiml"
 - import: "src/rules/constant_values.aiml"
+- import: "src/rules/name_reuse.aiml"
 
 - class:
     name: RuleRegistry
@@ -801,6 +802,12 @@
             - call: [<.rules.push, r0261]
             - decl: [r0174, ptr<Rule>, { new: SameFileStreamsRule }]
             - call: [<.rules.push, r0174]
+            - decl: [r0035, ptr<Rule>, { new: TypedefNameRule }]
+            - call: [<.rules.push, r0035]
+            - decl: [r0036, ptr<Rule>, { new: TagNameRule }]
+            - call: [<.rules.push, r0036]
+            - decl: [r0428, ptr<Rule>, { new: PaddingCompareRule }]
+            - call: [<.rules.push, r0428]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

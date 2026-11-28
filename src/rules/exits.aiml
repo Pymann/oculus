@@ -129,7 +129,7 @@
                   - decl: [hit, ref<IrNode>, { at: [info.nodes, { at: [hits, idx] }] }]
                   - decl: [first, ref<IrNode>, { at: [info.nodes, { at: [hits, { "+": [idx, 1] }] }] }]
                   - decl: [line, i32, first.pos.expansion.line]
-                  - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, hit.pos] }, 107, "this loop is already left by the break or goto in line ${line}; leave a loop at most once besides its condition"] }]
+                  - call: [out.push, { call: [src_finding, unit, hit.pos, 107, "this loop is already left by the break or goto in line ${line}; leave a loop at most once besides its condition"] }]
                   - set: [idx, { "+": [idx, 2] }]
 
 # A return that is the last statement of its function or lambda body (also after
@@ -195,5 +195,5 @@
                         - if:
                             condition: { eq: [{ call: [final_return, info, last_child, idx] }, false] }
                             then:
-                              - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 108, "this return leaves the function before its end; keep a single return as the last statement"] }]
+                              - call: [out.push, { call: [src_finding, unit, rec.pos, 108, "this return leaves the function before its end; keep a single return as the last statement"] }]
                   - set: [idx, { "+": [idx, 1] }]

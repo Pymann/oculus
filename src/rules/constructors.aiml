@@ -73,7 +73,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_decl, rec] }, { call: [converting_constructor, info, firsts, rec] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 287, "this constructor converts implicitly from a fundamental type; declare it explicit"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 287, "this constructor converts implicitly from a fundamental type; declare it explicit"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 # A constructor that takes a std::initializer_list as its first parameter (and can

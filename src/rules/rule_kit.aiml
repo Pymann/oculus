@@ -133,6 +133,17 @@
       - if: { condition: { "&&": [pos.from_macro, { gte: [pos.spelling.file_uid, 0] }] }, then: [{ return: pos.spelling }] }
       - return: pos.expansion
 
+# A finding at a source position. Code spelled in the body of a user macro is
+# reported where the macro is used, once per use, and the message names the
+# macro; code written in the source or in a macro argument where it is written.
+- def:
+    name: src_finding
+    args: [[unit, IrUnit], [pos, IrSrcPos], [rule_id, i32], [message, string]]
+    return: Finding
+    body:
+      - if: { condition: { gt: [pos.macro.len, 0] }, then: [{ return: { call: [pos_finding, unit, pos.expansion, rule_id, "${message} (via macro ${pos.macro})"] } }] }
+      - return: { call: [pos_finding, unit, { call: [written_pos, pos] }, rule_id, message] }
+
 # A header by its name.  Files included under other names (.inc, .def, .x ...) are
 # data or X-macro files that are meant to be included more than once.
 - def:
@@ -180,7 +191,7 @@
             - if:
                 condition: { "&&": [{ call: [user_node, node] }, { gte: [{ call: [regex.search, pattern, node.shape] }, 0] }] }
                 then:
-                  - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, node.pos] }, rule_id, message] }]
+                  - call: [out.push, { call: [src_finding, unit, node.pos, rule_id, message] }]
             - set: [idx, { "+": [idx, 1] }]
 
 # Reports every user declaration whose IrDecl.shape lists `shape`, at its name.

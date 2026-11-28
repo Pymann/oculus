@@ -93,7 +93,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { call: [thrown_operand, info, rec] }, { call: [pointer_like, info, rec.type_uid] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 301, "a pointer is thrown; throw an object of class type and catch it by reference"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 301, "a pointer is thrown; throw an object of class type and catch it by reference"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:

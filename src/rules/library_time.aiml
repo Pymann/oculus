@@ -31,7 +31,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { call: [library_function, info, rec, "^(bsearch|qsort)$", "^$"] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 170, { call: [library_message, info, rec, "its behaviour with an inconsistent comparison is undefined"] }] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 170, { call: [library_message, info, rec, "its behaviour with an inconsistent comparison is undefined"] }] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -58,5 +58,5 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { call: [library_function, info, rec, "^(time|clock|difftime|mktime|asctime|ctime|gmtime|localtime|strftime|timespec_get|timespec_getres|asctime_r|ctime_r|gmtime_r|localtime_r|timegm)$", "^$"] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 171, { call: [library_message, info, rec, "the time functions depend on the environment, several are not thread-safe"] }] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 171, { call: [library_message, info, rec, "the time functions depend on the environment, several are not thread-safe"] }] }]
                   - set: [idx, { "+": [idx, 1] }]

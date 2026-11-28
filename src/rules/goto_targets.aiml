@@ -123,7 +123,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^GotoStmt$", rec.kind] }, 0] }, { call: [jumps_back, info, labels, rec] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 105, "goto '${rec.detail}' jumps backward; write the loop as a loop"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 105, "goto '${rec.detail}' jumps backward; write the loop as a loop"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -151,7 +151,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^GotoStmt$", rec.kind] }, 0] }, { call: [jumps_inside, info, labels, rec] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 106, "goto '${rec.detail}' jumps into a block that does not enclose it"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 106, "goto '${rec.detail}' jumps into a block that does not enclose it"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -178,5 +178,5 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^(CaseStmt|DefaultStmt)$", rec.kind] }, 0] }, { call: [misplaced_label, info, rec] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 112, "this label is nested inside another statement of its switch; put it directly in the switch body"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 112, "this label is nested inside another statement of its switch; put it directly in the switch body"] }]
                   - set: [idx, { "+": [idx, 1] }]

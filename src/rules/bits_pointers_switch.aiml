@@ -179,5 +179,5 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { call: [switch_condition, info, rec] }, { call: [essentially_boolean, info, rec] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 117, "the switch is controlled by a Boolean expression; use if and else"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 117, "the switch is controlled by a Boolean expression; use if and else"] }]
                   - set: [idx, { "+": [idx, 1] }]

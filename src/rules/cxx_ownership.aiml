@@ -154,7 +154,7 @@
                         - if:
                             condition: { gt: [why.len, 0] }
                             then:
-                              - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 366, why] }]
+                              - call: [out.push, { call: [src_finding, unit, rec.pos, 366, why] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -181,5 +181,5 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^RawSmartPointer$", rec.kind] }, 0] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 371, "a smart pointer takes ownership of a raw pointer here; use std::make_shared or std::make_unique"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 371, "a smart pointer takes ownership of a raw pointer here; use std::make_shared or std::make_unique"] }]
                   - set: [idx, { "+": [idx, 1] }]

@@ -60,7 +60,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { call: [library_function, info, rec, "^(printf|fprintf|sprintf|snprintf|vprintf|vfprintf|vsprintf|vsnprintf|scanf|fscanf|sscanf|vscanf|vfscanf|vsscanf|fopen|freopen|fclose|fflush|setbuf|setvbuf|fread|fwrite|fgetc|getc|getchar|fgets|gets|fputc|putc|putchar|fputs|puts|ungetc|fseek|ftell|rewind|fgetpos|fsetpos|clearerr|feof|ferror|perror|remove|rename|tmpfile|tmpnam)$", "^(printf|fprintf|sprintf|snprintf|vprintf|vfprintf|vsprintf|vsnprintf|scanf|fscanf|sscanf|vscanf|vfscanf|vsscanf|fopen|freopen|fclose|fflush|setbuf|setvbuf|fread|fwrite|fgetc|getc|getchar|fgets|gets|fputc|putc|putchar|fputs|puts|ungetc|fseek|ftell|rewind|fgetpos|fsetpos|clearerr|feof|ferror|perror|remove|rename|tmpfile|tmpnam)$"] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 167, { call: [library_message, info, rec, "the input/output functions of stdio.h are not used; use the project's I/O layer"] }] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 167, { call: [library_message, info, rec, "the input/output functions of stdio.h are not used; use the project's I/O layer"] }] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 # A type that is va_list, through its typedefs.
@@ -104,5 +104,5 @@
                   - if:
                       condition: { "&&": [{ call: [user_decl, rec] }, { eq: [{ call: [regex.search, "^(Var|ParmVar|Field)$", rec.kind] }, 0] }, { call: [va_list_type, info, rec.type_uid] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 120, "${rec.name} is a va_list; stdarg.h is not used, pass the arguments with their types"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 120, "${rec.name} is a va_list; stdarg.h is not used, pass the arguments with their types"] }]
                   - set: [idx, { "+": [idx, 1] }]

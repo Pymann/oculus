@@ -387,3 +387,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0261**: constants only; flag enums are recognised by their values
   until a configuration key marks them.
 - **OC-0174**: literal file names within one function.
+- **OC-0035** and **OC-0036**: C only, within one unit (other units in
+  phase 2). In C++ every class may declare its own `value_type` or `iterator`,
+  and tags of one name in different namespaces are common; whether those count
+  is still to be decided before the rules run on C++.
+- **OC-0428**: C++ classes with base classes or virtual functions are not
+  judged (their layout holds more than the members).

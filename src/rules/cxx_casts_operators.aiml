@@ -105,7 +105,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { call: [c_style_cast, info, rec] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 254, "this is a C-style or functional cast; use static_cast, const_cast or reinterpret_cast"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 254, "this is a C-style or functional cast; use static_cast, const_cast or reinterpret_cast"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -133,7 +133,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [compared.get, "${rec.uid}", 0] }, 1] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 257, "floating-point values are compared with == or !=; compare with a tolerance"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 257, "floating-point values are compared with == or !=; compare with a tolerance"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:

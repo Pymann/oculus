@@ -16,6 +16,9 @@
       - [spelling, IrPos]
       - [expansion, IrPos]
       - [from_macro, bool, false]
+      # the user macro whose body spells it; "" when written in the source, in a
+      # macro argument or in a system macro
+      - [macro, string, ""]
 
 # Where an entity comes from.  Rules filter on these flags instead of guessing from
 # text; most false positives come from code the user did not write in that place.

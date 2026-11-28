@@ -107,6 +107,7 @@
       - returns_kind
       - enum_value
       - shape
+      - pos_macro
 
 - enum:
     name: ClangDeclNum
@@ -186,6 +187,7 @@
       - role
       - before
       - shape
+      - pos_macro
 
 - enum:
     name: ClangNodeNum

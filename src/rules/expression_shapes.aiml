@@ -69,7 +69,7 @@
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^UnaryExprOrTypeTraitExpr$", rec.kind] }, 0] }, rec.side_effect] }
                       then:
                         - decl: [operand, ref<IrNode>, { at: [info.nodes, { call: [bare_operand, info, idx] }] }]
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, operand.pos] }, 99, "this operand has a side effect, but it is not evaluated; do the side effect in a statement of its own"] }]
+                        - call: [out.push, { call: [src_finding, unit, operand.pos, 99, "this operand has a side effect, but it is not evaluated; do the side effect in a statement of its own"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -106,7 +106,7 @@
                                   then:
                                     - decl: [outer, i32, { call: [paren_wrapper, info, idx] }]
                                     - decl: [shown, ref<IrNode>, { at: [info.nodes, outer] }]
-                                    - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, shown.pos] }, 133, "arithmetic with ${rec.detail} on a pointer; index the array instead"] }]
+                                    - call: [out.push, { call: [src_finding, unit, shown.pos, 133, "arithmetic with ${rec.detail} on a pointer; index the array instead"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -137,5 +137,5 @@
                         - if:
                             condition: { gt: [calls, 1] }
                             then:
-                              - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 345, "the range expression calls ${calls} functions; store the range in a variable first"] }]
+                              - call: [out.push, { call: [src_finding, unit, rec.pos, 345, "the range expression calls ${calls} functions; store the range in a variable first"] }]
                   - set: [idx, { "+": [idx, 1] }]

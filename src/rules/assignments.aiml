@@ -75,7 +75,7 @@
                             condition: { gte: [used, 0] }
                             then:
                               - decl: [user, ref<IrNode>, { at: [info.nodes, used] }]
-                              - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, user.pos] }, 97, "the value of this assignment is used further; assign in a statement of its own"] }]
+                              - call: [out.push, { call: [src_finding, unit, user.pos, 97, "the value of this assignment is used further; assign in a statement of its own"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 # The parameter that the first operand of node `node_uid` names, through
@@ -136,5 +136,5 @@
                             then:
                               - decl: [target, ref<IrNode>, { at: [info.nodes, operand] }]
                               - decl: [param, ref<IrDecl>, { at: [info.decls, target.ref_uid] }]
-                              - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, target.pos] }, 127, "parameter '${param.name}' is modified; copy it into a local variable instead"] }]
+                              - call: [out.push, { call: [src_finding, unit, target.pos, 127, "parameter '${param.name}' is modified; copy it into a local variable instead"] }]
                   - set: [idx, { "+": [idx, 1] }]

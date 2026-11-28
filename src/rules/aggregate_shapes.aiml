@@ -68,5 +68,5 @@
                   - if:
                       condition: { "&&": [{ call: [user_decl, rec] }, { gte: [{ call: [regex.search, "(^|,)qualified_function(,|$)", rec.shape] }, 0] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 196, "a qualifier on a function type named by a typedef has undefined behaviour; leave it out"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 196, "a qualifier on a function type named by a typedef has undefined behaviour; leave it out"] }]
                   - set: [idx, { "+": [idx, 1] }]

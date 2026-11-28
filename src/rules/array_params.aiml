@@ -85,5 +85,5 @@
                               - if:
                                   condition: { "&&": [{ eq: [{ call: [regex.search, "^ParmVar$", param.kind] }, 0] }, param.array_param] }
                                   then:
-                                    - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 190, "sizeof is applied to parameter '${param.name}', which is declared as an array but is a pointer; this gives the size of the pointer"] }]
+                                    - call: [out.push, { call: [src_finding, unit, rec.pos, 190, "sizeof is applied to parameter '${param.name}', which is declared as an array but is a pointer; this gives the size of the pointer"] }]
                   - set: [idx, { "+": [idx, 1] }]

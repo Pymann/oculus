@@ -145,7 +145,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^(GCCAsmStmt|MSAsmStmt)$", rec.kind] }, 0] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 350, "inline assembly is used; put assembly into its own source file"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 350, "inline assembly is used; put assembly into its own source file"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:

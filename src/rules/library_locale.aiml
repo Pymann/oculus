@@ -80,5 +80,5 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { "||": [{ call: [setlocale_change, info, literals, rec] }, { call: [global_locale, info, rec] }] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 374, "the global locale is changed here, for every thread and library call; pass a locale object to the code that needs it"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 374, "the global locale is changed here, for every thread and library call; pass a locale object to the code that needs it"] }]
                   - set: [idx, { "+": [idx, 1] }]

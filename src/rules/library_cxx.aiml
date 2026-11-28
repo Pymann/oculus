@@ -44,7 +44,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { call: [cxx_only_call, info, rec] }, { call: [library_function, info, rec, "^(str(cpy|ncpy|cat|ncat|cmp|ncmp|coll|xfrm|len|chr|rchr|spn|cspn|pbrk|str|tok|error|tol|toll|toul|toull|tof|tod|told|toimax|toumax)|wcs[a-z]*|wcstoimax|wcstoumax)$", "^$"] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 364, { call: [library_message, info, rec, "use std::string, std::string_view or std::from_chars"] }] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 364, { call: [library_message, info, rec, "use std::string, std::string_view or std::from_chars"] }] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -71,7 +71,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { call: [cxx_only_call, info, rec] }, { call: [library_function, info, rec, "^(is(alnum|alpha|blank|cntrl|digit|graph|lower|print|punct|space|upper|xdigit)|to(lower|upper)|isw(alnum|alpha|blank|cntrl|digit|graph|lower|print|punct|space|upper|xdigit|ctype)|tow(lower|upper|ctrans)|wctype|wctrans)$", "^$"] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 372, { call: [library_message, info, rec, "its argument rules are easy to break and it depends on the locale"] }] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 372, { call: [library_message, info, rec, "its argument rules are easy to break and it depends on the locale"] }] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -98,5 +98,5 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { call: [cxx_only_call, info, rec] }, { call: [library_function, info, rec, "^(memcpy|memmove|memcmp)$", "^$"] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 373, { call: [library_message, info, rec, "it ignores object semantics; use assignment, std::copy, std::equal or std::bit_cast"] }] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 373, { call: [library_message, info, rec, "it ignores object semantics; use assignment, std::copy, std::equal or std::bit_cast"] }] }]
                   - set: [idx, { "+": [idx, 1] }]

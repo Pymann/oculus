@@ -70,7 +70,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^(BinaryOperator)$", rec.kind] }, 0] }, { eq: [{ call: [regex.search, "^(,)$", rec.detail] }, 0] }, { eq: [{ call: [inner_comma, info, rec] }, false] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 92, "the comma operator is used; write the expressions as separate statements"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 92, "the comma operator is used; write the expressions as separate statements"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -97,7 +97,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^(CXXReinterpretCastExpr)$", rec.kind] }, 0] }, { eq: [rec.is_dependent, false] }, { eq: [{ call: [is_byte_pointer, info, rec.type_uid] }, false] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 340, "reinterpret_cast is used; it reinterprets bits without any check"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 340, "reinterpret_cast is used; it reinterprets bits without any check"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -124,6 +124,6 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^(UnaryOperator)$", rec.kind] }, 0] }, { eq: [{ call: [regex.search, "^(\\+)$", rec.detail] }, 0] }, { eq: [rec.is_dependent, false] }, { eq: [{ call: [is_pointer_type, info, rec.type_uid] }, false] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 343, "the built-in unary + is used; it only promotes its operand (a typo for += or ++?)"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 343, "the built-in unary + is used; it only promotes its operand (a typo for += or ++?)"] }]
                   - set: [idx, { "+": [idx, 1] }]
 

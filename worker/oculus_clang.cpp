@@ -95,6 +95,7 @@ void write_document(llvm::raw_ostream &stream, const UnitResult &unit) {
                         write_pos(out, "spelling", decl.pos.spelling);
                         write_pos(out, "expansion", decl.pos.expansion);
                         out.attribute("from_macro", decl.pos.from_macro);
+                        out.attribute("macro", decl.pos.macro);
                     });
                     write_pos(out, "name_pos", decl.name_pos);
                     out.attributeObject("origin", [&] {
@@ -193,6 +194,7 @@ void write_document(llvm::raw_ostream &stream, const UnitResult &unit) {
                         write_pos(out, "spelling", node.pos.spelling);
                         write_pos(out, "expansion", node.pos.expansion);
                         out.attribute("from_macro", node.pos.from_macro);
+                        out.attribute("macro", node.pos.macro);
                     });
                     out.attribute("in_system_header", node.in_system_header);
                     out.attribute("from_macro", node.from_macro);

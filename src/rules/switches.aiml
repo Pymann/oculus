@@ -80,7 +80,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^(SwitchStmt)$", rec.kind] }, 0] }, { neq: [{ call: [regex.search, "^default$", rec.detail] }, 0] }, { eq: [rec.has_skipped_code, false] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 114, "switch has no default label"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 114, "switch has no default label"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -107,7 +107,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^(SwitchStmt)$", rec.kind] }, 0] }, { call: [too_few_clauses, rec] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 116, "switch has fewer than two clauses or no case label; use if"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 116, "switch has fewer than two clauses or no case label; use if"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -134,6 +134,6 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^(DefaultStmt)$", rec.kind] }, 0] }, { call: [default_misplaced, info, rec, info.language] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 115, { call: [default_message, info.language] }] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 115, { call: [default_message, info.language] }] }]
                   - set: [idx, { "+": [idx, 1] }]
 

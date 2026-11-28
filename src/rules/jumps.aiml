@@ -56,7 +56,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^(GotoStmt|IndirectGotoStmt)$", rec.kind] }, 0] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 104, "goto is used; use structured control flow"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 104, "goto is used; use structured control flow"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -84,7 +84,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^(LabelStmt)$", rec.kind] }, 0] }, { eq: [{ call: [used.has, "${rec.ref_uid}"] }, 0] }, { eq: [{ call: [used.has, "f${rec.function_uid}"] }, 0] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 15, "label '${rec.detail}' is not the target of any goto"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 15, "label '${rec.detail}' is not the target of any goto"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -111,6 +111,6 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^(OpenElseIfChain)$", rec.kind] }, 0] }, { eq: [rec.has_skipped_code, false] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 110, "this if ... else if chain has no final else"] }]
+                        - call: [out.push, { call: [src_finding, unit, rec.pos, 110, "this if ... else if chain has no final else"] }]
                   - set: [idx, { "+": [idx, 1] }]
 

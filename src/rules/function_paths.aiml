@@ -137,7 +137,7 @@
                         - if:
                             condition: { gt: [value, limit] }
                             then:
-                              - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 382, "this lambda has a cyclomatic complexity of ${value}, more than the limit of ${limit}"] }]
+                              - call: [out.push, { call: [src_finding, unit, rec.pos, 382, "this lambda has a cyclomatic complexity of ${value}, more than the limit of ${limit}"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -172,5 +172,5 @@
                             condition: { eq: [depth, { "+": [limit, 1] }] }
                             then:
                               - decl: [word, string, { call: [words.get, rec.kind, "statement"] }]
-                              - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 383, "this ${word} is nested ${depth} levels deep, more than the limit of ${limit}"] }]
+                              - call: [out.push, { call: [src_finding, unit, rec.pos, 383, "this ${word} is nested ${depth} levels deep, more than the limit of ${limit}"] }]
                   - set: [idx, { "+": [idx, 1] }]
