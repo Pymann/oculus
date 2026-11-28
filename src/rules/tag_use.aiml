@@ -1,5 +1,5 @@
-# OC-0013 no_unused_tag (catalogue in Pymann/coding-rules). It reads the mark that the
-# frontend sets (doc/ir.md): unused_tag.
+# OC-0013 no_unused_tag and OC-0060 no_read_before_write (catalogue in Pymann/coding-rules).
+# They read marks that the frontend sets (doc/ir.md): unused_tag, read_before_write.
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -23,3 +23,23 @@
           return: void
           body:
             - call: [mark_findings, unit, "unused_tag", 13, "this tag is never used; the type is only reached through its typedef, so leave the tag out", out]
+
+# OC-0060 no_read_before_write: the mark read_before_write comes from Clang's own
+# uninitialised-use analysis (a read that is unset on every path, or on the path of
+# one branch; "may be unset" is not reported).
+- class:
+    name: ReadBeforeWriteRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 60, "safety.c90-.7.1.no_read_before_write", "A local object is assigned before it is read", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "read_before_write", 60, "this local variable is read before it is set on every path", out]

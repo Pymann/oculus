@@ -396,3 +396,7 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0013**: tags of the main file only; a tag defined in a header may be
   used by another unit (phase 2). No finding in the five real projects:
   their typedefs either have the tag's own name or the tag is used.
+- **OC-0060**: what Clang's uninitialised-use analysis finds (definite reads
+  and reads on the path of one branch); "may be unset" through loops and
+  objects passed by address are not reported. No finding in the five real
+  projects.

@@ -811,6 +811,8 @@
             - call: [<.rules.push, r0428]
             - decl: [r0013, ptr<Rule>, { new: UnusedTagRule }]
             - call: [<.rules.push, r0013]
+            - decl: [r0060, ptr<Rule>, { new: ReadBeforeWriteRule }]
+            - call: [<.rules.push, r0060]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

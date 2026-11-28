@@ -324,6 +324,7 @@ struct DiagSeen {
     bool odd_name = false;      // err_pp_file_not_found of a name with ' \\ " /* or //
     bool macro_name = false;    // err_undeclared_var_use of a library name that is a macro (OC-0453)
     bool error = false;         // reported as an error (not a warning)
+    SourceLocation use;         // warn_sometimes_uninit_var: the read its note names
 };
 inline thread_local std::vector<DiagSeen> *diag_sink = nullptr;
 
@@ -363,7 +364,7 @@ inline tooling::ArgumentsAdjuster rule_warning_adjuster() {
             if (flag == "-w" || flag == "-Werror" || flag.starts_with("-Werror=") || flag == "-pedantic-errors") continue;
             out.push_back(arg);
         }
-        for (const char *flag : {"-Wformat", "-Wshift-count-overflow", "-Wshift-count-negative", "-Wdivision-by-zero", "-Wvarargs", "-fno-spell-checking"}) out.push_back(flag);
+        for (const char *flag : {"-Wformat", "-Wshift-count-overflow", "-Wshift-count-negative", "-Wdivision-by-zero", "-Wvarargs", "-Wuninitialized", "-fno-spell-checking"}) out.push_back(flag);
         return out;
     };
 }
@@ -386,7 +387,8 @@ inline bool kept_diagnostic(unsigned id) {
         diag::err_cannot_pass_to_vararg, diag::err_cannot_pass_to_vararg_format,
         diag::err_cannot_pass_non_trivial_c_struct_to_vararg, diag::warn_explicit_instantiation_after_specialization,
         diag::warn_shift_gt_typewidth, diag::warn_shift_negative, diag::warn_remainder_division_by_zero,
-        diag::err_undeclared_var_use};
+        diag::err_undeclared_var_use, diag::warn_uninit_var, diag::warn_sometimes_uninit_var,
+        diag::warn_uninit_self_reference_in_init};
     for (unsigned one : kept) {
         if (one == id) return true;
     }
@@ -6229,6 +6231,8 @@ public:
                 if (id == diag::warn_remainder_division_by_zero) add_ast_mark("zero_divisor", rhs);
                 if (format_diagnostic(id)) add_ast_mark("format_mismatch", one.loc);
                 if (id == diag::err_undeclared_var_use && one.macro_name) add_ast_mark("library_macro_object", one.loc);
+                if (id == diag::warn_uninit_var || id == diag::warn_uninit_self_reference_in_init) add_ast_mark("read_before_write", one.loc);
+                if (id == diag::warn_sometimes_uninit_var) add_ast_mark("read_before_write", one.use.isValid() ? one.use : one.loc);
             }
         }
         for (const auto &divisor : parameter_divisors_) {
@@ -8589,6 +8593,7 @@ public:
         unsigned id = info.getID();
         if (level == DiagnosticsEngine::Note) {
             if (last_jump && (id == diag::note_protected_by_cxx_try || id == diag::note_protected_by_cxx_catch)) seen.back().try_scope = true;
+            if (!seen.empty() && seen.back().id == diag::warn_sometimes_uninit_var && id == diag::note_uninit_var_use && seen.back().use.isInvalid()) seen.back().use = info.getLocation();
             return;
         }
         last_jump = false;

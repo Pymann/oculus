@@ -895,7 +895,10 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   goes to the other entity, or to the later of two typedefs or tags).  Batch 50 mark: `unused_tag` (a named tag defined in the main file
   inside a typedef declaration, `typedef struct name { ... } other_t;`,
   that no type names by its tag outside its own declaration, that has no
-  other declaration and whose typedef has another name).  IrDecl shape `unused_static` (C): a static object of
+  other declaration and whose typedef has another name).  Batch 51 mark: `read_before_write` (Clang's uninitialised-use analysis,
+  `-Wuninitialized`: a local read that is unset on every path, or on the
+  path of one branch (at the read its note names), and `int x = x;`;
+  `-Wconditional-uninitialized` stays off).  IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
   Literals in skipped code and on `#include`,
