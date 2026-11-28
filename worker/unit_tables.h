@@ -854,6 +854,7 @@ public:
         note_batch45_decl(decl);
         note_batch47_decl(decl);
         note_batch49_decl(decl);
+        note_batch50_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -2670,6 +2671,7 @@ public:
         finish_batch47();
         finish_batch48();
         finish_batch49();
+        finish_batch50();
         if (creates_threads_) {
             for (SourceLocation call : unsafe_calls_) add_ast_mark("unsafe_in_threads", call);
         }
@@ -5643,6 +5645,40 @@ public:
     // function, with no fclose or freopen in between).
     std::map<std::string, std::vector<const NamedDecl *>> named_entities_;
 
+    // Batch 50 (OC-0013): tags named in a type (other than at their own
+    // declaration), and tag definitions of the main file whose type a typedef
+    // of the same declaration names.
+    std::map<const TagDecl *, int> tag_uses_;
+    std::vector<const TagDecl *> typedef_tags_;
+
+    void note_tag_use(TagTypeLoc loc) {
+        const TagDecl *tag = loc.getDecl();
+        if (tag == nullptr || loc.getNameLoc() == tag->getLocation()) return;
+        ++tag_uses_[tag->getCanonicalDecl()];
+    }
+
+    void note_batch50_decl(const Decl *decl) {
+        const auto *alias = dyn_cast<TypedefNameDecl>(decl);
+        if (alias == nullptr || alias->getTypeSourceInfo() == nullptr || alias->getLocation().isMacroID()) return;
+        const auto *tag_type = alias->getUnderlyingType()->getPointeeOrArrayElementType()->getAs<TagType>();
+        if (tag_type == nullptr) return;
+        const TagDecl *tag = tag_type->getDecl();
+        if (tag == nullptr || !tag->isThisDeclarationADefinition() || tag->getName().empty() || tag->getName() == alias->getName()) return;
+        if (tag->getLocation().isMacroID() || !sm_.isInMainFile(tag->getLocation())) return;
+        if (alias->getTypeSourceInfo()->getTypeLoc().getBeginLoc() != tag->getBeginLoc()) return;
+        typedef_tags_.push_back(tag);
+    }
+
+    void finish_batch50() {
+        for (const TagDecl *tag : typedef_tags_) {
+            const TagDecl *first = tag->getCanonicalDecl();
+            bool redeclared = false;
+            for (const TagDecl *other : tag->redecls()) redeclared = redeclared || other != tag;
+            if (redeclared || tag_uses_.count(first) > 0) continue;
+            add_ast_mark("unused_tag", tag->getLocation());
+        }
+    }
+
     void finish_batch48() {
         std::sort(file_events_.begin(), file_events_.end(), [](const FileEvent &left, const FileEvent &right) { return left.offset < right.offset; });
         for (size_t at = 0; at < file_events_.size(); ++at) {
@@ -8478,6 +8514,11 @@ public:
 
     bool VisitTemplateSpecializationTypeLoc(TemplateSpecializationTypeLoc loc) {
         tables_.note_vector_bool(loc);
+        return true;
+    }
+
+    bool VisitTagTypeLoc(TagTypeLoc loc) {
+        tables_.note_tag_use(loc);
         return true;
     }
 

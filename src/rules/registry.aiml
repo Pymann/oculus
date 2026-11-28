@@ -139,6 +139,7 @@
 - import: "src/rules/variadic_lists.aiml"
 - import: "src/rules/constant_values.aiml"
 - import: "src/rules/name_reuse.aiml"
+- import: "src/rules/tag_use.aiml"
 
 - class:
     name: RuleRegistry
@@ -808,6 +809,8 @@
             - call: [<.rules.push, r0036]
             - decl: [r0428, ptr<Rule>, { new: PaddingCompareRule }]
             - call: [<.rules.push, r0428]
+            - decl: [r0013, ptr<Rule>, { new: UnusedTagRule }]
+            - call: [<.rules.push, r0013]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

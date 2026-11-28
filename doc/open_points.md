@@ -393,3 +393,6 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   is still to be decided before the rules run on C++.
 - **OC-0428**: C++ classes with base classes or virtual functions are not
   judged (their layout holds more than the members).
+- **OC-0013**: tags of the main file only; a tag defined in a header may be
+  used by another unit (phase 2). No finding in the five real projects:
+  their typedefs either have the tag's own name or the tag is used.
