@@ -1,0 +1,42 @@
+# OC-0400, OC-0454 (catalogue in Pymann/coding-rules). They read marks that the
+# frontend sets (doc/ir.md): vla_unchecked_size, va_arg_indeterminate.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: VlaSizeRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 400, "security.c99-.10.2.vla_size_in_range", "The size of a variable-length array is positive and bounded", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "vla_unchecked_size", 400, "the size of this variable-length array is not checked", out]
+
+- class:
+    name: VaListStateRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 454, "safety.c90-.11.1.va_list_determinate", "va_arg is not called on a va_list whose value is indeterminate", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "va_arg_indeterminate", 454, "va_arg is called on a va_list after va_end", out]

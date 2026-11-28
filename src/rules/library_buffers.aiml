@@ -1,0 +1,42 @@
+# OC-0206, OC-0208 (catalogue in Pymann/coding-rules). They read marks that the
+# frontend sets (doc/ir.md): stale_library_buffer, tgmath_odd_argument.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: StaleBufferRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 206, "safety.c90-.13.4.stale_library_result", "Results of asctime, getenv, strerror and similar are not used after the next call", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "stale_library_buffer", 206, "this result may have been overwritten by a later call of the same library family", out]
+
+- class:
+    name: TgmathArgumentRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 208, "safety.c99-.13.4.tgmath_argument_type", "Arguments of tgmath.h macros have a fitting essential type", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "tgmath_odd_argument", 208, "this argument of a type-generic macro is Boolean, character or enum", out]

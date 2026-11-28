@@ -836,6 +836,7 @@ public:
         note_obsolescent(decl);
         note_batch42_decl(decl);
         note_batch45_decl(decl);
+        note_batch47_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -2649,6 +2650,7 @@ public:
         finish_batch43();
         finish_batch44();
         finish_batch45();
+        finish_batch47();
         if (creates_threads_) {
             for (SourceLocation call : unsafe_calls_) add_ast_mark("unsafe_in_threads", call);
         }
@@ -5489,6 +5491,193 @@ public:
         return false;
     }
 
+    // Batch 47 declaration facts: the variable-length arrays whose size is a
+    // parameter (OC-0400, reported when the function never checks it).
+    void note_batch47_decl(const Decl *decl) {
+        const auto *var = dyn_cast<VarDecl>(decl);
+        if (var == nullptr || !var->hasLocalStorage() || !user_location(sm_, var->getLocation())) return;
+        const auto *vla = context_.getAsVariableArrayType(var->getType());
+        if (vla == nullptr || vla->getSizeExpr() == nullptr) return;
+        const auto *ref = dyn_cast<DeclRefExpr>(vla->getSizeExpr()->IgnoreParenImpCasts());
+        const auto *param = ref != nullptr ? dyn_cast<ParmVarDecl>(ref->getDecl()) : nullptr;
+        if (param != nullptr) vla_sizes_.push_back({param, var->getLocation()});
+    }
+
+    // The family of library functions that share one result buffer
+    // (OC-0206), -1 for others.
+    static int buffer_family(llvm::StringRef name) {
+        if (name == "getenv") return 0;
+        if (name == "asctime" || name == "ctime") return 1;
+        if (name == "gmtime" || name == "localtime") return 2;
+        if (name == "localeconv") return 3;
+        if (name == "setlocale") return 4;
+        if (name == "strerror") return 5;
+        return -1;
+    }
+
+    int buffer_call_family(const Expr *value) const {
+        const auto *call = dyn_cast_or_null<CallExpr>(value != nullptr ? value->IgnoreParenCasts() : nullptr);
+        const FunctionDecl *callee = call != nullptr ? library_callee(call) : nullptr;
+        return callee != nullptr ? buffer_family(callee->getName()) : -1;
+    }
+
+    unsigned offset_of(const Stmt *stmt) const { return sm_.getFileOffset(sm_.getExpansionLoc(stmt->getBeginLoc())); }
+
+    // Batch 47 statement facts: va_list operations (OC-0454), the calls and
+    // results of the shared-buffer library functions (OC-0206) and tgmath
+    // arguments of Boolean, character or enum type (OC-0208).
+    void note_batch47(const Stmt *stmt) {
+        const LangOptions &lang = context_.getLangOpts();
+        auto local_of = [](const Expr *expr) -> const VarDecl * {
+            const auto *ref = dyn_cast<DeclRefExpr>(expr->IgnoreParenImpCasts());
+            const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+            return var != nullptr && var->hasLocalStorage() && !isa<ParmVarDecl>(var) ? var : nullptr;
+        };
+        const Decl *home = nullptr;
+        if (const auto *arg = dyn_cast<VAArgExpr>(stmt)) {
+            const VarDecl *list = local_of(arg->getSubExpr());
+            home = enclosing_function_decl(arg);
+            if (list != nullptr && home != nullptr) va_ops_[list].push_back({2, offset_of(arg), anchor_stmt(arg), home, arg->getBeginLoc()});
+            return;
+        }
+        if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+            unsigned builtin = call->getBuiltinCallee();
+            int kind = -1;
+            if (builtin == Builtin::BI__builtin_va_start || builtin == Builtin::BI__builtin_va_copy) kind = 1;
+            if (builtin == Builtin::BI__builtin_va_end) kind = 3;
+            if (kind >= 0 && call->getNumArgs() >= 1) {
+                const VarDecl *list = local_of(call->getArg(0));
+                home = enclosing_function_decl(call);
+                if (list != nullptr && home != nullptr) va_ops_[list].push_back({kind, offset_of(call), anchor_stmt(call), home});
+            }
+            const FunctionDecl *callee = library_callee(call);
+            int family = callee != nullptr ? buffer_family(callee->getName()) : -1;
+            if (family >= 0) {
+                home = enclosing_function_decl(call);
+                if (home != nullptr) buffer_calls_.push_back({family, offset_of(call), anchor_stmt(call), home});
+            }
+            llvm::StringRef name = callee != nullptr ? callee->getName() : "";
+            if (!lang.CPlusPlus && name.starts_with("__tg_")) {
+                for (const Expr *arg : call->arguments()) {
+                    const Expr *inner = arg->IgnoreParenImpCasts();
+                    if (const auto *cast = dyn_cast<CStyleCastExpr>(inner)) inner = cast->getSubExpr()->IgnoreParenImpCasts();
+                    QualType type = inner->getType().getCanonicalType();
+                    bool odd = type->isBooleanType() || type->isAnyCharacterType() || type->isEnumeralType();
+                    // A character or Boolean constant is an int in C: look at what was written.
+                    if (const auto *ref = dyn_cast<DeclRefExpr>(inner)) {
+                        QualType declared = ref->getDecl()->getType().getCanonicalType();
+                        odd = odd || declared->isBooleanType() || declared->isAnyCharacterType() || declared->isEnumeralType();
+                    }
+                    if (odd) add_ast_mark("tgmath_odd_argument", sm_.getFileLoc(inner->getBeginLoc()));
+                }
+            }
+            return;
+        }
+        if (const auto *group = dyn_cast<DeclStmt>(stmt)) {
+            for (const Decl *one : group->decls()) {
+                const auto *var = dyn_cast<VarDecl>(one);
+                if (var == nullptr || !var->hasLocalStorage() || var->getInit() == nullptr) continue;
+                int family = buffer_call_family(var->getInit());
+                home = enclosing_function_decl(group);
+                if (family >= 0 && home != nullptr) buffer_values_[var].push_back({family, offset_of(group), group, home});
+            }
+            return;
+        }
+        if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            if (binary->getOpcode() != BO_Assign) return;
+            const VarDecl *var = local_of(binary->getLHS());
+            home = enclosing_function_decl(binary);
+            if (var != nullptr && home != nullptr) buffer_values_[var].push_back({buffer_call_family(binary->getRHS()), offset_of(binary), binary, home});
+            return;
+        }
+        const auto *ref = dyn_cast<DeclRefExpr>(stmt);
+        const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        if (var == nullptr || !var->hasLocalStorage() || !var->getType()->isPointerType()) return;
+        // A use reads the buffer: a call argument, a dereference, an index or a member access.
+        auto parents = context_.getParents(*ref);
+        const Stmt *node = ref;
+        while (parents.size() == 1 && parents[0].get<ImplicitCastExpr>() != nullptr) {
+            node = parents[0].get<ImplicitCastExpr>();
+            parents = context_.getParents(*node);
+        }
+        if (parents.size() != 1) return;
+        const Stmt *above = parents[0].get<Stmt>();
+        bool reads = false;
+        if (const auto *call = dyn_cast_or_null<CallExpr>(above)) reads = call->getCallee() != node;
+        if (const auto *unary = dyn_cast_or_null<UnaryOperator>(above)) reads = unary->getOpcode() == UO_Deref;
+        if (const auto *index = dyn_cast_or_null<ArraySubscriptExpr>(above)) reads = index->getBase() == node;
+        if (const auto *member = dyn_cast_or_null<MemberExpr>(above)) reads = member->isArrow();
+        home = enclosing_function_decl(ref);
+        if (reads && home != nullptr) buffer_reads_[var].push_back({0, offset_of(ref), anchor_stmt(ref), home, ref->getBeginLoc()});
+    }
+
+    // Batch 47 unit facts: va_arg_indeterminate (the va_list's operation
+    // before it in the source is va_end, which runs whenever it does, or there
+    // is none and it is outside loops), stale_library_buffer (a read of a
+    // shared-buffer result after a call of the same family that runs whenever
+    // the read does) and vla_unchecked_size.
+    void finish_batch47() {
+        for (auto &entry : va_ops_) {
+            std::vector<VaOp> &ops = entry.second;
+            std::sort(ops.begin(), ops.end(), [](const VaOp &left, const VaOp &right) { return left.offset < right.offset; });
+            for (size_t at = 0; at < ops.size(); ++at) {
+                if (ops[at].kind != 2) continue;
+                if (at == 0) continue;
+                const VaOp &before = ops[at - 1];
+                bool stale = before.kind == 3 && before.home == ops[at].home && unconditional_below(before.stmt, ops[at].stmt);
+                if (stale) add_ast_mark("va_arg_indeterminate", ops[at].mark);
+            }
+        }
+        for (const auto &entry : buffer_reads_) {
+            auto values = buffer_values_.find(entry.first);
+            if (values == buffer_values_.end()) continue;
+            for (const VaOp &read : entry.second) {
+                const VaOp *last = nullptr;
+                for (const VaOp &value : values->second) {
+                    if (value.home == read.home && value.offset < read.offset && (last == nullptr || value.offset > last->offset)) last = &value;
+                }
+                if (last == nullptr || last->kind < 0) continue;
+                bool overwritten = false;
+                for (const VaOp &call : buffer_calls_) {
+                    if (call.kind != last->kind || call.home != read.home || call.offset <= last->offset || call.offset >= read.offset) continue;
+                    if (stmt_contains(last->stmt, call.stmt)) continue;
+                    overwritten = overwritten || unconditional_below(call.stmt, read.stmt);
+                }
+                if (overwritten) {
+                    add_ast_mark("stale_library_buffer", sm_.getFileLoc(read.mark));
+                    break;
+                }
+            }
+        }
+        for (const auto &size : vla_sizes_) {
+            if (checked_params_.count(size.first) == 0) add_ast_mark("vla_unchecked_size", size.second);
+        }
+    }
+
+    // The statement that holds `stmt` for path questions: the declaration
+    // statement when it is part of a variable's initializer.
+    const Stmt *anchor_stmt(const Stmt *stmt) const {
+        DynTypedNode node = DynTypedNode::create(*stmt);
+        for (int depth = 0; depth < 256; ++depth) {
+            auto parents = context_.getParents(node);
+            if (parents.size() != 1) return stmt;
+            if (const auto *var = parents[0].get<VarDecl>()) {
+                auto above = context_.getParents(*var);
+                const Stmt *group = above.size() == 1 ? above[0].get<DeclStmt>() : nullptr;
+                return group != nullptr ? group : stmt;
+            }
+            if (parents[0].get<Stmt>() == nullptr) return stmt;
+            node = parents[0];
+        }
+        return stmt;
+    }
+
+    // Does `outer` contain `inner` (or is it)?
+    bool stmt_contains(const Stmt *outer, const Stmt *inner) const {
+        std::vector<const Stmt *> chain = stmt_chain(inner);
+        return std::find(chain.begin(), chain.end(), outer) != chain.end();
+    }
+
     // Batch 46 statement facts: tgmath_mixed (OC-0209, C: a tgmath.h macro
     // call whose floating arguments differ in type), float_bits (OC-0249, C++:
     // memcpy or memmove between a floating object and an integer one, or a
@@ -7068,6 +7257,7 @@ public:
         note_batch44(stmt);
         note_batch45(stmt);
         note_batch46(stmt);
+        note_batch47(stmt);
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
             if (std_class(make->getType(), "thread") || std_class(make->getType(), "jthread")) creates_threads_ = true;
@@ -7854,6 +8044,18 @@ private:
     std::map<const VarDecl *, std::vector<AtomicUse>> atomic_uses_;
     std::vector<std::pair<const VarDecl *, SourceLocation>> const_writes_through_;
     std::set<const VarDecl *> reassigned_locals_;
+    struct VaOp {
+        int kind = 0;      // OC-0454: 1 start or copy, 2 va_arg, 3 va_end; OC-0206: the buffer family
+        unsigned offset = 0;
+        const Stmt *stmt = nullptr;
+        const Decl *home = nullptr;
+        SourceLocation mark;
+    };
+    std::map<const VarDecl *, std::vector<VaOp>> va_ops_;
+    std::vector<VaOp> buffer_calls_;
+    std::map<const VarDecl *, std::vector<VaOp>> buffer_values_;
+    std::map<const VarDecl *, std::vector<VaOp>> buffer_reads_;
+    std::vector<std::pair<const ParmVarDecl *, SourceLocation>> vla_sizes_;
     std::set<const FunctionDecl *> decayed_functions_;
     std::vector<const FunctionDecl *> defined_functions_;
     struct MutexOp {

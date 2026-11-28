@@ -368,3 +368,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   in templates, and the configurable serialiser exemption are not there yet.
 - **OC-0285**: directly in the constructor or destructor; functions called
   from one are not followed yet.
+- **OC-0206**: local pointer variables within one function; results stored
+  elsewhere (members, globals) are not followed.
+- **OC-0400**: sizes that are an unchecked parameter; other size
+  expressions and the configurable upper bound need value ranges.
+- **OC-0454**: va_arg after va_end within one function; va_arg before
+  va_start and a va_list passed to another function are not checked yet.

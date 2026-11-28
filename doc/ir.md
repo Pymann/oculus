@@ -859,7 +859,16 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   non-character integer object, or a cast of a pointer to floating to such
   an integer pointer) and `dynamic_type_in_ctor` (C++: an unqualified
   virtual call on this, `typeid(*this)` or `dynamic_cast` of this directly
-  in a constructor or destructor, not final, not in a template).  IrDecl shape `unused_static` (C): a static object of
+  in a constructor or destructor, not final, not in a template).
+  Batch 47 marks: `stale_library_buffer` (a read of a local pointer, as call
+  argument, dereference, index or `->`, whose last value came from getenv,
+  asctime/ctime, gmtime/localtime, localeconv, setlocale or strerror, after
+  a later call of the same family that runs whenever the read does),
+  `tgmath_odd_argument` (C: a tgmath.h argument of Boolean, character or
+  enum type), `vla_unchecked_size` (a variable-length array sized by a
+  parameter the function never checks) and `va_arg_indeterminate` (va_arg on
+  a local va_list whose operation before it is a va_end that runs whenever
+  it does).  IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
   Literals in skipped code and on `#include`,

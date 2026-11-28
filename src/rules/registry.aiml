@@ -135,6 +135,8 @@
 - import: "src/rules/const_and_macros.aiml"
 - import: "src/rules/float_types.aiml"
 - import: "src/rules/structor_calls.aiml"
+- import: "src/rules/library_buffers.aiml"
+- import: "src/rules/variadic_lists.aiml"
 
 - class:
     name: RuleRegistry
@@ -784,6 +786,14 @@
             - call: [<.rules.push, r0249]
             - decl: [r0285, ptr<Rule>, { new: StructorDynamicRule }]
             - call: [<.rules.push, r0285]
+            - decl: [r0206, ptr<Rule>, { new: StaleBufferRule }]
+            - call: [<.rules.push, r0206]
+            - decl: [r0208, ptr<Rule>, { new: TgmathArgumentRule }]
+            - call: [<.rules.push, r0208]
+            - decl: [r0400, ptr<Rule>, { new: VlaSizeRule }]
+            - call: [<.rules.push, r0400]
+            - decl: [r0454, ptr<Rule>, { new: VaListStateRule }]
+            - call: [<.rules.push, r0454]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]
