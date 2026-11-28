@@ -374,3 +374,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   expressions and the configurable upper bound need value ranges.
 - **OC-0454**: va_arg after va_end within one function; va_arg before
   va_start and a va_list passed to another function are not checked yet.
+- **OC-0093**: fmt computes modular inverses in constants (`inv5 * inv5`,
+  2 findings); reported as the rule text says. A configuration key for
+  intended wrap-around is not there yet.
+- **OC-0261**: constants only; flag enums are recognised by their values
+  until a configuration key marks them.
+- **OC-0174**: literal file names within one function.

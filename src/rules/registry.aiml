@@ -137,6 +137,7 @@
 - import: "src/rules/structor_calls.aiml"
 - import: "src/rules/library_buffers.aiml"
 - import: "src/rules/variadic_lists.aiml"
+- import: "src/rules/constant_values.aiml"
 
 - class:
     name: RuleRegistry
@@ -794,6 +795,12 @@
             - call: [<.rules.push, r0400]
             - decl: [r0454, ptr<Rule>, { new: VaListStateRule }]
             - call: [<.rules.push, r0454]
+            - decl: [r0093, ptr<Rule>, { new: ConstantWrapRule }]
+            - call: [<.rules.push, r0093]
+            - decl: [r0261, ptr<Rule>, { new: EnumRangeRule }]
+            - call: [<.rules.push, r0261]
+            - decl: [r0174, ptr<Rule>, { new: SameFileStreamsRule }]
+            - call: [<.rules.push, r0174]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

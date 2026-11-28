@@ -869,7 +869,15 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   enum type), `vla_unchecked_size` (a variable-length array sized by a
   parameter the function never checks) and `va_arg_indeterminate` (va_arg on
   a local va_list whose operation before it is a va_end that runs whenever
-  it does).  IrDecl shape `unused_static` (C): a static object of
+  it does).
+  Batch 48 marks: `unsigned_constant_wrap` (an unsigned `+`, `-` or `*` of
+  two integer constants whose result wraps; `0 - n` is allowed),
+  `enum_out_of_range` (C++: an explicit cast of a constant to an enum with
+  enumerators that is none of their values; enums whose enumerators are
+  all 0 or powers of two and that have more than two are taken as flags)
+  and `read_write_same_file` (a fopen of a literal name for reading after
+  one for writing or the other way round, modes without `+`, in one
+  function with no fclose or freopen in between).  IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
   Literals in skipped code and on `#include`,

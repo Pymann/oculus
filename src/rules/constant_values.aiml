@@ -1,0 +1,59 @@
+# OC-0093, OC-0261, OC-0174 (catalogue in Pymann/coding-rules). They read marks that the
+# frontend sets (doc/ir.md): unsigned_constant_wrap, enum_out_of_range, read_write_same_file.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: ConstantWrapRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 93, "safety.c90-.9.2.no_constant_wraparound", "Constant expressions do not wrap around in unsigned arithmetic", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "unsigned_constant_wrap", 93, "this unsigned constant expression wraps around", out]
+
+- class:
+    name: EnumRangeRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 261, "safety.cpp98-.8.1.enum_value_in_range", "An enum expression only holds values of its enumerators", "error", "c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "enum_out_of_range", 261, "this value is not one of the enumerators of the enum it is converted to", out]
+
+- class:
+    name: SameFileStreamsRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 174, "safety.c90-.14.2.no_read_write_same_file", "A file is not open for reading and writing on two streams at once", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "read_write_same_file", 174, "this opens a file that is still open on a stream for the other direction", out]
