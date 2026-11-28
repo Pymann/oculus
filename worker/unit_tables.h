@@ -5489,6 +5489,80 @@ public:
         return false;
     }
 
+    // Batch 46 statement facts: tgmath_mixed (OC-0209, C: a tgmath.h macro
+    // call whose floating arguments differ in type), float_bits (OC-0249, C++:
+    // memcpy or memmove between a floating object and an integer one, or a
+    // cast of a pointer to floating to a pointer to a non-character integer)
+    // and dynamic_type_in_ctor (OC-0285, C++: a virtual call on this, typeid
+    // of *this or dynamic_cast of this in a constructor or destructor).
+    void note_batch46(const Stmt *stmt) {
+        const LangOptions &lang = context_.getLangOpts();
+        const auto *call = dyn_cast<CallExpr>(stmt);
+        if (call != nullptr && !isa<CXXMemberCallExpr>(call)) {
+            const FunctionDecl *callee = library_callee(call);
+            llvm::StringRef name = callee != nullptr ? callee->getName() : "";
+            if (!lang.CPlusPlus && name.starts_with("__tg_") && call->getNumArgs() >= 2) {
+                QualType first;
+                for (const Expr *arg : call->arguments()) {
+                    const Expr *inner = arg->IgnoreParenImpCasts();
+                    if (const auto *cast = dyn_cast<CStyleCastExpr>(inner)) inner = cast->getSubExpr()->IgnoreParenImpCasts();
+                    QualType type = inner->getType().getCanonicalType().getUnqualifiedType();
+                    if (!type->isRealFloatingType()) continue;
+                    if (first.isNull()) {
+                        first = type;
+                    } else if (type != first) {
+                        add_ast_mark("tgmath_mixed", sm_.getFileLoc(inner->getBeginLoc()));
+                        break;
+                    }
+                }
+            }
+            if (lang.CPlusPlus && (name == "memcpy" || name == "memmove" || name == "__builtin_memcpy") && call->getNumArgs() == 3) {
+                QualType target = written_pointee(call->getArg(0));
+                QualType source = written_pointee(call->getArg(1));
+                auto floating = [](QualType type) { return !type.isNull() && type->isRealFloatingType(); };
+                auto integer = [](QualType type) { return !type.isNull() && type->isIntegerType() && !type->isAnyCharacterType() && !type->isEnumeralType(); };
+                if ((floating(target) && integer(source)) || (integer(target) && floating(source))) add_ast_mark("float_bits", call->getBeginLoc());
+            }
+            return;
+        }
+        if (const auto *cast = dyn_cast<ExplicitCastExpr>(stmt)) {
+            if (!lang.CPlusPlus || isa<CXXFunctionalCastExpr>(cast) || cast->isValueDependent()) return;
+            QualType from = cast->getSubExpr()->IgnoreParenImpCasts()->getType();
+            QualType to = cast->getType();
+            if (const auto *dynamic = dyn_cast<CXXDynamicCastExpr>(cast)) {
+                if (isa<CXXThisExpr>(dynamic->getSubExpr()->IgnoreParenImpCasts()) && in_structor(dynamic)) add_ast_mark("dynamic_type_in_ctor", dynamic->getBeginLoc());
+                return;
+            }
+            bool punned = from->isPointerType() && to->isPointerType() && from->getPointeeType()->isRealFloatingType() &&
+                          to->getPointeeType()->isIntegerType() && !to->getPointeeType()->isAnyCharacterType() && !to->getPointeeType()->isEnumeralType();
+            if (punned) add_ast_mark("float_bits", cast->getBeginLoc());
+            return;
+        }
+        if (const auto *type_id = dyn_cast<CXXTypeidExpr>(stmt)) {
+            if (type_id->isTypeOperand()) return;
+            const auto *deref = dyn_cast<UnaryOperator>(type_id->getExprOperand()->IgnoreParenImpCasts());
+            if (deref != nullptr && deref->getOpcode() == UO_Deref && isa<CXXThisExpr>(deref->getSubExpr()->IgnoreParenImpCasts()) && in_structor(type_id)) {
+                add_ast_mark("dynamic_type_in_ctor", type_id->getBeginLoc());
+            }
+            return;
+        }
+        const auto *member_call = dyn_cast<CXXMemberCallExpr>(stmt);
+        if (member_call == nullptr) return;
+        const auto *member = dyn_cast<MemberExpr>(member_call->getCallee()->IgnoreParens());
+        const CXXMethodDecl *method = member_call->getMethodDecl();
+        if (member == nullptr || method == nullptr || !method->isVirtual() || member->hasQualifier() || method->hasAttr<FinalAttr>()) return;
+        if (method->getParent()->hasAttr<FinalAttr>() || !isa<CXXThisExpr>(member->getBase()->IgnoreParenImpCasts())) return;
+        if (in_structor(member_call)) add_ast_mark("dynamic_type_in_ctor", member->getMemberLoc());
+    }
+
+    // Is `stmt` directly in a constructor or destructor (also its member
+    // initializers), not in a lambda or a template?
+    bool in_structor(const Stmt *stmt) const {
+        const Decl *home = enclosing_function_decl(stmt);
+        if (home == nullptr || !(isa<CXXConstructorDecl>(home) || isa<CXXDestructorDecl>(home))) return false;
+        return !cast<FunctionDecl>(home)->isDependentContext();
+    }
+
     // Batch 45 declaration facts: unaligned_redeclaration (OC-0184, C: a
     // declaration of an object without the alignas that another declaration
     // of it has).
@@ -6993,6 +7067,7 @@ public:
         note_batch43(stmt);
         note_batch44(stmt);
         note_batch45(stmt);
+        note_batch46(stmt);
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
             if (std_class(make->getType(), "thread") || std_class(make->getType(), "jthread")) creates_threads_ = true;

@@ -852,7 +852,14 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   object defined const, also through a local pointer set once to that) and
   `library_macro_object` (an undeclared-identifier error for assert, errno,
   setjmp, va_start, va_arg, va_end, va_copy or math_errhandling; counted as
-  a rule error, so the unit is still checked).  IrDecl shape `unused_static` (C): a static object of
+  a rule error, so the unit is still checked).
+  Batch 46 marks: `tgmath_mixed` (C: a call of a tgmath.h `__tg_` function
+  whose floating arguments, under the macro's casts, differ in type),
+  `float_bits` (C++: memcpy or memmove between a floating and a
+  non-character integer object, or a cast of a pointer to floating to such
+  an integer pointer) and `dynamic_type_in_ctor` (C++: an unqualified
+  virtual call on this, `typeid(*this)` or `dynamic_cast` of this directly
+  in a constructor or destructor, not final, not in a template).  IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
   Literals in skipped code and on `#include`,

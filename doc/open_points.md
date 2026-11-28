@@ -364,3 +364,7 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0453**: only uses that do not compile (the name is a function-like
   macro used without call); taking the address of errno and redeclaring
   these names are not checked yet.
+- **OC-0249**: memcpy and pointer casts only; union members, std::bit_cast
+  in templates, and the configurable serialiser exemption are not there yet.
+- **OC-0285**: directly in the constructor or destructor; functions called
+  from one are not followed yet.

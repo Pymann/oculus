@@ -133,6 +133,8 @@
 - import: "src/rules/variadic_formats.aiml"
 - import: "src/rules/object_states.aiml"
 - import: "src/rules/const_and_macros.aiml"
+- import: "src/rules/float_types.aiml"
+- import: "src/rules/structor_calls.aiml"
 
 - class:
     name: RuleRegistry
@@ -776,6 +778,12 @@
             - call: [<.rules.push, r0427]
             - decl: [r0453, ptr<Rule>, { new: MacroObjectRule }]
             - call: [<.rules.push, r0453]
+            - decl: [r0209, ptr<Rule>, { new: TgmathTypesRule }]
+            - call: [<.rules.push, r0209]
+            - decl: [r0249, ptr<Rule>, { new: FloatBitsRule }]
+            - call: [<.rules.push, r0249]
+            - decl: [r0285, ptr<Rule>, { new: StructorDynamicRule }]
+            - call: [<.rules.push, r0285]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

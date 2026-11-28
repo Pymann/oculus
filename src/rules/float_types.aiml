@@ -1,0 +1,42 @@
+# OC-0209, OC-0249 (catalogue in Pymann/coding-rules). They read marks that the
+# frontend sets (doc/ir.md): tgmath_mixed, float_bits.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: TgmathTypesRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 209, "safety.c99-.13.4.tgmath_same_types", "Arguments of multi-argument tgmath.h macros share one standard type", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "tgmath_mixed", 209, "the floating arguments of this type-generic macro have different types", out]
+
+- class:
+    name: FloatBitsRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 249, "safety.cpp98-.8.3.no_float_bit_access", "The bit representation of floating-point values is not used", "error", "c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "float_bits", 249, "this accesses the bit representation of a floating-point value", out]
