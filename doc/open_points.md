@@ -20,6 +20,13 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   non-POSIX targets, where only `_Exit`, `abort`, `quick_exit` and `signal`
   are safe.
 
+- **Target type properties (TODO, OC-0475 and other essential-type rules).**
+  The properties of the target's types must be configurable, in particular
+  whether plain `char` is signed or unsigned. Only then can an expression
+  like `char min = zFormat[1] - '0'` be evaluated correctly. Open: an
+  `oculus.json` key, or taking it from the target triple and compile flags
+  (`-funsigned-char`, `-fsigned-char`). OC-0475 stays as it is until then.
+
 ## Left out on purpose
 
 - **OC-0386** catch_all_handler_last and **OC-0329**
@@ -350,8 +357,8 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0091**: only constant shift amounts; variable amounts need value
   ranges from data flow.
 - **OC-0445**: constant zero divisors, and divisions by a parameter that the
-  function never checks (any comparison or test of it counts as a guard);
-  other variables need value ranges. `-1` with the most negative value is
+  function never checks (any comparison or test of it outside `assert`
+  counts as a guard); other variables need value ranges. `-1` with the most negative value is
   not checked yet.
 - **OC-0437**: from Clang's format checks, so only functions declared with
   a format attribute (the C library and wrappers that say so).

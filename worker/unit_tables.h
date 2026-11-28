@@ -6002,6 +6002,10 @@ public:
         const auto *ref = dyn_cast<DeclRefExpr>(stmt);
         const auto *param = ref != nullptr ? dyn_cast<ParmVarDecl>(ref->getDecl()) : nullptr;
         if (param == nullptr || checked_params_.count(param) > 0) return;
+        // A test inside assert is gone with NDEBUG and does not count.
+        for (SourceLocation at = ref->getBeginLoc(); at.isMacroID(); at = sm_.getImmediateMacroCallerLoc(at)) {
+            if (Lexer::getImmediateMacroName(at, sm_, context_.getLangOpts()) == "assert") return;
+        }
         // A parameter that is compared, tested, written or has its address taken counts as checked.
         const Stmt *node = ref;
         for (int step = 0; step < 8; ++step) {
@@ -6052,7 +6056,7 @@ public:
             }
         }
         for (const auto &divisor : parameter_divisors_) {
-            if (checked_params_.count(divisor.first) == 0) add_ast_mark("zero_divisor", divisor.second);
+            if (checked_params_.count(divisor.first) == 0) add_ast_mark("unchecked_divisor", divisor.second);
         }
     }
 

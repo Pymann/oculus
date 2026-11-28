@@ -837,9 +837,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   than seq_cst).
   Batch 44 marks: `shift_out_of_range` and `zero_divisor` (at the right
   operand of a shift or division that Clang's warnings find out of range or
-  zero in reachable code), `zero_divisor` also for an integer division by a
+  zero in reachable code), `unchecked_divisor` (an integer division by a
   parameter of the function that is never compared, tested, written or has
-  its address taken there, `va_arg_promoted` (va_arg of a promotable
+  its address taken there; a test inside `assert` does not count), `va_arg_promoted` (va_arg of a promotable
   integer type or float) and `format_mismatch` (Clang's format string
   warnings: argument type, missing or unused arguments, invalid or
   incomplete conversions, nonsensical length, `*` arguments). The frontend
