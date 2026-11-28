@@ -5,6 +5,9 @@ static void check(int condition)
     assert(condition);
 }
 
-typedef void (*check_t)(int);
+typedef void (*check_t)(int condition);
 
-check_t checker = check;
+static check_t checker(void)
+{
+    return &check;
+}

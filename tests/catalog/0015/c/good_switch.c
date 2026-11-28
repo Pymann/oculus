@@ -1,9 +1,13 @@
-int weight(int code)
+static int weight(int code)
 {
+    int result = 0;
     switch (code) {
     case 1:
-        return 10;
+        result = 10;
+        break;
     default:
-        return 0;
+        result = 0;
+        break;
     }
+    return result;
 }

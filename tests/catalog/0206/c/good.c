@@ -1,14 +1,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-int same_dirs(void)
+static int same_dirs(void)
 {
-    char home[256];
+    int result = 0;
+    char home[256] = { 0 };
     const char *value = getenv("HOME");
-    if ((value == NULL) || (strlen(value) >= sizeof home)) {
-        return 0;
+    if ((value != NULL) && (strlen(value) < sizeof home)) {
+        (void)memcpy(home, value, strlen(value) + 1U);
+        value = getenv("TMPDIR");
+        result = (value != NULL) && (strcmp(home, value) == 0);
     }
-    (void)strcpy(home, value);
-    value = getenv("TMPDIR");
-    return (value != NULL) && (strcmp(home, value) == 0);
+    return result;
 }

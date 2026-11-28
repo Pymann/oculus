@@ -1,4 +1,4 @@
-int sum(const int *values, int count)
+static int sum(const int *values, int count)
 {
     int total = 0;
     for (int index = 0; index < count; index++) {

@@ -1,7 +1,8 @@
-int clamp(int value)
+static int clamp(int value)
 {
-    if (value > 100) {
-        value = 100;
+    int result = value;
+    if (result > 100) {
+        result = 100;
     }
-    return value;
+    return result;
 }

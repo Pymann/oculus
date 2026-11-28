@@ -1,4 +1,4 @@
-int pick(int code, int flag)
+static int pick(int code, int flag)
 {
     int result = 0;
     switch (code) {

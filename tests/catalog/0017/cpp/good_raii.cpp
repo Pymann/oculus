@@ -1,10 +1,18 @@
 #include <mutex>
 
-std::mutex table_lock;
-int table_size;
+namespace example {
 
-int size()
-{
-    std::lock_guard<std::mutex> guard(table_lock);   // used for its constructor and destructor
-    return table_size;
-}
+class Table {
+public:
+    int size()
+    {
+        std::lock_guard<std::mutex> guard(lock_);   // used for its constructor and destructor
+        return size_;
+    }
+
+private:
+    std::mutex lock_;
+    int size_ = 0;
+};
+
+}  // namespace example

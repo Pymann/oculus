@@ -1,20 +1,25 @@
-#include <stdlib.h>
-
-int sign(int value)
+/* Every branch sets the result that the single return gives back. */
+static int sign(int value)
 {
+    int result = 0;
     if (value > 0) {
-        return 1;
+        result = 1;
     } else if (value < 0) {
-        return -1;
+        result = -1;
     } else {
-        return 0;
+        result = 0;
     }
+    return result;
 }
 
-int checked(int value)
+/* A call of a _Noreturn function ends a path without a return. */
+_Noreturn void fail(void);
+
+/* The path through fail() needs no return. */
+static int checked(int value)
 {
-    if (value >= 0) {
-        return value;
+    if (value < 0) {
+        fail();
     }
-    abort();
+    return value;
 }

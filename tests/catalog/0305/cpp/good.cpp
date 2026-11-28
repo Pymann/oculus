@@ -1,5 +1,7 @@
 #include <stdexcept>
 
+namespace example {
+
 void run()
 {
     try {
@@ -10,3 +12,5 @@ void run()
         }
     }
 }
+
+}  // namespace example

@@ -1,4 +1,4 @@
-double integrate(int steps)
+static double integrate(int steps)
 {
     double position = 0.0;
     for (int index = 0; index < steps; index++) {

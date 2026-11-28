@@ -1,3 +1,5 @@
+namespace example {
+
 int sum_positive(const int *items, int count)
 {
     int sum = 0;
@@ -9,3 +11,5 @@ int sum_positive(const int *items, int count)
     }
     return sum;
 }
+
+}  // namespace example

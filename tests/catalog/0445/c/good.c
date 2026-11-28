@@ -1,12 +1,13 @@
-int average(int sum, int count)
+static int average(int sum, int count)
 {
-    if (count == 0) {
-        return 0;
+    int result = 0;
+    if (count != 0) {
+        result = sum / count;
     }
-    return sum / count;
+    return result;
 }
 
-double ratio(double top, double bottom)
+static double ratio(double top, double bottom)
 {
     return top / bottom;   /* floating point: not reported by default */
 }

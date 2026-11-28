@@ -1,5 +1,7 @@
 #include <string>
 
+namespace example {
+
 class Config {
 public:
     explicit Config(const char *path)
@@ -13,3 +15,5 @@ private:
 };
 
 int Config::failures = 0;
+
+}  // namespace example

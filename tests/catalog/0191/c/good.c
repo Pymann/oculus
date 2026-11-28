@@ -2,10 +2,8 @@
 
 struct pair { int first; int second; };
 
-_Atomic struct pair shared;
-
-int first_of(void)
+static int first_of(const _Atomic struct pair *shared)
 {
-    struct pair copy = atomic_load(&shared);
+    const struct pair copy = atomic_load(shared);
     return copy.first;
 }

@@ -1,13 +1,13 @@
 #include <signal.h>
 #include <stdlib.h>
 
-static void on_fpe(int code)
+static _Noreturn void on_fpe(int code)
 {
     (void)code;
     _Exit(EXIT_FAILURE);
 }
 
-void install(void)
+static void install(void)
 {
-    (void)signal(SIGFPE, on_fpe);
+    (void)signal(SIGFPE, &on_fpe);
 }

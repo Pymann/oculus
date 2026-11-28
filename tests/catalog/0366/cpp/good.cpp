@@ -1,6 +1,8 @@
 #include <memory>
 #include <optional>
 
+namespace example {
+
 struct Item { int value; };
 
 int reuse()
@@ -11,3 +13,5 @@ int reuse()
     auto owned = std::make_unique<Item>(Item{ 2 });
     return owned->value;
 }
+
+}  // namespace example

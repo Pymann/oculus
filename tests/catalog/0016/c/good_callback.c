@@ -6,4 +6,7 @@ static void ignore_context(int code, void *context)
     (void)code;
 }
 
-handler_t default_handler = ignore_context;
+static handler_t default_handler(void)
+{
+    return &ignore_context;
+}

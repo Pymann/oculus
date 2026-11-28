@@ -1,6 +1,6 @@
 #include <stdarg.h>
 
-int second(int count, ...)
+static int second(int count, ...)
 {
     va_list args;
     va_start(args, count);

@@ -1,17 +1,19 @@
 #include <threads.h>
 
-static mtx_t lock;
-static int value;
+struct counter {
+    mtx_t lock;
+    int value;
+};
 
-static void bump_locked(void)
+static void bump_locked(struct counter *counter)
 {
-    value++;
+    counter->value++;
 }
 
-void bump_twice(void)
+static void bump_twice(struct counter *counter)
 {
-    (void)mtx_lock(&lock);
-    bump_locked();
-    bump_locked();
-    (void)mtx_unlock(&lock);
+    (void)mtx_lock(&counter->lock);
+    bump_locked(counter);
+    bump_locked(counter);
+    (void)mtx_unlock(&counter->lock);
 }

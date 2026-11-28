@@ -1,6 +1,6 @@
 int write_text(const char *text);
 
-void report(void)
+static void report(void)
 {
     (void)write_text("ready\n");
 }

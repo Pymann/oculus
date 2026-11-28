@@ -1,9 +1,9 @@
-#include <stdlib.h>
+_Noreturn void fail(void);
 
-int checked(int value)
+static int checked(int value)
 {
     if (value < 0) {
-        abort();   /* not a return */
+        fail();   /* not a return */
     }
     return value;
 }

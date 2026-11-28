@@ -1,5 +1,7 @@
 #include <utility>
 
+namespace example {
+
 class Name {
 public:
     Name() = default;
@@ -11,3 +13,5 @@ public:
 private:
     int size_ = 0;
 };
+
+}  // namespace example

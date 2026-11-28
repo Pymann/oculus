@@ -1,4 +1,4 @@
-int pick(int flag)
+static int pick(int flag)
 {
     int value = 0;
     if (flag != 0) {

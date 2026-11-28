@@ -7,10 +7,10 @@ static int work(void *argument)
     return (strchr(text, ' ') != NULL) ? 1 : 0;
 }
 
-void run(char *text)
+static void run(char *text)
 {
-    thrd_t worker;
-    if (thrd_create(&worker, work, text) == thrd_success) {
+    thrd_t worker = 0;
+    if (thrd_create(&worker, &work, text) == thrd_success) {
         (void)thrd_join(worker, NULL);
     }
 }

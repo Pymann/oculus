@@ -2,7 +2,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 
-void set_port(struct sockaddr_in *address, unsigned short port)
+static void set_port(struct sockaddr_in *address, unsigned short port)
 {
     address->sin_port = htons(port);
 }

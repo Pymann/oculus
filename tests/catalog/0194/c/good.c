@@ -1,14 +1,14 @@
-#include <stdlib.h>
+_Noreturn void halt(void);
 
-_Noreturn void fail(const char *reason)
+static _Noreturn void fail(const char *reason)
 {
     (void)reason;
-    abort();
+    halt();
 }
 
-void maybe_fail(int code)
+static void maybe_fail(int code)
 {
     if (code != 0) {
-        abort();
+        halt();
     }
 }

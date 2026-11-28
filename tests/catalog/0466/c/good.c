@@ -1,1 +1,4 @@
-const char *word = "café";
+static const char *word(void)
+{
+    return "café";
+}

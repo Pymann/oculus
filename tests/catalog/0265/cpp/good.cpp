@@ -1,6 +1,8 @@
 #include <chrono>
 #include <string>
 
+namespace example {
+
 using std::string;
 
 string greet()
@@ -13,3 +15,5 @@ std::chrono::seconds timeout()
     using namespace std::chrono_literals;
     return 5s;
 }
+
+}  // namespace example

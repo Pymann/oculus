@@ -1,4 +1,4 @@
-int find(const int *items, int count, int wanted)
+static int find(const int *items, int count, int wanted)
 {
     int index = 0;
     while (index < count) {

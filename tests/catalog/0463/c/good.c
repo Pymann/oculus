@@ -2,12 +2,12 @@
 #include <pthread.h>
 #include <signal.h>
 
-int alive(pthread_t worker)
+static int alive(pthread_t worker)
 {
     return pthread_kill(worker, 0) == 0;
 }
 
-void stop(pthread_t worker)
+static void stop(pthread_t worker)
 {
     (void)pthread_cancel(worker);
     (void)pthread_join(worker, NULL);

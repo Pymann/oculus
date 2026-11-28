@@ -2,4 +2,7 @@
 #if 0
 #error "never compiled"
 #endif
-int value;
+static int value(void)
+{
+    return 0;
+}

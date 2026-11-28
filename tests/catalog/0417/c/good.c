@@ -1,10 +1,14 @@
-int pick(int code)
+static int pick(int code)
 {
     int shared = 5;
+    int result = 0;
     switch (code) {
     case 1:
-        return shared;
+        result = shared;
+        break;
     default:
-        return 0;
+        result = 0;
+        break;
     }
+    return result;
 }

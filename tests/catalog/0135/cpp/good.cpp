@@ -1,5 +1,9 @@
+namespace example {
+
 int pick()
 {
-    int value = 5;
+    const int value = 5;
     return value;
 }
+
+}  // namespace example

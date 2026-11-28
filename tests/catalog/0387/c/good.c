@@ -2,7 +2,7 @@
  * A file with a long comment.
  */
 
-int first(void) { return 1; }   /* code and comment: one code line */
+static int first(void) { return 1; }   /* code and comment: one code line */
 
 // trailing comment line
-int second(void) { return 2; }
+static int second(void) { return 2; }

@@ -1,3 +1,5 @@
+namespace example {
+
 struct Tag {};
 struct Base {
     explicit Base(int value) : value(value) {}
@@ -10,3 +12,5 @@ struct Derived : Tag, Base {
 private:
     int extra_;
 };
+
+}  // namespace example

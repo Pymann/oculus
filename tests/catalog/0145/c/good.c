@@ -1,4 +1,9 @@
 #define SMALL_LIMIT 10
 #define LARGE_LIMIT 100
-int small = SMALL_LIMIT;
-int large = LARGE_LIMIT;
+
+static int range(void)
+{
+    const int small = SMALL_LIMIT;
+    const int large = LARGE_LIMIT;
+    return large - small;
+}

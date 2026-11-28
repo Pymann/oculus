@@ -1,10 +1,10 @@
 #include <threads.h>
 #include <time.h>
 
-int try_for(const struct timespec *until)
+static int try_for(const struct timespec *until)
 {
-    mtx_t lock;
-    int result;
+    mtx_t lock = { 0 };
+    int result = thrd_error;
     (void)mtx_init(&lock, mtx_timed);
     result = mtx_timedlock(&lock, until);
     if (result == thrd_success) {

@@ -1,29 +1,35 @@
 #include <stdatomic.h>
 #include <threads.h>
 
-static mtx_t lock;
-static cnd_t changed;
-static int ready;
-static atomic_int counter;
+/* The shared state is passed in, so the waits below work on one object. */
+struct shared {
+    mtx_t lock;
+    cnd_t changed;
+    int ready;
+    atomic_int counter;
+};
 
-void wait_ready(void)
+/* A condition wait is retried until its predicate holds. */
+static void wait_ready(struct shared *state)
 {
-    (void)mtx_lock(&lock);
-    while (ready == 0) {
-        (void)cnd_wait(&changed, &lock);
+    (void)mtx_lock(&state->lock);
+    while (state->ready == 0) {
+        (void)cnd_wait(&state->changed, &state->lock);
     }
-    (void)mtx_unlock(&lock);
+    (void)mtx_unlock(&state->lock);
 }
 
-void increment(void)
+/* A weak compare-exchange may fail spuriously: it is retried in a loop. */
+static void increment(struct shared *state)
 {
-    int expected = atomic_load(&counter);
-    while (!atomic_compare_exchange_weak(&counter, &expected, expected + 1)) {
+    int expected = atomic_load(&state->counter);
+    while (!atomic_compare_exchange_weak(&state->counter, &expected, expected + 1)) {
     }
 }
 
-int claim(void)
+/* A strong compare-exchange may stand alone. */
+static int claim(struct shared *state)
 {
     int expected = 0;
-    return atomic_compare_exchange_strong(&counter, &expected, 1);
+    return atomic_compare_exchange_strong(&state->counter, &expected, 1);
 }

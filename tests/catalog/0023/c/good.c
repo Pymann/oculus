@@ -1,1 +1,4 @@
-const char *question = "Really?" "?!";
+static const char *question(void)
+{
+    return "Really?" "?!";
+}

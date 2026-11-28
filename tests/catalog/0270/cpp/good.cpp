@@ -1,3 +1,5 @@
+namespace example {
+
 int larger(int left, int right)
 {
     return (left > right) ? left : right;
@@ -11,5 +13,7 @@ int &first(int &left, int &right)
 
 struct Counter {
     int value = 0;
-    Counter &add(int step) { value += step; return *this; }
+    Counter &add(int step) & { value += step; return *this; }
 };
+
+}  // namespace example

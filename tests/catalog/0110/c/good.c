@@ -1,4 +1,4 @@
-int grade(int score)
+static int grade(int score)
 {
     int result = 0;
     if (score > 90) {

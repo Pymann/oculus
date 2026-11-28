@@ -1,6 +1,6 @@
 #include <stdio.h>
 
-void mark(const char *path)
+static void mark(const char *path)
 {
     FILE *stream = fopen(path, "r+");
     if (stream != NULL) {

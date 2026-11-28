@@ -1,5 +1,7 @@
 #include <cstdint>
 
+namespace example {
+
 using field_t = unsigned int;
 
 template <typename T>
@@ -13,3 +15,5 @@ struct Settings {
     signed int offset : 4;
     Holder<unsigned int> holder;   /* the instantiation is unsigned int */
 };
+
+}  // namespace example

@@ -1,1 +1,4 @@
-const char *line = "\x1B\n";
+static const char *line(void)
+{
+    return "\x1B\n";
+}

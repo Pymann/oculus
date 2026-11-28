@@ -1,6 +1,6 @@
 #include <stddef.h>
 
-void *none(void)
+static void *none(void)
 {
     return (void *)0;
 }

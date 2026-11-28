@@ -1,4 +1,4 @@
-int scale(int code)
+static int scale(int code)
 {
     int result = 1;
     switch (code) {

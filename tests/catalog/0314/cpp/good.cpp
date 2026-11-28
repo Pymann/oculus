@@ -1,5 +1,7 @@
 #include <thread>
 
+namespace example {
+
 void work() {}
 
 void start()
@@ -8,3 +10,5 @@ void start()
     worker.join();
     std::jthread joined(work);   /* joins in its destructor */
 }
+
+}  // namespace example

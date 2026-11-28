@@ -1,6 +1,8 @@
 #include <memory>
 #include <vector>
 
+namespace example {
+
 struct Node { int value; };
 
 int read_value()
@@ -9,3 +11,5 @@ int read_value()
     std::vector<Node> nodes(3U);
     return node->value + static_cast<int>(nodes.size());
 }
+
+}  // namespace example

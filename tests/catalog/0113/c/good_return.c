@@ -1,9 +1,13 @@
-int cost(int code)
+static int cost(int code)
 {
+    int result = 0;
     switch (code) {
     case 1:
-        return 5;
+        result = 5;
+        break;
     default:
-        return 0;
+        result = 0;
+        break;
     }
+    return result;
 }

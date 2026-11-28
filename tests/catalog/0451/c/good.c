@@ -1,12 +1,12 @@
 #include <stdlib.h>
 #include <time.h>
 
-void init_dice(void)
+static void init_dice(void)
 {
     srand((unsigned int)time(NULL));
 }
 
-int roll(void)
+static int roll(void)
 {
     return (rand() % 6) + 1;
 }

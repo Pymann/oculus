@@ -1,3 +1,5 @@
+namespace example {
+
 struct Condition {
     bool value;
     explicit operator bool() const { return value; }
@@ -12,3 +14,5 @@ Condition operator|(const Condition &left, const Condition &right)
 {
     return Condition{ left.value || right.value };
 }
+
+}  // namespace example

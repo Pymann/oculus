@@ -1,10 +1,11 @@
-#include <stdio.h>
 #include <string.h>
 
-int save(FILE *file, int value, char *copy)
+int store(int value);
+
+static int save(int value, char *copy)
 {
-    int written = fprintf(file, "%d\n", value);
-    (void)fflush(file);
+    const int stored = store(value);
+    (void)store(0);
     memcpy(copy, "x", 2U);   /* returns its argument: ignorable */
-    return (fclose(file) == 0) && (written > 0);
+    return stored;
 }

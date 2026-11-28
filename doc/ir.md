@@ -746,7 +746,8 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   that has a char type).
   Batch 37 marks: `missing_return` (the closing brace of a non-void function
   whose exit the CFG reaches from a block that ends in neither return, throw
-  nor a noreturn call), `never_returns` (the name of a non-virtual function
+  nor a noreturn call; the try dispatch's edge for an exception that no
+  handler takes does not count), `never_returns` (the name of a non-virtual function
   with a non-empty body whose exit no CFG path reaches, without throw and
   without directives in the body; main, templates and functions already
   declared noreturn left out), `escaping_address` (a return of `&local`, of a

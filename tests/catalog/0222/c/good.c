@@ -1,18 +1,19 @@
 #include <threads.h>
 
-static mtx_t lock;
-static int value;
+struct counter {
+    mtx_t lock;
+    int value;
+};
 
-int take(void)
+static int take(struct counter *counter)
 {
     int result = -1;
-    if (mtx_trylock(&lock) != thrd_success) {
-        return -1;
+    if (mtx_trylock(&counter->lock) == thrd_success) {
+        if (counter->value != 0) {
+            counter->value--;
+            result = 0;
+        }
+        (void)mtx_unlock(&counter->lock);
     }
-    if (value != 0) {
-        value--;
-        result = 0;
-    }
-    (void)mtx_unlock(&lock);
     return result;
 }

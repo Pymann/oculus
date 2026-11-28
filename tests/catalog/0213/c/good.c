@@ -1,6 +1,6 @@
 #include <stdio.h>
 
-int count_lines(FILE *stream)
+static int count_lines(FILE *stream)
 {
     int lines = 0;
     int item = getc(stream);

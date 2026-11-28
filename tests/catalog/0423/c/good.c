@@ -4,7 +4,7 @@ struct box {
 
 struct box make(void);
 
-int touch(void)
+static int touch(void)
 {
     struct box copy = make();
     copy.values[0] = 1;

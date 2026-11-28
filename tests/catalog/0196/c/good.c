@@ -1,3 +1,3 @@
-typedef int handler(int);
+typedef int handler(int value);
 
 handler process;

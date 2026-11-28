@@ -1,15 +1,20 @@
 #define _XOPEN_SOURCE 700
-#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
-int set_mode(const char *mode)
+static int set_mode(const char *mode)
 {
-    static char entry[64];
-    (void)snprintf(entry, sizeof entry, "MODE=%s", mode);
-    return putenv(entry);
+    static char entry[64] = "MODE=";
+    int result = -1;
+    const size_t length = strlen(mode);
+    if (length < (sizeof entry - 5U)) {
+        (void)memcpy(&entry[5], mode, length + 1U);
+        result = putenv(entry);
+    }
+    return result;
 }
 
-int set_level(const char *level)
+static int set_level(const char *level)
 {
     return setenv("LEVEL", level, 1);
 }

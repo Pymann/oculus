@@ -1,13 +1,14 @@
-#include <stdio.h>
 #include <stdlib.h>
+
+void flush_logs(void);
 
 static void on_exit_handler(void)
 {
-    (void)fflush(stdout);
+    flush_logs();
 }
 
 int main(void)
 {
-    (void)atexit(on_exit_handler);
+    (void)atexit(&on_exit_handler);
     return 0;
 }

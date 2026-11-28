@@ -1,4 +1,4 @@
-int label(int value)
+static int label(int value)
 {
     int result = 0;
     if (value > 10) {

@@ -1,6 +1,6 @@
 #define RETRIES 3
 
-int retries(void)
+static int retries(void)
 {
     return RETRIES;
 }

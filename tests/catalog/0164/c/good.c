@@ -1,8 +1,6 @@
 #include <stdatomic.h>
 
-static atomic_bool stop_requested;
-
-void request_stop(void)
+static void request_stop(atomic_bool *stop_requested)
 {
-    atomic_store(&stop_requested, 1);
+    atomic_store(stop_requested, 1);
 }

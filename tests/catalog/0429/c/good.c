@@ -1,6 +1,6 @@
 #include <stdarg.h>
 
-char first(int count, ...)
+static char first(int count, ...)
 {
     va_list args;
     va_start(args, count);

@@ -1,8 +1,13 @@
 #include <array>
 
-std::array<int, 16> samples{};
-
 int main(int argc, char *argv[])
 {
-    return argc + (argv[0] != nullptr ? 0 : 1);
+    int result = 1;
+    try {
+        const std::array<int, 16> samples{};
+        result = argc + samples[0] + (argv[0] != nullptr ? 0 : 1);
+    } catch (...) {
+        result = 1;
+    }
+    return result;
 }

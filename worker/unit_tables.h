@@ -2651,6 +2651,7 @@ public:
         finish_batch44();
         finish_batch45();
         finish_batch47();
+        finish_batch48();
         if (creates_threads_) {
             for (SourceLocation call : unsafe_calls_) add_ast_mark("unsafe_in_threads", call);
         }
@@ -4392,6 +4393,9 @@ public:
             for (const CFGBlock::AdjacentBlock &before : exit.preds()) {
                 const CFGBlock *block = before.getReachableBlock();
                 if (block == nullptr || seen.count(block) == 0 || block->hasNoReturnElement()) continue;
+                // The try dispatch's edge to the exit is an exception no handler takes.
+                const Stmt *terminator = block->getTerminatorStmt();
+                if (terminator != nullptr && isa<CXXTryStmt>(terminator)) continue;
                 const Stmt *last = last_stmt(*block);
                 if (last != nullptr && (isa<ReturnStmt>(last) || isa<CXXThrowExpr>(last))) continue;
                 add_ast_mark("missing_return", body->getRBracLoc());
@@ -5348,6 +5352,7 @@ public:
             bool invalid = false;
             const char *spelled = sm_.getCharacterData(sm_.getSpellingLoc(atomic->getBuiltinLoc()), &invalid);
             if (lang.CPlusPlus || invalid || spelled == nullptr || std::strncmp(spelled, "__c11_atomic", 12) != 0) return;
+            if (atomic->getOp() == AtomicExpr::AO__c11_atomic_init) return;   // no order operand
             note_order(atomic->getOrder());
             if (atomic->getOp() == AtomicExpr::AO__c11_atomic_compare_exchange_strong || atomic->getOp() == AtomicExpr::AO__c11_atomic_compare_exchange_weak) {
                 note_order(atomic->getOrderFail());
@@ -5489,6 +5494,90 @@ public:
             return method != nullptr && method->isConst() && call->getImplicitObjectArgument() == expr;
         }
         return false;
+    }
+
+    // Batch 48 statement facts: unsigned_constant_wrap (OC-0093), enum_out_of_range
+    // (OC-0261, C++: a cast of a constant to an enum that is not a value of
+    // its enumerators; flag-like enums and enums without enumerators are
+    // left out) and the fopen calls for read_write_same_file (OC-0174).
+    void note_batch48(const Stmt *stmt) {
+        if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            BinaryOperatorKind kind = binary->getOpcode();
+            QualType type = binary->getType();
+            if ((kind != BO_Add && kind != BO_Sub && kind != BO_Mul) || !type->isUnsignedIntegerType() || type->isBooleanType()) return;
+            if (binary->isValueDependent() || binary->isTypeDependent()) return;
+            Expr::EvalResult left;
+            Expr::EvalResult right;
+            if (!binary->getLHS()->EvaluateAsInt(left, context_) || !binary->getRHS()->EvaluateAsInt(right, context_)) return;
+            if (!binary->getLHS()->isIntegerConstantExpr(context_) || !binary->getRHS()->isIntegerConstantExpr(context_)) return;
+            unsigned width = static_cast<unsigned>(context_.getTypeSize(type));
+            llvm::APInt one = left.Val.getInt().extOrTrunc(width);
+            llvm::APInt two = right.Val.getInt().extOrTrunc(width);
+            // -1 (0 - n) converted to unsigned is an idiom that is allowed.
+            if (kind == BO_Sub && one.isZero()) return;
+            bool overflow = false;
+            if (kind == BO_Add) (void)one.uadd_ov(two, overflow);
+            if (kind == BO_Sub) (void)one.usub_ov(two, overflow);
+            if (kind == BO_Mul) (void)one.umul_ov(two, overflow);
+            if (overflow) add_ast_mark("unsigned_constant_wrap", binary->getBeginLoc());
+            return;
+        }
+        if (const auto *cast = dyn_cast<ExplicitCastExpr>(stmt)) {
+            const auto *target = cast->getType()->getAs<EnumType>();
+            if (!context_.getLangOpts().CPlusPlus || target == nullptr || cast->isValueDependent() || cast->getSubExpr()->getType()->isEnumeralType()) return;
+            const EnumDecl *decl = target->getDecl()->getDefinition();
+            Expr::EvalResult value;
+            if (decl == nullptr || !cast->getSubExpr()->EvaluateAsInt(value, context_)) return;
+            bool known = false;
+            bool flags = true;
+            int count = 0;
+            for (const EnumConstantDecl *one : decl->enumerators()) {
+                const llvm::APSInt &number = one->getInitVal();
+                ++count;
+                known = known || llvm::APSInt::isSameValue(number, value.Val.getInt());
+                flags = flags && (number.isZero() || (!number.isNegative() && number.isPowerOf2()));
+            }
+            if (count > 0 && !known && !(flags && count > 2)) add_ast_mark("enum_out_of_range", cast->getBeginLoc());
+            return;
+        }
+        const auto *call = dyn_cast<CallExpr>(stmt);
+        const FunctionDecl *callee = call != nullptr ? library_callee(call) : nullptr;
+        if (callee == nullptr || callee->getName() == "") return;
+        llvm::StringRef name = callee->getName();
+        const Decl *home = enclosing_function_decl(call);
+        if (home == nullptr) return;
+        if (name == "fclose" || name == "freopen") {
+            file_events_.push_back({offset_of(call), 0, "", call, home});
+            return;
+        }
+        if (name != "fopen" || call->getNumArgs() != 2) return;
+        const auto *path = dyn_cast<StringLiteral>(call->getArg(0)->IgnoreParenImpCasts());
+        const auto *mode = dyn_cast<StringLiteral>(call->getArg(1)->IgnoreParenImpCasts());
+        if (path == nullptr || mode == nullptr || !path->isOrdinary() || !mode->isOrdinary()) return;
+        llvm::StringRef text = mode->getString();
+        if (text.empty() || text.contains('+')) return;
+        int direction = text[0] == 'r' ? 1 : (text[0] == 'w' || text[0] == 'a') ? 2 : 0;
+        if (direction > 0) file_events_.push_back({offset_of(call), direction, path->getString().str(), call, home});
+    }
+
+    // Batch 48 unit facts: read_write_same_file (a fopen of a literal name
+    // for one direction after a fopen of the same name for the other, in one
+    // function, with no fclose or freopen in between).
+    void finish_batch48() {
+        std::sort(file_events_.begin(), file_events_.end(), [](const FileEvent &left, const FileEvent &right) { return left.offset < right.offset; });
+        for (size_t at = 0; at < file_events_.size(); ++at) {
+            const FileEvent &open = file_events_[at];
+            if (open.direction == 0) continue;
+            for (size_t back = at; back-- > 0;) {
+                const FileEvent &earlier = file_events_[back];
+                if (earlier.home != open.home) continue;
+                if (earlier.direction == 0) break;
+                if (earlier.path == open.path && earlier.direction != open.direction) {
+                    add_ast_mark("read_write_same_file", open.call->getBeginLoc());
+                    break;
+                }
+            }
+        }
     }
 
     // Batch 47 declaration facts: the variable-length arrays whose size is a
@@ -7258,6 +7347,7 @@ public:
         note_batch45(stmt);
         note_batch46(stmt);
         note_batch47(stmt);
+        note_batch48(stmt);
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
             if (std_class(make->getType(), "thread") || std_class(make->getType(), "jthread")) creates_threads_ = true;
@@ -8056,6 +8146,14 @@ private:
     std::map<const VarDecl *, std::vector<VaOp>> buffer_values_;
     std::map<const VarDecl *, std::vector<VaOp>> buffer_reads_;
     std::vector<std::pair<const ParmVarDecl *, SourceLocation>> vla_sizes_;
+    struct FileEvent {
+        unsigned offset = 0;
+        int direction = 0;     // 0 fclose or freopen, 1 read, 2 write
+        std::string path;
+        const CallExpr *call = nullptr;
+        const Decl *home = nullptr;
+    };
+    std::vector<FileEvent> file_events_;
     std::set<const FunctionDecl *> decayed_functions_;
     std::vector<const FunctionDecl *> defined_functions_;
     struct MutexOp {

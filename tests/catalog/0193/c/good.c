@@ -1,6 +1,6 @@
-#include <stdlib.h>
+_Noreturn void halt(void);
 
-_Noreturn void fail(void)
+static _Noreturn void fail(void)
 {
-    abort();
+    halt();
 }

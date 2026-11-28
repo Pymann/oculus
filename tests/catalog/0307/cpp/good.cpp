@@ -2,10 +2,12 @@
 
 int main()
 {
+    int result = 1;
     try {
-        std::vector<int> values(1000U);
-        return static_cast<int>(values.size() % 2U);
+        const std::vector<int> values(1000U);
+        result = static_cast<int>(values.size() % 2U);
     } catch (...) {
-        return 1;
+        result = 1;
     }
+    return result;
 }

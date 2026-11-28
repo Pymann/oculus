@@ -1,6 +1,8 @@
 #include <string>
 #include <vector>
 
+namespace example {
+
 std::vector<std::string> split(const std::string &text);
 std::string load(const char *name);
 
@@ -13,3 +15,5 @@ int count_words()
     }
     return words;
 }
+
+}  // namespace example

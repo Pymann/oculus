@@ -1,6 +1,6 @@
 #include <stddef.h>
 
-int *nothing(void)
+static int *nothing(void)
 {
     int zero = 0;
     (void)zero;

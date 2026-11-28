@@ -6,4 +6,7 @@
 #define SECOND 3
 #endif
 
-int value = PICK(1, SECOND);
+static int value(void)
+{
+    return PICK(1, SECOND);
+}

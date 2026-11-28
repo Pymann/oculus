@@ -3,7 +3,7 @@
 
 struct packet { size_t size; unsigned char data[]; };
 
-struct packet *make_packet(size_t size)
+static struct packet *make_packet(size_t size)
 {
     struct packet *result = malloc(sizeof *result + size);
     if (result != NULL) {

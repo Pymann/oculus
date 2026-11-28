@@ -1,9 +1,10 @@
-#include <stdlib.h>
+_Noreturn void halt(void);
+_Noreturn void restart(int code);
 
-_Noreturn void fail(int code)
+static _Noreturn void fail(int code)
 {
     if (code != 0) {
-        exit(code);
+        restart(code);
     }
-    abort();
+    halt();
 }

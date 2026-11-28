@@ -1,10 +1,9 @@
 /* comments and directives may come first */
 #define FEATURE_LEVEL 2
-#include <stdio.h>
+#include <stdint.h>
 
-static int counter;
-
-int show(void)
+static int32_t level(void)
 {
-    return printf("%d\n", counter);
+    const int32_t value = FEATURE_LEVEL;
+    return value;
 }

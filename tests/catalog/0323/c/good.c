@@ -1,6 +1,6 @@
 #include <stdio.h>
 
-void label(char *target, size_t size, const char *name)
+static void label(char *target, size_t size, const char *name)
 {
     (void)snprintf(target, size, "%s", name);
 }

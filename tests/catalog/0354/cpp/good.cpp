@@ -1,5 +1,7 @@
 #include <vector>
 
+namespace example {
+
 class Buffer {
 public:
     Buffer() : data_(8U) {}
@@ -16,3 +18,5 @@ public:
     Handle(Handle &&) noexcept = default;
     Handle &operator=(Handle &&) noexcept = default;
 };
+
+}  // namespace example

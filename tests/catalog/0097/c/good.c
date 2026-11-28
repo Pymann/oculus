@@ -1,6 +1,6 @@
 int read_byte(void);
 
-int skip_spaces(void)
+static int skip_spaces(void)
 {
     int next = read_byte();
     while (next == ' ') {

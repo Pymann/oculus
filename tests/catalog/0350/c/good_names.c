@@ -1,7 +1,5 @@
 /* An identifier that merely contains "asm" is not assembly. */
-static int plasma_level;
-
-int read_plasma(void)
+static int read_plasma(const int *plasma_level)
 {
-    return plasma_level;
+    return *plasma_level;
 }

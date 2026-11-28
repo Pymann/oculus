@@ -1,6 +1,8 @@
 #include <string>
 #include <utility>
 
+namespace example {
+
 void consume(std::string text);
 void fill(int &target);
 
@@ -13,3 +15,5 @@ int area(int width)
     consume(std::move(name));     // moved from
     return width * height + filled;
 }
+
+}  // namespace example

@@ -8,4 +8,8 @@ struct outer {
     int count;
 };
 
-struct outer item = { .part.value = 1, .count = 5 };
+static int count(void)
+{
+    const struct outer item = { .part.value = 1, .count = 5 };
+    return item.count;
+}

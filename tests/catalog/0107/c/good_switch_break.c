@@ -1,4 +1,4 @@
-int count_ones(const int *items, int count)
+static int count_ones(const int *items, int count)
 {
     int ones = 0;
     for (int index = 0; index < count; index++) {

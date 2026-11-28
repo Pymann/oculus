@@ -6,3 +6,8 @@ static inline void swap(int *left, int *right)
 }
 
 #define LIMIT 10
+
+static int limit(void)
+{
+    return LIMIT;
+}

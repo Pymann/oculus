@@ -1,2 +1,6 @@
 #define FIELD_COUNT 3
-int field_count = FIELD_COUNT;
+
+static int field_count(void)
+{
+    return FIELD_COUNT;
+}

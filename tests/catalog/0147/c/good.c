@@ -3,7 +3,7 @@
 #define NAME(x) #x
 #define DECLARE(type, name) type name
 
-int twice(int value)
+static int twice(int value)
 {
     DECLARE(int, result) = DOUBLE(value + 1);
     (void)NAME(value);

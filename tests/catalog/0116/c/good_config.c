@@ -1,11 +1,15 @@
-int clock_kind(int clock_id)
+static int clock_kind(int clock_id)
 {
+    int result = -1;
     switch (clock_id) {
 #if defined(CLOCK_KIND_REALTIME)
     case 1:
-        return 10;
+        result = 10;
+        break;
 #endif
     default:
-        return -1;
+        result = -1;
+        break;
     }
+    return result;
 }

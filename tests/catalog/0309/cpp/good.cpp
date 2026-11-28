@@ -1,12 +1,18 @@
 #include <stdexcept>
 
+namespace example {
+
 int run()
 {
+    int result = 0;
     try {
         throw std::out_of_range("index");
     } catch (const std::exception &error) {
-        return (error.what() != nullptr) ? 1 : 2;
+        result = (error.what() != nullptr) ? 1 : 2;
     } catch (int code) {
-        return code;
+        result = code;
     }
+    return result;
 }
+
+}  // namespace example

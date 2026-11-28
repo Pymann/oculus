@@ -1,5 +1,7 @@
 #include <vector>
 
+namespace example {
+
 int sum_positive(const std::vector<int> &items)
 {
     int sum = 0;
@@ -11,3 +13,5 @@ int sum_positive(const std::vector<int> &items)
     }
     return sum;
 }
+
+}  // namespace example

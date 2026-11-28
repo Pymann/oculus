@@ -1,4 +1,4 @@
-int sign(int value)
+static int sign(int value)
 {
     int result = 0;
     if (value < 0) {

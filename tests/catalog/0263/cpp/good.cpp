@@ -7,5 +7,11 @@ int run()
 
 int main()
 {
-    return tools::run();
+    int result = 1;
+    try {
+        result = tools::run();
+    } catch (...) {
+        result = 1;
+    }
+    return result;
 }

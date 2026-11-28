@@ -1,9 +1,10 @@
 #define IN_RANGE(value) (((value) >= 0) && ((value) <= 100))
 
-int classify(int value)
+static int classify(int value)
 {
-    if (!IN_RANGE(value)) {   /* the macro is not expanded: counts as 1 */
-        return -1;
+    int result = -1;
+    if (IN_RANGE(value)) {   /* the macro is not expanded: counts as 1 */
+        result = (value > 50) ? 1 : 0;
     }
-    return (value > 50) ? 1 : 0;
+    return result;
 }

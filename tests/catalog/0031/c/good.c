@@ -1,4 +1,4 @@
-void calibrate(void)
+static void calibrate(void)
 {
     int offset_x = 1;
     int offset_y = 2;

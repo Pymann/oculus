@@ -1,4 +1,4 @@
-int first_positive(const int *items, int count)
+static int first_positive(const int *items, int count)
 {
     int result = 0;
     for (int index = 0; index < count; index++) {

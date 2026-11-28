@@ -1,6 +1,6 @@
 #ifndef GOOD_H
 #define GOOD_H
-extern int total_count;
+extern const int total_count;
 int twice(int value);
 
 static inline int half(int value)

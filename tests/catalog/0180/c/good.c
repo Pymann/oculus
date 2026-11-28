@@ -1,6 +1,11 @@
-static int used_counter;
+static const int step = 2;
 
-int bump(void)
+static int bump(int value)
 {
-    return ++used_counter;
+    return value + step;
+}
+
+static int drop(int value)
+{
+    return value - step;
 }

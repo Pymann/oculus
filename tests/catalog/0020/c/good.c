@@ -1,4 +1,11 @@
 /* configuration values */
-int retries = 3;
+static int retries(void)
+{
+    return 3;
+}
+
 /* delay in milliseconds */
-int delay = 10;
+static int delay(void)
+{
+    return 10;
+}

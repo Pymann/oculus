@@ -1,3 +1,6 @@
 #include <wchar.h>
 
-const wchar_t *reset = L"\x1B" L"cm";
+static const wchar_t *reset(void)
+{
+    return L"\x1B" L"cm";
+}

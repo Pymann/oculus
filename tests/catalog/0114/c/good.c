@@ -1,4 +1,4 @@
-void handle(int code, int *state)
+static void handle(int code, int *state)
 {
     switch (code) {
     case 1:

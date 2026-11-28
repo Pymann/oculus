@@ -1,10 +1,13 @@
-typedef void (*handler_t)(int);
+typedef void (*handler_t)(int code);
 
 void on_error(int code);
 
-handler_t current = &on_error;
+static handler_t current(void)
+{
+    return &on_error;
+}
 
-void report(void)
+static void report(void)
 {
     on_error(1);
 }

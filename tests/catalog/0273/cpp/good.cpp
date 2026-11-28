@@ -1,3 +1,5 @@
+namespace example {
+
 class Buffer {
 public:
     const int *data() const { return items_; }
@@ -6,3 +8,5 @@ public:
 private:
     int *items_ = nullptr;
 };
+
+}  // namespace example

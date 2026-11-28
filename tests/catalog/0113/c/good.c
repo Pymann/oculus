@@ -1,4 +1,4 @@
-int cost(int code)
+static int cost(int code)
 {
     int result = 0;
     switch (code) {

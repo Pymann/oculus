@@ -1,6 +1,6 @@
 #include <stddef.h>
 
-void sort(int *items, size_t count)
+static void sort(int *items, size_t count)
 {
     for (size_t outer = 1U; outer < count; outer++) {
         int item = items[outer];

@@ -1,5 +1,7 @@
 #include <compare>
 
+namespace example {
+
 class Money {
 public:
     explicit Money(long cents) : cents_(cents) {}
@@ -9,3 +11,5 @@ public:
 private:
     long cents_;
 };
+
+}  // namespace example

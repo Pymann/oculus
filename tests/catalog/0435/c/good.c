@@ -1,8 +1,8 @@
 #include <stdio.h>
 
-void reread(FILE *stream)
+static void reread(FILE *stream)
 {
-    fpos_t position;
+    fpos_t position = { 0 };
     if (fgetpos(stream, &position) == 0) {
         (void)getc(stream);
         (void)fsetpos(stream, &position);

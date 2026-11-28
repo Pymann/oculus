@@ -1,3 +1,5 @@
+namespace example {
+
 struct Point { int x; int y; };   /* aggregate: no invariant */
 
 class Range {
@@ -10,3 +12,5 @@ private:
     int low_;
     int high_;
 };
+
+}  // namespace example

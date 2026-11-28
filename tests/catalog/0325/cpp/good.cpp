@@ -1,9 +1,14 @@
 #include <charconv>
+#include <string_view>
 #include <system_error>
-#include <cstring>
 
-bool parse(const char *text, long &value)
+namespace example {
+
+bool parse(std::string_view text, long &value)
 {
-    auto result = std::from_chars(text, text + std::strlen(text), value);
+    const char *const last = &text.data()[text.size()];
+    const auto result = std::from_chars(text.data(), last, value);
     return result.ec == std::errc();
 }
+
+}  // namespace example

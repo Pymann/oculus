@@ -1,7 +1,11 @@
 #include <vector>
 
+namespace example {
+
 struct Item {
     int id;
 };
 
-std::vector<::Item> items;   // '<' followed by '::', not a digraph
+using Items = std::vector<::example::Item>;   // '<' followed by '::', not a digraph
+
+}  // namespace example

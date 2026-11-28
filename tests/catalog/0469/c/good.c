@@ -8,7 +8,7 @@ static void on_interrupt(int code)
     interrupted = 1;
 }
 
-void install(void)
+static void install(void)
 {
-    (void)signal(SIGINT, on_interrupt);
+    (void)signal(SIGINT, &on_interrupt);
 }

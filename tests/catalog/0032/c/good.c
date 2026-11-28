@@ -1,7 +1,10 @@
-int total;
+static int total(void)
+{
+    return 0;
+}
 
-int add(int value)
+static int add(int value)
 {
     int doubled = value * 2;
-    return doubled;
+    return doubled + total();
 }

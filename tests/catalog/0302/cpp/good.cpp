@@ -1,3 +1,5 @@
+namespace example {
+
 void run(int mode)
 {
     try {
@@ -10,3 +12,5 @@ void run(int mode)
     } catch (...) {
     }
 }
+
+}  // namespace example

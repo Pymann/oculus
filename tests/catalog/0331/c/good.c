@@ -1,6 +1,6 @@
 #include "good.h"
 
-int total_count = 0;
+const int total_count = 0;
 
 int twice(int value)
 {
