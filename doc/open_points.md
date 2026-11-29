@@ -461,6 +461,14 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   parameters, templates, deduced return types and completed array bounds are
   not compared. Findings in the real projects: yyjson 59, fmt 31, sqlite 135,
   imgui 113, Zephyr 11 (parameter names that differ from the header).
+- **OC-0467**: an effect (`++`, `--`, assignment, `new`, `delete`, `throw`, a
+  call known to have an effect) written entirely in a macro argument is
+  reported when the program holds it more than once within one expansion; an
+  argument the macro drops is reported when it contains `++`, `--` or an
+  assignment and no other expansion evaluates its text. Parameters that are
+  only stringified or pasted do not count as dropped. Findings in the real
+  projects: yyjson 2 (`repeat16`), fmt 20 (`EXPECT_PRINTF`), sqlite 44
+  (`VVA_ONLY`, `TESTONLY`, `assert` without NDEBUG checks), imgui 0, Zephyr 4.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

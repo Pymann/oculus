@@ -1,0 +1,25 @@
+# OC-0467 no_side_effect_unsafe_macro_args (catalogue in Pymann/coding-rules).
+# Mark (doc/ir.md): unsafe_macro_argument.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: UnsafeMacroArgumentRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 467, "safety.c90-.12.2.no_side_effect_unsafe_macro_args", "Arguments of macros that use a parameter more than once or not at all have no side effects", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "unsafe_macro_argument", 467, "the macro evaluates this argument more than once or not at all, so its side effect happens as often; compute it before the macro", out]

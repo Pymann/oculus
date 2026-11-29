@@ -975,6 +975,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   Batch 65 mark: `redeclared_differently` (a redeclaration of a function or
   object whose type, return type or a parameter name is written differently
   from the previous declaration; at the first difference).
+  Batch 66 mark: `unsafe_macro_argument` (a side effect written in the
+  argument of a function-like macro that evaluates it more than once or not
+  at all).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

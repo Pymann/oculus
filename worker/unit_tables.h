@@ -2690,6 +2690,7 @@ public:
         finish_batch63();
         finish_batch64();
         finish_batch65();
+        finish_batch66();
         if (creates_threads_) {
             for (SourceLocation call : unsafe_calls_) add_ast_mark("unsafe_in_threads", call);
         }
@@ -7150,6 +7151,107 @@ public:
         }
     }
 
+    // Batch 66: side effects in arguments of macros that use the parameter
+    // more than once or not at all (OC-0467).
+    std::map<FileID, std::vector<std::pair<unsigned, unsigned>>> unsafe_args_;  // spelling offsets of such arguments
+    std::set<unsigned> unsafe_marked_;
+    // effects written in such an argument, by spelling and by the outermost
+    // expansion (a macro body expanded twice holds two separate copies)
+    std::map<std::pair<unsigned, unsigned>, std::set<const Stmt *>> effect_copies_;
+    std::vector<std::pair<SourceLocation, SourceLocation>> unused_args_;  // first effect token, start of the argument
+    std::set<unsigned> spelled_exprs_;                                // spelling of every expression from a macro
+
+    void note_unsafe_macro_args(const MacroDefinition &definition, const MacroArgs *args) {
+        const MacroInfo *info = definition.getMacroInfo();
+        if (info == nullptr || args == nullptr || !info->isFunctionLike()) return;
+        llvm::ArrayRef<Token> body = info->tokens();
+        unsigned index = 0;
+        for (const IdentifierInfo *param : info->params()) {
+            if (index >= args->getNumMacroArguments()) break;
+            int uses = 0, pasted_uses = 0;
+            for (size_t at = 0; at < body.size(); ++at) {
+                if (body[at].getIdentifierInfo() != param) continue;
+                bool pasted = (at > 0 && body[at - 1].isOneOf(tok::hash, tok::hashhash, tok::hashat)) ||
+                              (at + 1 < body.size() && body[at + 1].is(tok::hashhash));
+                if (pasted) ++pasted_uses; else ++uses;
+            }
+            const Token *arg = args->getUnexpArgument(index);
+            ++index;
+            // a parameter only turned into a string or pasted is text, which
+            // an enclosing macro may evaluate once
+            if (uses == 1 || (uses == 0 && pasted_uses > 0) || arg == nullptr || arg->is(tok::eof)) continue;
+            const Token *last = arg;
+            while (!last[1].is(tok::eof)) ++last;
+            SourceLocation begin = sm_.getSpellingLoc(arg->getLocation()), end = sm_.getSpellingLoc(last->getLocation());
+            if (!begin.isFileID() || !user_location(sm_, begin) || sm_.getFileID(begin) != sm_.getFileID(end)) continue;
+            unsigned from = sm_.getFileOffset(begin), to = sm_.getFileOffset(end);
+            if (uses == 0) {
+                // never evaluated: an increment or an assignment in the tokens
+                for (const Token *token = arg; !token->is(tok::eof); ++token) {
+                    if (token->isOneOf(tok::plusplus, tok::minusminus, tok::equal, tok::plusequal, tok::minusequal, tok::starequal,
+                                       tok::slashequal, tok::percentequal, tok::ampequal, tok::pipeequal, tok::caretequal,
+                                       tok::lesslessequal, tok::greatergreaterequal)) {
+                        unused_args_.push_back({sm_.getSpellingLoc(token->getLocation()), begin});
+                        break;
+                    }
+                }
+                continue;
+            }
+            unsafe_args_[sm_.getFileID(begin)].push_back({from, to});
+        }
+    }
+
+    void finish_batch66() {
+        // more than one copy of the effect in the program: evaluated more than once
+        for (const auto &entry : effect_copies_) {
+            if (entry.second.size() >= 2 && unsafe_marked_.insert(entry.first.first).second)
+                add_ast_mark("unsafe_macro_argument", SourceLocation::getFromRawEncoding(entry.first.first));
+        }
+        // an argument the macro drops, unless another expansion evaluates its text
+        for (const auto &unused : unused_args_) {
+            if (spelled_exprs_.count(unused.second.getRawEncoding()) != 0) continue;
+            if (unsafe_marked_.insert(unused.first.getRawEncoding()).second) add_ast_mark("unsafe_macro_argument", unused.first);
+        }
+    }
+
+    bool own_effect(const Stmt *stmt) {
+        if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) return unary->isIncrementDecrementOp();
+        if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) return binary->isAssignmentOp();
+        if (isa<CXXThrowExpr>(stmt) || isa<CXXNewExpr>(stmt) || isa<CXXDeleteExpr>(stmt)) return true;
+        if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+            if (const auto *op = dyn_cast<CXXOperatorCallExpr>(call)) {
+                if (op->isAssignmentOp() || op->getOperator() == OO_PlusPlus || op->getOperator() == OO_MinusMinus) return true;
+            }
+            const FunctionDecl *callee = call->getDirectCallee();
+            const FunctionDecl *definition = nullptr;
+            bool known = callee != nullptr && ((callee->hasBody(definition) && definition != nullptr) || callee->getBuiltinID() != 0 ||
+                                               sm_.isInSystemHeader(sm_.getExpansionLoc(callee->getLocation())));
+            return known && !callee->isDependentContext() && !pure_function(callee, 0);
+        }
+        return false;
+    }
+
+    void note_batch66(const Stmt *stmt) {
+        if (!stmt->getBeginLoc().isMacroID()) return;
+        if (!unused_args_.empty() && isa<Expr>(stmt)) spelled_exprs_.insert(sm_.getSpellingLoc(stmt->getBeginLoc()).getRawEncoding());
+        if (unsafe_args_.empty()) return;
+        if (const auto *expr = dyn_cast<Expr>(stmt)) {
+            if (expr->isValueDependent() || expr->isTypeDependent()) return;
+        }
+        if (!own_effect(stmt)) return;
+        // the whole effect is written in the argument (not `x` of a body's `x++`)
+        SourceLocation where = sm_.getSpellingLoc(stmt->getBeginLoc()), last = sm_.getSpellingLoc(stmt->getEndLoc());
+        if (!where.isFileID() || !last.isFileID() || sm_.getFileID(where) != sm_.getFileID(last)) return;
+        auto ranges = unsafe_args_.find(sm_.getFileID(where));
+        if (ranges == unsafe_args_.end()) return;
+        unsigned offset = sm_.getFileOffset(where), end = sm_.getFileOffset(last);
+        for (const auto &range : ranges->second) {
+            if (offset < range.first || end > range.second || end < offset) continue;
+            effect_copies_[{where.getRawEncoding(), sm_.getExpansionLoc(stmt->getBeginLoc()).getRawEncoding()}].insert(stmt);
+            return;
+        }
+    }
+
     void note_batch56_decl(const Decl *decl) {
         const auto *method = dyn_cast<CXXMethodDecl>(decl);
         if (method == nullptr || !method->doesThisDeclarationHaveABody() || method->isConst() || method->isStatic() || method->isVirtual() ||
@@ -9159,6 +9261,7 @@ public:
         note_batch59(stmt);
         note_batch61(stmt);
         note_batch64_stmt(stmt);
+        note_batch66(stmt);
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
             if (std_class(make->getType(), "thread") || std_class(make->getType(), "jthread")) creates_threads_ = true;
@@ -10066,6 +10169,7 @@ public:
         tables_->note_expansion(pp_, name, definition, args);
         tables_->note_argument_range(definition, range);
         tables_->note_fn_macro_use(pp_, definition, range, args);
+        tables_->note_unsafe_macro_args(definition, args);
     }
     void PragmaDirective(SourceLocation loc, PragmaIntroducerKind) override {
         tables_->note_pragma(loc);

@@ -146,6 +146,7 @@
 - import: "src/rules/macro_reuse.aiml"
 - import: "src/rules/copy_and_lookup.aiml"
 - import: "src/rules/numeric_types.aiml"
+- import: "src/rules/macro_arguments.aiml"
 
 - class:
     name: RuleRegistry
@@ -853,6 +854,8 @@
             - call: [<.rules.push, r0248]
             - decl: [r0048, ptr<Rule>, { new: ConsistentRedeclarationRule }]
             - call: [<.rules.push, r0048]
+            - decl: [r0467, ptr<Rule>, { new: UnsafeMacroArgumentRule }]
+            - call: [<.rules.push, r0467]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]
