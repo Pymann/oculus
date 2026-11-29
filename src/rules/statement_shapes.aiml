@@ -60,7 +60,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { call: [unbraced_body, rec] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 109, "this body is a single statement without braces; put it in { }"] }]
+                        - call: [push_spelled, unit, rec.pos, 109, "this body is a single statement without braces; put it in { }", out]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -87,5 +87,5 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { call: [null_after_code, rec] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 258, "this empty statement follows other code on its line; put it on a line of its own or remove it"] }]
+                        - call: [push_spelled, unit, rec.pos, 258, "this empty statement follows other code on its line; put it on a line of its own or remove it", out]
                   - set: [idx, { "+": [idx, 1] }]

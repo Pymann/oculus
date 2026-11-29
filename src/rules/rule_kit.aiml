@@ -144,6 +144,16 @@
       - if: { condition: { gt: [pos.macro.len, 0] }, then: [{ return: { call: [pos_finding, unit, pos.expansion, rule_id, "${message} (via macro ${pos.macro})"] } }] }
       - return: { call: [pos_finding, unit, { call: [written_pos, pos] }, rule_id, message] }
 
+# Reports a spelling finding at the place where the text is written and, when that
+# place is a macro body, also at every expansion of the macro ("(via macro NAME)").
+- def:
+    name: push_spelled
+    args: [[unit, IrUnit], [pos, IrSrcPos], [rule_id, i32], [message, string], [out, list<Finding>]]
+    return: void
+    body:
+      - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, pos] }, rule_id, message] }]
+      - if: { condition: { gt: [pos.macro.len, 0] }, then: [{ call: [out.push, { call: [src_finding, unit, pos, rule_id, message] }] }] }
+
 # A header by its name.  Files included under other names (.inc, .def, .x ...) are
 # data or X-macro files that are meant to be included more than once.
 - def:

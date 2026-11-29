@@ -33,7 +33,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^GenericSelectionExpr$", rec.kind] }, 0] }, { eq: [{ call: [regex.search, "^default_only$", rec.detail] }, 0] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 229, "this _Generic has only a default association and selects nothing; use the expression directly"] }]
+                        - call: [push_spelled, unit, rec.pos, 229, "this _Generic has only a default association and selects nothing; use the expression directly", out]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -60,5 +60,5 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^GenericDefaultMiddle$", rec.kind] }, 0] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 234, "the default association stands between others; put it first or last"] }]
+                        - call: [push_spelled, unit, rec.pos, 234, "the default association stands between others; put it first or last", out]
                   - set: [idx, { "+": [idx, 1] }]

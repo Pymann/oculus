@@ -72,7 +72,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { call: [octal_literal, rec] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 42, "this literal or escape is octal; write the value in decimal or hexadecimal"] }]
+                        - call: [push_spelled, unit, rec.pos, 42, "this literal or escape is octal; write the value in decimal or hexadecimal", out]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -99,7 +99,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { call: [lowercase_suffix, rec] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 44, "the literal suffix is written in lower case; use upper case (L, U, F)"] }]
+                        - call: [push_spelled, unit, rec.pos, 44, "the literal suffix is written in lower case; use upper case (L, U, F)", out]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:
@@ -126,5 +126,5 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { call: [long_long_by_size, rec] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 328, "this value needs long long where long has 32 bits; write the suffix LL"] }]
+                        - call: [push_spelled, unit, rec.pos, 328, "this value needs long long where long has 32 bits; write the suffix LL", out]
                   - set: [idx, { "+": [idx, 1] }]

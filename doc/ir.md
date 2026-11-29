@@ -244,9 +244,10 @@ Two facts every structural rule needs (built: `src/ir/nodes.aiml`):
 - A node or declaration written in a macro body is reported at every use of the
   macro (its expansion), and the message ends with `(via macro NAME)`
   (`src_finding` in `src/rules/rule_kit.aiml`): what the code does depends on where
-  it is expanded. Rules about how characters are written report at the spelling
-  (the `#define`), once: OC-0042, OC-0043, OC-0044, OC-0328, OC-0109, OC-0258, OC-0229 and OC-0234
-  (`written_pos`). A binary operator whose operator token is in the macro body and
+  it is expanded. Rules about how characters are written (OC-0042, OC-0043,
+  OC-0044, OC-0328, OC-0109, OC-0258, OC-0229 and OC-0234) report at the spelling
+  (the `#define`), once, and in addition at every use with `(via macro NAME)`
+  (`push_spelled`), so that an unused macro is still reported and every use shows. A binary operator whose operator token is in the macro body and
   whose operands are macro arguments sits at the operator.
 
 Expressions add:
