@@ -862,6 +862,7 @@ public:
         note_batch56_decl(decl);
         note_batch58_decl(decl);
         note_batch60_decl(decl);
+        note_batch63_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -2684,6 +2685,7 @@ public:
         finish_batch54();
         finish_batch55();
         finish_batch61();
+        finish_batch63();
         if (creates_threads_) {
             for (SourceLocation call : unsafe_calls_) add_ast_mark("unsafe_in_threads", call);
         }
@@ -6752,6 +6754,195 @@ public:
             int need = macro_need(macro.info, pp_names);
             if (need == 1 || (need == 2 && !cxx)) continue;
             add_ast_mark("replaceable_macro", macro.at);
+        }
+    }
+
+    // Batch 63: identifiers that a reader can confuse (OC-0242). Names are
+    // compared within one scope group: a namespace or the file, one record's
+    // members, and for a local the scopes it can see (its blocks, the
+    // parameters, the file and the enclosing namespaces).
+    struct NameEntry {
+        const NamedDecl *decl;
+        std::string name;
+        std::vector<const Stmt *> scopes;  // innermost first (locals only)
+    };
+    std::map<const DeclContext *, std::vector<NameEntry>> name_groups_;  // file, namespaces, records
+    std::map<const DeclContext *, std::vector<NameEntry>> local_names_;  // per function
+
+    static std::string coarse_name(llvm::StringRef name) {
+        std::string lower;
+        for (char letter : name) {
+            if (letter == '_') continue;
+            lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(letter))));
+        }
+        std::string key;
+        for (size_t at = 0; at < lower.size(); ++at) {
+            char letter = lower[at];
+            if (letter == 'r' && at + 1 < lower.size() && lower[at + 1] == 'n') { key.push_back('m'); ++at; continue; }
+            if (letter == 'l' || letter == 'i' || letter == '1') letter = '1';
+            else if (letter == 'o' || letter == '0') letter = '0';
+            else if (letter == 's' || letter == '5') letter = '5';
+            else if (letter == 'z' || letter == '2') letter = '2';
+            else if (letter == 'n' || letter == 'h') letter = 'h';
+            else if (letter == 'b' || letter == '8') letter = '8';
+            key.push_back(letter);
+        }
+        return key;
+    }
+
+    static bool lookalike(char first, char second) {
+        if (first == second) return true;
+        if (std::tolower(static_cast<unsigned char>(first)) == std::tolower(static_cast<unsigned char>(second))) return true;
+        static const char *pairs[] = {"l1", "1I", "lI", "O0", "S5", "Z2", "nh", "B8"};
+        for (const char *pair : pairs) {
+            if ((first == pair[0] && second == pair[1]) || (first == pair[1] && second == pair[0])) return true;
+        }
+        return false;
+    }
+
+    static bool same_letters(const std::string &first, const std::string &second) {
+        if (first.size() != second.size()) return false;
+        for (size_t at = 0; at < first.size(); ++at) {
+            if (!lookalike(first[at], second[at])) return false;
+        }
+        return true;
+    }
+
+    // Differ only by case, underscores, look-alike characters or rn/m.
+    static bool confusable(const std::string &first, const std::string &second) {
+        if (first == second) return false;
+        auto strip = [](const std::string &name) {
+            std::string out;
+            for (char letter : name) if (letter != '_') out.push_back(letter);
+            return out;
+        };
+        std::string left = strip(first), right = strip(second);
+        if (left.empty() || right.empty()) return false;
+        if (same_letters(left, right)) return true;
+        auto merge = [](std::string name) {
+            std::string out;
+            for (size_t at = 0; at < name.size(); ++at) {
+                if (name[at] == 'r' && at + 1 < name.size() && name[at + 1] == 'n') { out.push_back('m'); ++at; } else out.push_back(name[at]);
+            }
+            return out;
+        };
+        return same_letters(merge(left), merge(right));
+    }
+
+    void note_batch63_decl(const Decl *decl) {
+        const auto *named = dyn_cast<NamedDecl>(decl);
+        if (named == nullptr || named->isImplicit() || named->getIdentifier() == nullptr || named->getName().empty()) return;
+        if (isa<TemplateTypeParmDecl>(named) || isa<NonTypeTemplateParmDecl>(named) || isa<TemplateTemplateParmDecl>(named) ||
+            isa<UsingDecl>(named) || isa<UsingShadowDecl>(named) || isa<NamespaceDecl>(named) || isa<LabelDecl>(named) ||
+            isa<CXXMethodDecl>(named) || isa<IndirectFieldDecl>(named)) return;
+        SourceLocation at = sm_.getExpansionLoc(named->getLocation());
+        if (!user_location(sm_, at) || inside_instantiation(named)) return;
+        if (const auto *function = dyn_cast<FunctionDecl>(named)) {
+            if (function->isTemplateInstantiation() || function->getTemplateSpecializationKind() != TSK_Undeclared) return;
+        }
+        std::string name = named->getName().str();
+        const DeclContext *context = named->getDeclContext();
+        if (const auto *param = dyn_cast<ParmVarDecl>(named)) {
+            const auto *function = dyn_cast<FunctionDecl>(context);
+            if (function == nullptr || !function->doesThisDeclarationHaveABody()) return;
+            local_names_[function].push_back({named, name, {}});
+            (void)param;
+            return;
+        }
+        if (context->isFunctionOrMethod()) {
+            // the blocks around the declaration, innermost first
+            std::vector<const Stmt *> scopes;
+            DynTypedNode node = DynTypedNode::create(*named);
+            for (int level = 0; level < 400; ++level) {
+                auto parents = context_.getParents(node);
+                if (parents.size() != 1) break;
+                node = parents[0];
+                if (node.get<Decl>() != nullptr) break;
+                const Stmt *stmt = node.get<Stmt>();
+                if (stmt == nullptr) break;
+                if (isa<CompoundStmt>(stmt) || isa<ForStmt>(stmt) || isa<IfStmt>(stmt) || isa<WhileStmt>(stmt) || isa<SwitchStmt>(stmt) ||
+                    isa<CXXForRangeStmt>(stmt) || isa<CXXCatchStmt>(stmt)) scopes.push_back(stmt);
+            }
+            local_names_[context].push_back({named, name, scopes});
+            return;
+        }
+        if (isa<FieldDecl>(named) || context->isFileContext() || isa<LinkageSpecDecl>(context)) {
+            while (isa<LinkageSpecDecl>(context) || (isa<NamespaceDecl>(context) && cast<NamespaceDecl>(context)->isInline()))
+                context = context->getParent();
+            if (isa<EnumDecl>(context)) return;
+            if (isa<TagDecl>(named) && isa<RecordDecl>(context)) return;
+            name_groups_[context->getPrimaryContext()].push_back({named, name, {}});
+            return;
+        }
+        if (isa<EnumConstantDecl>(named)) {
+            const DeclContext *outer = context;
+            while (outer != nullptr && (isa<EnumDecl>(outer) || isa<LinkageSpecDecl>(outer))) {
+                if (const auto *scoped = dyn_cast<EnumDecl>(outer)) { if (scoped->isScoped()) return; }
+                outer = outer->getParent();
+            }
+            if (outer != nullptr && (outer->isFileContext() || isa<RecordDecl>(outer))) name_groups_[outer->getPrimaryContext()].push_back({named, name, {}});
+        }
+    }
+
+    void finish_batch63() {
+        std::set<const NamedDecl *> reported;
+        auto later = [&](const NamedDecl *first, const NamedDecl *second) {
+            SourceLocation one = sm_.getExpansionLoc(first->getLocation()), two = sm_.getExpansionLoc(second->getLocation());
+            return sm_.isBeforeInTranslationUnit(one, two) ? second : first;
+        };
+        auto report = [&](const NamedDecl *decl) {
+            if (reported.insert(decl).second) add_ast_mark("confusable_name", decl->getLocation());
+        };
+        std::map<const DeclContext *, std::map<std::string, std::vector<const NameEntry *>>> buckets;
+        for (const auto &group : name_groups_) {
+            auto &bucket = buckets[group.first];
+            for (const NameEntry &entry : group.second) bucket[coarse_name(entry.name)].push_back(&entry);
+            for (const auto &item : bucket) {
+                const auto &list = item.second;
+                for (size_t one = 0; one < list.size(); ++one)
+                    for (size_t two = one + 1; two < list.size(); ++two) {
+                        if (list[one]->decl->getCanonicalDecl() == list[two]->decl->getCanonicalDecl() || same_entity(list[one]->decl, list[two]->decl) || !confusable(list[one]->name, list[two]->name)) continue;
+                        report(later(list[one]->decl, list[two]->decl));
+                    }
+            }
+        }
+        for (const auto &function : local_names_) {
+            const auto &list = function.second;
+            // the file and namespace groups this function can see
+            std::vector<const DeclContext *> outer;
+            for (const DeclContext *context = function.first->getParent(); context != nullptr; context = context->getParent()) {
+                if (context->isFileContext() || isa<RecordDecl>(context)) outer.push_back(context->getPrimaryContext());
+            }
+            for (size_t one = 0; one < list.size(); ++one) {
+                const NameEntry &local = list[one];
+                std::string key = coarse_name(local.name);
+                for (const DeclContext *context : outer) {
+                    auto bucket = buckets.find(context);
+                    if (bucket == buckets.end()) continue;
+                    auto found = bucket->second.find(key);
+                    if (found == bucket->second.end()) continue;
+                    for (const NameEntry *global : found->second) {
+                        if (confusable(local.name, global->name)) {
+                            report(local.decl);
+                        }
+                    }
+                }
+                for (size_t two = 0; two < list.size(); ++two) {
+                    if (two == one) continue;
+                    const NameEntry &other = list[two];
+                    if (coarse_name(other.name) != key || !confusable(local.name, other.name)) continue;
+                    // `other` is visible where `local` is declared: a parameter,
+                    // or declared before in the same or an enclosing block
+                    bool visible = other.scopes.empty();
+                    if (!visible && !local.scopes.empty()) {
+                        for (const Stmt *scope : local.scopes) visible = visible || scope == other.scopes.front();
+                    }
+                    SourceLocation here = sm_.getExpansionLoc(local.decl->getLocation()), there = sm_.getExpansionLoc(other.decl->getLocation());
+                    if (visible && sm_.isBeforeInTranslationUnit(there, here)) {
+                        report(local.decl);
+                    }
+                }
+            }
         }
     }
 

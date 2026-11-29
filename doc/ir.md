@@ -964,6 +964,10 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   unit: every use must be a complete expression or statement, a header macro
   without a use in the unit is left to other units; the exemptions are listed in
   the rule text of OC-0316, those that only C needs apply to C units only).
+  Batch 63 mark: `confusable_name` (a declaration whose name differs from a
+  name visible in the same scope only by case, underscores, look-alike
+  characters `l1I`, `O0`, `S5`, `Z2`, `nh`, `B8` or `rn`/`m`; the later one is
+  marked).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

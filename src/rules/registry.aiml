@@ -846,6 +846,8 @@
             - call: [<.rules.push, r0288]
             - decl: [r0293, ptr<Rule>, { new: DependentBaseNameRule }]
             - call: [<.rules.push, r0293]
+            - decl: [r0242, ptr<Rule>, { new: ConfusableNameRule }]
+            - call: [<.rules.push, r0242]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

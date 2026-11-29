@@ -438,6 +438,13 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   header macro nobody uses is not reported (phase 2 could combine the units).
   Findings in the real projects: yyjson 11, fmt 4, sqlite 142, imgui 47,
   Zephyr 22 (expressions such as `MIN`, flag tests, `IM_COUNTOF` in C++).
+- **OC-0242**: names are compared within the file or a namespace, within one
+  record, and for locals with what they can see (enclosing blocks, parameters,
+  members of the class of a method, the enclosing namespaces and the file).
+  Macros, template parameters, methods and labels are not compared. Strict
+  reading: case-only pairs of a type and a variable (`Db`/`db`) and a parameter
+  next to a member with an underscore (`specs`/`specs_`) are reported. Findings
+  in the real projects: yyjson 31, fmt 692, sqlite 782, imgui 225, Zephyr 85.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes
