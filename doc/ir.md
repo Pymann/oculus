@@ -908,7 +908,11 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   non-volatile type, not a structured binding, range variable or for-loop
   counter, used exactly once: an initialiser and no reference, or one plain
   read or assignment and no initialiser; functions with code skipped by the
-  preprocessor are left out).  IrDecl shape `unused_static` (C): a static object of
+  preprocessor are left out).  Batch 55 mark (C++): `use_after_move` (the first reference to a local or
+  parameter after a `std::move` of it, in the later statements of the same
+  block, when the move is not inside a branch, loop, `?:`, `&&`, `||` or
+  lambda of its statement; plain assignments, `clear`, `reset`, `assign` and
+  smart pointer uses other than `*`, `->` and `get` end the moved-from state).  IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
   Literals in skipped code and on `#include`,

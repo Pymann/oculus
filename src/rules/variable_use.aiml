@@ -1,5 +1,5 @@
-# OC-0235 no_single_use_variable (catalogue in Pymann/coding-rules). It reads the mark
-# that the frontend sets (doc/ir.md): single_use_variable.
+# OC-0235 no_single_use_variable and OC-0379 no_use_after_move (catalogue in Pymann/coding-rules).
+# They read marks that the frontend sets (doc/ir.md): single_use_variable, use_after_move.
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -23,3 +23,21 @@
           return: void
           body:
             - call: [mark_findings, unit, "single_use_variable", 235, "this variable is used only once; remove it or make the value a constant", out]
+
+# OC-0379 no_use_after_move: mark use_after_move (doc/ir.md).
+- class:
+    name: UseAfterMoveRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 379, "safety.cpp11-.13.6.no_use_after_move", "An object is not used while it may be in a moved-from state", "error", "c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "use_after_move", 379, "this object is used after it was passed to std::move; assign it a new value first", out]

@@ -2679,6 +2679,7 @@ public:
         finish_batch52();
         finish_batch53();
         finish_batch54();
+        finish_batch55();
         if (creates_threads_) {
             for (SourceLocation call : unsafe_calls_) add_ast_mark("unsafe_in_threads", call);
         }
@@ -5701,6 +5702,100 @@ public:
     void note_var_ref(const VarDecl *var, const DeclRefExpr *ref) {
         ++var_refs_[var];
         last_var_ref_[var] = ref;
+        if (moved_vars_.count(var) > 0 || context_.getLangOpts().CPlusPlus) var_ref_list_[var].push_back(ref);
+    }
+
+    // Batch 55 (OC-0379, C++): std::move of a local or parameter that is not
+    // inside a condition or loop of its statement, and the uses after it.
+    struct MoveSite {
+        const VarDecl *var;
+        const CallExpr *call;
+        const Stmt *statement;   // the statement of the enclosing block that holds it
+        const CompoundStmt *block;
+    };
+    std::vector<MoveSite> move_sites_;
+    std::set<const VarDecl *> moved_vars_;
+    std::map<const VarDecl *, std::vector<const DeclRefExpr *>> var_ref_list_;
+
+    void note_batch55(const Stmt *stmt) {
+        const auto *call = dyn_cast<CallExpr>(stmt);
+        if (call == nullptr || !context_.getLangOpts().CPlusPlus || call->getNumArgs() != 1) return;
+        const FunctionDecl *callee = call->getDirectCallee();
+        if (callee == nullptr || callee->getIdentifier() == nullptr || callee->getName() != "move" || !callee->isInStdNamespace()) return;
+        if (call->isTypeDependent() || call->getBeginLoc().isMacroID() || !user_location(sm_, call->getBeginLoc())) return;
+        const auto *ref = dyn_cast<DeclRefExpr>(call->getArg(0)->IgnoreParenImpCasts());
+        const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        if (var == nullptr || !var->hasLocalStorage() || var->getType()->isReferenceType() || var->getType().isConstQualified()) return;
+        // up to the statement of a block; no branch or loop on the way
+        const Stmt *child = call;
+        while (true) {
+            auto parents = context_.getParents(*child);
+            if (parents.size() != 1) return;
+            const Stmt *parent = parents[0].get<Stmt>();
+            if (parent == nullptr) return;
+            if (const auto *block = dyn_cast<CompoundStmt>(parent)) {
+                move_sites_.push_back({var, call, child, block});
+                moved_vars_.insert(var);
+                return;
+            }
+            if (isa<IfStmt>(parent) || isa<ForStmt>(parent) || isa<WhileStmt>(parent) || isa<DoStmt>(parent) ||
+                isa<CXXForRangeStmt>(parent) || isa<SwitchStmt>(parent) || isa<ConditionalOperator>(parent) ||
+                isa<BinaryConditionalOperator>(parent) || isa<LambdaExpr>(parent) || isa<CXXTryStmt>(parent)) return;
+            if (const auto *logic = dyn_cast<BinaryOperator>(parent)) {
+                if (logic->isLogicalOp()) return;
+            }
+            child = parent;
+        }
+    }
+
+    // The use that ends the moved-from state without reading it: a plain
+    // assignment, a member call that resets (clear, reset, assign), or any
+    // use of a smart pointer that is not a dereference.
+    bool resets_moved(const DeclRefExpr *ref, const VarDecl *var) {
+        bool smart = std_class(var->getType(), "unique_ptr") || std_class(var->getType(), "shared_ptr");
+        const Stmt *child = ref;
+        auto parents = context_.getParents(*child);
+        while (parents.size() == 1 && (parents[0].get<ImplicitCastExpr>() != nullptr || parents[0].get<ParenExpr>() != nullptr)) {
+            child = parents[0].get<Stmt>();
+            parents = context_.getParents(*child);
+        }
+        if (parents.size() != 1) return true;
+        if (const auto *assign = parents[0].get<BinaryOperator>()) return assign->getOpcode() == BO_Assign && assign->getLHS()->IgnoreParens() == child;
+        if (const auto *op = parents[0].get<CXXOperatorCallExpr>()) {
+            OverloadedOperatorKind kind = op->getOperator();
+            if (kind == OO_Equal && op->getNumArgs() > 0 && op->getArg(0)->IgnoreParenImpCasts() == ref) return true;
+            if (smart) return !(kind == OO_Star || kind == OO_Arrow);
+            return false;
+        }
+        if (const auto *member = parents[0].get<MemberExpr>()) {
+            llvm::StringRef name = member->getMemberDecl()->getIdentifier() != nullptr ? member->getMemberDecl()->getName() : "";
+            if (name == "clear" || name == "reset" || name == "assign") return true;
+            return smart && name != "get";
+        }
+        return smart;
+    }
+
+    void finish_batch55() {
+        for (const MoveSite &site : move_sites_) {
+            auto found = var_ref_list_.find(site.var);
+            if (found == var_ref_list_.end()) continue;
+            unsigned after = sm_.getFileOffset(sm_.getExpansionLoc(site.statement->getEndLoc()));
+            unsigned block_end = sm_.getFileOffset(sm_.getExpansionLoc(site.block->getRBracLoc()));
+            FileID file = sm_.getFileID(sm_.getExpansionLoc(site.statement->getEndLoc()));
+            const DeclRefExpr *next = nullptr;
+            unsigned next_offset = 0;
+            for (const DeclRefExpr *ref : found->second) {
+                SourceLocation at = sm_.getExpansionLoc(ref->getBeginLoc());
+                if (sm_.getFileID(at) != file) continue;
+                unsigned offset = sm_.getFileOffset(at);
+                if (offset <= after || offset >= block_end) continue;
+                if (next == nullptr || offset < next_offset) {
+                    next = ref;
+                    next_offset = offset;
+                }
+            }
+            if (next != nullptr && !resets_moved(next, site.var)) add_ast_mark("use_after_move", next->getBeginLoc());
+        }
     }
 
     // The reference is a plain read (an lvalue-to-rvalue conversion) or the
@@ -7681,6 +7776,7 @@ public:
         note_batch46(stmt);
         note_batch47(stmt);
         note_batch48(stmt);
+        note_batch55(stmt);
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
             if (std_class(make->getType(), "thread") || std_class(make->getType(), "jthread")) creates_threads_ = true;

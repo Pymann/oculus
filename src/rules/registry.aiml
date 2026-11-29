@@ -823,6 +823,8 @@
             - call: [<.rules.push, r0038]
             - decl: [r0235, ptr<Rule>, { new: SingleUseVariableRule }]
             - call: [<.rules.push, r0235]
+            - decl: [r0379, ptr<Rule>, { new: UseAfterMoveRule }]
+            - call: [<.rules.push, r0379]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

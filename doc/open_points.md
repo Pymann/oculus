@@ -414,3 +414,8 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0235**: a single use that takes the address, binds a reference or is
   an output argument is not reported; functions with code skipped by the
   preprocessor are not judged. No finding in fmt and imgui.
+- **OC-0379**: straight-line code in one block; moves inside a branch or a
+  loop, and uses in later blocks, are not followed yet. fmt's tests read
+  their own classes after a move to check the moved-from state (5
+  findings); reported as the rule text says, which exempts only the smart
+  pointers.
