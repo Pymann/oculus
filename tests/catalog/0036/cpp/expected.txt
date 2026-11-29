@@ -1,0 +1,5 @@
+bad.cpp:5:26
+bad.cpp:11:6
+bad_two_functions.cpp:11:12
+bad_other_function.cpp:6:19
+bad_macro.cpp:10:12

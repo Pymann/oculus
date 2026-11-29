@@ -6009,12 +6009,58 @@ public:
     // typedef names and tags used for another entity in the unit (OC-0035,
     // OC-0036; other units in phase 2).
     void note_batch49_decl(const Decl *decl) {
-        if (context_.getLangOpts().CPlusPlus || decl->isImplicit() || !user_location(sm_, decl->getLocation())) return;
+        if (decl->isImplicit() || !user_location(sm_, decl->getLocation())) return;
         const auto *named = dyn_cast<NamedDecl>(decl);
         if (named == nullptr || !named->getDeclName().isIdentifier() || named->getName().empty()) return;
+        if (context_.getLangOpts().CPlusPlus) {
+            note_batch49_cxx(named);
+            return;
+        }
         bool entity = isa<TagDecl>(decl) || isa<TypedefNameDecl>(decl) || isa<VarDecl>(decl) || isa<FieldDecl>(decl) ||
                       isa<FunctionDecl>(decl) || isa<EnumConstantDecl>(decl) || isa<LabelDecl>(decl);
         if (entity) named_entities_[named->getName().str()].push_back(named);
+    }
+
+    // C++: the name as the program spells it from outside, through the
+    // enclosing namespaces, classes and scoped enums. Functions (and lambdas)
+    // add nothing: a local type `Traits` in two functions of one namespace
+    // shares one name, as do a local type and a parameter of another function.
+    static std::string scope_key(const NamedDecl *named) {
+        std::string key = named->getName().str();
+        for (const DeclContext *ctx = named->getDeclContext(); ctx != nullptr; ctx = ctx->getParent()) {
+            if (const auto *space = dyn_cast<NamespaceDecl>(ctx)) {
+                key = (space->isAnonymousNamespace() ? std::string("(anonymous)") : space->getName().str()) + "::" + key;
+            } else if (const auto *record = dyn_cast<CXXRecordDecl>(ctx)) {
+                if (record->isLambda()) continue;
+                if (record->getIdentifier() == nullptr) continue;
+                // A partial or explicit specialization is a class of its own:
+                // its members do not share names with the primary template's.
+                std::string tail;
+                if (isa<ClassTemplateSpecializationDecl>(record)) tail = "<" + std::to_string(reinterpret_cast<uintptr_t>(record->getCanonicalDecl())) + ">";
+                key = record->getName().str() + tail + "::" + key;
+            } else if (const auto *scoped = dyn_cast<EnumDecl>(ctx)) {
+                if (scoped->isScoped()) key = scoped->getName().str() + "::" + key;
+            }
+        }
+        return key;
+    }
+
+    // C++ entities for OC-0035/OC-0036, keyed by scope_key. Not entities of
+    // their own: template instances and specializations, the class name a
+    // class injects into itself, lambdas, member functions (constructors
+    // carry the class name) and deduction guides.
+    void note_batch49_cxx(const NamedDecl *named) {
+        if (inside_instantiation(named) || isa<ClassTemplateSpecializationDecl>(named)) return;
+        if (const auto *record = dyn_cast<CXXRecordDecl>(named)) {
+            if (record->isInjectedClassName() || record->isLambda()) return;
+        }
+        if (isa<CXXMethodDecl>(named) || isa<CXXDeductionGuideDecl>(named)) return;
+        if (const auto *function = dyn_cast<FunctionDecl>(named)) {
+            if (function->isTemplateInstantiation()) return;
+        }
+        bool entity = isa<TagDecl>(named) || isa<TypedefNameDecl>(named) || isa<VarDecl>(named) || isa<FieldDecl>(named) ||
+                      isa<FunctionDecl>(named) || isa<EnumConstantDecl>(named);
+        if (entity) named_entities_[scope_key(named)].push_back(named);
     }
 
     // The tag a typedef names directly (typedef struct name name;).
@@ -6081,6 +6127,7 @@ public:
     }
 
     void finish_batch53() {
+        if (context_.getLangOpts().CPlusPlus) return;
         for (const auto &entry : named_entities_) {
             const std::vector<const NamedDecl *> &decls = entry.second;
             bool any = false;

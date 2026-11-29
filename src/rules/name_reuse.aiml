@@ -16,7 +16,7 @@
           args: []
           return: RuleSpec
           body:
-            - return: { call: [rule_spec, 35, "safety.c90-.5.4.unique_typedef_name", "A typedef name is used for nothing else in the project", "error", "c"] }
+            - return: { call: [rule_spec, 35, "safety.c90-.5.4.unique_typedef_name", "A typedef name is used for nothing else in the project", "error", "c,c++"] }
       - def:
           name: check_unit
           args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
@@ -33,7 +33,7 @@
           args: []
           return: RuleSpec
           body:
-            - return: { call: [rule_spec, 36, "safety.c90-.5.4.unique_tag_name", "A tag name is used for nothing else in the project", "error", "c"] }
+            - return: { call: [rule_spec, 36, "safety.c90-.5.4.unique_tag_name", "A tag name is used for nothing else in the project", "error", "c,c++"] }
       - def:
           name: check_unit
           args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]

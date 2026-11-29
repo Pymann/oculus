@@ -387,10 +387,14 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0261**: constants only; flag enums are recognised by their values
   until a configuration key marks them.
 - **OC-0174**: literal file names within one function.
-- **OC-0035** and **OC-0036**: C only, within one unit (other units in
-  phase 2). In C++ every class may declare its own `value_type` or `iterator`,
-  and tags of one name in different namespaces are common; whether those count
-  is still to be decided before the rules run on C++.
+- **OC-0035** and **OC-0036**: within one unit (other units in phase 2).
+  Decided for C++ (2026-11-29): a name counts with its namespaces, classes,
+  scoped enums and specializations, and a function body adds nothing. The same
+  local type in two functions, a local type against a parameter of another
+  function and types a macro declares at each use are reported (the rule text
+  and the catalogue cases `bad_two_functions`, `bad_other_function` and
+  `bad_macro` hold this). fmt has ~360 such findings, mostly from
+  `FMT_STRING`/`FMT_COMPILE`.
 - **OC-0428**: C++ classes with base classes or virtual functions are not
   judged (their layout holds more than the members).
 - **OC-0013**: tags of the main file only; a tag defined in a header may be
