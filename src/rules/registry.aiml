@@ -142,6 +142,7 @@
 - import: "src/rules/tag_use.aiml"
 - import: "src/rules/type_use.aiml"
 - import: "src/rules/variable_use.aiml"
+- import: "src/rules/side_effects.aiml"
 
 - class:
     name: RuleRegistry
@@ -827,6 +828,12 @@
             - call: [<.rules.push, r0379]
             - decl: [r0275, ptr<Rule>, { new: ConstMemberRule }]
             - call: [<.rules.push, r0275]
+            - decl: [r0094, ptr<Rule>, { new: InitListEffectRule }]
+            - call: [<.rules.push, r0094]
+            - decl: [r0098, ptr<Rule>, { new: LogicEffectRule }]
+            - call: [<.rules.push, r0098]
+            - decl: [r0316, ptr<Rule>, { new: FunctionLikeMacroRule }]
+            - call: [<.rules.push, r0316]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

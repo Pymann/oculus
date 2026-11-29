@@ -1,0 +1,72 @@
+# OC-0094 no_side_effect_in_init_list, OC-0098 no_side_effect_after_logic and
+# OC-0316 no_function_like_macro (catalogue in Pymann/coding-rules).
+# Marks (doc/ir.md): init_list_side_effect, logic_side_effect.  OC-0316 reads
+# RuleInformation.macros.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: InitListEffectRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 94, "safety.c90-.9.3.no_side_effect_in_init_list", "Initializer lists contain no persistent side effects", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "init_list_side_effect", 94, "this initializer has a side effect, and the order of the initializers is not fixed; compute the value before the list", out]
+
+- class:
+    name: LogicEffectRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 98, "safety.c90-.9.3.no_side_effect_after_logic", "The right operand of && or || has no persistent side effect", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "logic_side_effect", 98, "this side effect happens only when the left operand of && or || lets it run; move it out of the condition", out]
+
+- class:
+    name: FunctionLikeMacroRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 316, "style.c90-.12.2.no_function_like_macro", "Function-like macros are not defined", "warn", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - decl: [info, RuleInformation, unit.info]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, info.macros.len] }
+                body:
+                  - decl: [rec, ref<IrMacro>, { at: [info.macros, idx] }]
+                  - decl: [needs_pp, bool, { "||": [rec.uses_call_site, { gt: [{ "+": [rec.stringize_count, rec.paste_count] }, 0] }] }]
+                  - if:
+                      condition: { "&&": [{ "&&": [{ eq: [{ call: [regex.search, "^define$", rec.kind] }, 0] }, rec.function_like] }, { eq: [needs_pp, false] }] }
+                      then:
+                        - call: [out.push, { call: [pos_finding, unit, rec.name_pos, 316, "macro '${rec.name}' is function-like; use an inline function, a template or a constexpr function"] }]
+                  - set: [idx, { "+": [idx, 1] }]

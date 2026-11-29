@@ -5942,6 +5942,185 @@ public:
         return false;
     }
 
+    // Batch 57: persistent side effects in initializer lists (OC-0094) and
+    // in the right operand of && and || (OC-0098).
+    //
+    // A library function without a visible body that only reads its
+    // arguments, beyond those glibc marks pure or const.
+    static bool library_pure(llvm::StringRef name) {
+        static const std::set<std::string> names = {
+            "strlen", "strnlen", "strcmp", "strncmp", "strcasecmp", "strncasecmp", "strcoll", "memcmp", "strchr", "strrchr",
+            "strstr", "strspn", "strcspn", "strpbrk", "memchr", "wcslen", "wcscmp", "wcsncmp", "wcschr", "wcsrchr", "wcsstr",
+            "isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint", "ispunct", "isspace",
+            "isupper", "isxdigit", "tolower", "toupper", "iswalnum", "iswalpha", "iswdigit", "iswspace", "iswupper", "iswlower",
+            "abs", "labs", "llabs", "fabs", "fabsf", "fabsl", "sqrt", "sqrtf", "sqrtl", "pow", "powf", "powl", "exp", "expf",
+            "log", "logf", "log10", "log2", "sin", "sinf", "cos", "cosf", "tan", "tanf", "atan", "atan2", "atan2f", "asin",
+            "acos", "floor", "floorf", "ceil", "ceilf", "round", "roundf", "trunc", "truncf", "fmod", "fmodf", "fmin", "fmax",
+            "fminf", "fmaxf", "hypot", "hypotf", "lround", "lrint", "nearbyint", "copysign", "frexp", "ldexp", "modf"};
+        return names.count(name.str()) != 0;
+    }
+
+    // A function whose call has no persistent side effect: marked pure or
+    // const, a known library reader, a const member function without a
+    // visible body, or a visible body that writes only its own locals and
+    // calls only such functions.
+    bool pure_function(const FunctionDecl *callee, int depth) {
+        if (callee == nullptr) return false;
+        callee = callee->getCanonicalDecl();
+        if (callee->hasAttr<PureAttr>() || callee->hasAttr<ConstAttr>()) return true;
+        // a call that ends the program (assertion failures) leaves nothing behind
+        if (callee->isNoReturn()) return true;
+        if (unsigned builtin = callee->getBuiltinID()) {
+            if (context_.BuiltinInfo.isPure(builtin) || context_.BuiltinInfo.isConst(builtin)) return true;
+            llvm::StringRef base = callee->getName();
+            base.consume_front("__builtin_");
+            return library_pure(base) || base == "is_constant_evaluated" || base == "constant_p" || base == "expect" || base == "assume" ||
+                   base == "addressof" || base == "launder";
+        }
+        if (callee->getIdentifier() != nullptr && library_pure(callee->getName()) && (callee->isExternC() || callee->isInStdNamespace() || !context_.getLangOpts().CPlusPlus)) return true;
+        auto memo = pure_memo_.find(callee);
+        if (memo != pure_memo_.end()) return memo->second;
+        const FunctionDecl *definition = nullptr;
+        bool has_body = callee->hasBody(definition) && definition != nullptr;
+        const auto *method = dyn_cast<CXXMethodDecl>(callee);
+        if (!has_body) return method != nullptr && method->isConst();
+        if (depth > 6) return true;  // too deep to judge: not reported
+        pure_memo_[callee] = true;   // a recursive call does not decide
+        bool pure = body_pure(definition->getBody(), definition, depth + 1);
+        pure_memo_[callee] = pure;
+        return pure;
+    }
+
+    // An lvalue that names an object of the function itself (a local or a
+    // parameter that is no reference), so that writing it leaves no trace.
+    static bool own_object(const Expr *target, const FunctionDecl *owner) {
+        // a member or an element of an own object is the object's own too
+        target = target->IgnoreParenImpCasts();
+        for (int guard = 0; guard < 32; ++guard) {
+            if (const auto *member = dyn_cast<MemberExpr>(target)) {
+                if (member->isArrow()) return false;
+                target = member->getBase()->IgnoreParenImpCasts();
+            } else if (const auto *element = dyn_cast<ArraySubscriptExpr>(target)) {
+                const Expr *base = element->getBase()->IgnoreParenImpCasts();
+                if (!base->getType()->isArrayType()) return false;
+                target = base;
+            } else {
+                break;
+            }
+        }
+        const auto *ref = dyn_cast<DeclRefExpr>(target);
+        const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        if (var == nullptr || !var->hasLocalStorage() || var->getType()->isReferenceType()) return false;
+        return var->getParentFunctionOrMethod() == owner;
+    }
+
+    bool body_pure(const Stmt *stmt, const FunctionDecl *owner, int depth) {
+        if (stmt == nullptr) return true;
+        if (isa<AsmStmt>(stmt) || isa<CXXThrowExpr>(stmt) || isa<CXXNewExpr>(stmt) || isa<CXXDeleteExpr>(stmt)) return false;
+        if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            if (binary->isAssignmentOp() && !own_object(binary->getLHS(), owner)) return false;
+        }
+        if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
+            if (unary->isIncrementDecrementOp() && !own_object(unary->getSubExpr(), owner)) return false;
+        }
+        if (const auto *cast = dyn_cast<ImplicitCastExpr>(stmt)) {
+            if (cast->getCastKind() == CK_LValueToRValue && cast->getSubExpr()->getType().isVolatileQualified()) return false;
+        }
+        if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+            if (const auto *op = dyn_cast<CXXOperatorCallExpr>(call)) {
+                if (op->isAssignmentOp() && op->getNumArgs() > 0 && !own_object(op->getArg(0), owner)) return false;
+            }
+            const FunctionDecl *callee = call->getDirectCallee();
+            // a copy into an own object writes nothing that persists
+            bool local_copy = false;
+            if (callee != nullptr && callee->getIdentifier() != nullptr && call->getNumArgs() > 0) {
+                llvm::StringRef name = callee->getName();
+                name.consume_front("__builtin_");
+                if (name == "memcpy" || name == "memmove" || name == "memset") {
+                    const Expr *dest = call->getArg(0)->IgnoreParenImpCasts();
+                    if (const auto *address = dyn_cast<UnaryOperator>(dest)) {
+                        if (address->getOpcode() == UO_AddrOf) dest = address->getSubExpr();
+                    }
+                    local_copy = own_object(dest, owner);
+                }
+            }
+            // calls through pointers or function objects inside a body are
+            // not judged (taken as pure, so that nothing is reported)
+            if (!local_copy && callee != nullptr && !pure_function(callee, depth)) return false;
+        }
+        if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
+            if (!make->getConstructor()->isTrivial() && !pure_function(make->getConstructor(), depth)) return false;
+        }
+        for (const Stmt *child : stmt->children()) {
+            if (!body_pure(child, owner, depth)) return false;
+        }
+        return true;
+    }
+
+    // The first subexpression of `expr` with a persistent side effect: an
+    // assignment, an increment or decrement, a read of a volatile object, a
+    // throw, new or delete, or a call of a function that is not pure.  Null
+    // when there is none (or Clang sees none).
+    const Expr *persistent_effect(const Expr *expr) {
+        if (expr == nullptr || expr->isValueDependent() || expr->isTypeDependent()) return nullptr;
+        if (!expr->HasSideEffects(context_, true)) return nullptr;
+        if (const auto *binary = dyn_cast<BinaryOperator>(expr)) {
+            if (binary->isAssignmentOp()) return binary;
+        }
+        if (const auto *unary = dyn_cast<UnaryOperator>(expr)) {
+            if (unary->isIncrementDecrementOp()) return unary;
+        }
+        if (isa<CXXThrowExpr>(expr) || isa<CXXNewExpr>(expr) || isa<CXXDeleteExpr>(expr)) return expr;
+        if (const auto *cast = dyn_cast<ImplicitCastExpr>(expr)) {
+            if (cast->getCastKind() == CK_LValueToRValue && cast->getSubExpr()->getType().isVolatileQualified()) return expr;
+        }
+        if (const auto *call = dyn_cast<CallExpr>(expr)) {
+            const FunctionDecl *callee = call->getDirectCallee();
+            if (const auto *op = dyn_cast<CXXOperatorCallExpr>(call)) {
+                if (op->isAssignmentOp()) return expr;
+            }
+            if (!pure_function(callee, 0)) return expr;
+        }
+        if (isa<LambdaExpr>(expr) || isa<StmtExpr>(expr)) return nullptr;
+        for (const Stmt *child : expr->children()) {
+            const auto *sub = dyn_cast_or_null<Expr>(child);
+            if (sub == nullptr) continue;
+            if (const Expr *found = persistent_effect(sub)) return found;
+        }
+        return nullptr;
+    }
+
+    void note_batch57(const Stmt *stmt) {
+        if (!user_location(sm_, sm_.getExpansionLoc(stmt->getBeginLoc()))) return;
+        if (const auto *logic = dyn_cast<BinaryOperator>(stmt)) {
+            if (!logic->isLogicalOp()) return;
+            if (const Expr *effect = persistent_effect(logic->getRHS())) add_ast_mark("logic_side_effect", effect->getBeginLoc());
+            return;
+        }
+        const auto *list = dyn_cast<InitListExpr>(stmt);
+        if (list == nullptr || context_.getLangOpts().CPlusPlus) return;
+        if (list->isSemanticForm() && list->getSyntacticForm() != nullptr) list = list->getSyntacticForm();
+        if (!init_lists_seen_.insert(list).second) return;
+        // nested lists belong to the outermost one
+        for (const Stmt *child : list->children()) mark_nested_lists(child);
+        for (const Expr *init : list->inits()) {
+            if (const Expr *effect = persistent_effect(init)) {
+                add_ast_mark("init_list_side_effect", effect->getBeginLoc());
+                return;
+            }
+        }
+    }
+
+    void mark_nested_lists(const Stmt *stmt) {
+        if (stmt == nullptr) return;
+        if (const auto *inner = dyn_cast<InitListExpr>(stmt)) {
+            init_lists_seen_.insert(inner);
+            if (inner->getSyntacticForm() != nullptr) init_lists_seen_.insert(inner->getSyntacticForm());
+            if (inner->getSemanticForm() != nullptr) init_lists_seen_.insert(inner->getSemanticForm());
+        }
+        for (const Stmt *child : stmt->children()) mark_nested_lists(child);
+    }
+
     void note_batch56_decl(const Decl *decl) {
         const auto *method = dyn_cast<CXXMethodDecl>(decl);
         if (method == nullptr || !method->doesThisDeclarationHaveABody() || method->isConst() || method->isStatic() || method->isVirtual() ||
@@ -7934,6 +8113,7 @@ public:
         note_batch47(stmt);
         note_batch48(stmt);
         note_batch55(stmt);
+        note_batch57(stmt);
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
             if (std_class(make->getType(), "thread") || std_class(make->getType(), "jthread")) creates_threads_ = true;
@@ -8698,6 +8878,8 @@ private:
     bool creates_threads_ = false;
     std::vector<SourceLocation> signal_calls_;
     std::map<const FunctionDecl *, bool> throwing_memo_;
+    std::map<const FunctionDecl *, bool> pure_memo_;
+    std::set<const InitListExpr *> init_lists_seen_;
     std::vector<std::pair<const MacroInfo *, SourceLocation>> main_macros_;
     std::set<const MacroInfo *> used_macros_;
     std::set<std::string> guard_candidates_;

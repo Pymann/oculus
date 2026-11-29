@@ -923,7 +923,17 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   return a non-const pointer or reference, has no const overload, uses the
   object, and uses it only to read members or call const or static members;
   a member that is a non-const pointer or reference ends the check, as does
-  `->` or `*` on a member).  IrDecl shape `unused_static` (C): a static object of
+  `->` or `*` on a member).  Batch 57 marks: `init_list_side_effect` (C: the
+  first initializer of an outermost braced list with a persistent side effect)
+  and `logic_side_effect` (the first persistent side effect in the right
+  operand of `&&` or `||`). A persistent side effect is an assignment, an
+  increment or decrement, a read of a volatile object, `throw`, `new`,
+  `delete`, or a call of a function that is not pure; pure are functions
+  marked pure or const, builtins Clang knows as such, a list of reading C
+  library functions, `noreturn` functions, const member functions without a
+  visible body, and functions whose visible body writes only its own locals
+  and calls only pure functions (more than six calls deep is not judged).
+  IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
   Literals in skipped code and on `#include`,

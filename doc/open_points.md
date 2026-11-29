@@ -423,6 +423,19 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   their own classes after a move to check the moved-from state (5
   findings); reported as the rule text says, which exempts only the smart
   pointers.
+- **OC-0094** and **OC-0098**: calls count as side effects unless the
+  function is known to be pure (see `doc/ir.md`, batch 57); a function
+  declared without a body in the unit is not known and is reported, as are
+  calls through pointers in the operand itself. Inside a body that is being
+  judged, calls through pointers or function objects are taken as pure, and
+  copies into the function's own objects (`memcpy(&local, ...)`) are not
+  writes. Volatile reads are reported (no configuration key yet). OC-0094 is C
+  only: C++ evaluates braced lists in order.
+- **OC-0316**: reports every function-like macro outside system headers that
+  uses neither `#`, `##` nor a call-site macro. Preprocessor metaprogramming
+  tables count too (Zephyr's `util_internal_is_eq.h` alone gives ~16000
+  findings); whether macros that cannot be written as a function (a body that
+  is a lone comma, a token list for another macro) are exempt is to be decided.
 - **OC-0275**: not reported, to avoid false positives: functions that use a
   member pointing to mutable data (writing through it changes what the
   object stands for: imgui's `Ctx`, `TexRef._TexData`), and bodies that do
