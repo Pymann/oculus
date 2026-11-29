@@ -419,3 +419,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   their own classes after a move to check the moved-from state (5
   findings); reported as the rule text says, which exempts only the smart
   pointers.
+- **OC-0275**: not reported, to avoid false positives: functions that use a
+  member pointing to mutable data (writing through it changes what the
+  object stands for: imgui's `Ctx`, `TexRef._TexData`), and bodies that do
+  not use the object at all (handler interfaces of templates such as fmt's
+  `on_*` and `parse`; they could be static). Remaining findings: 9 (fmt,
+  gtest, imgui).

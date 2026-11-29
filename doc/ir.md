@@ -912,7 +912,13 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   parameter after a `std::move` of it, in the later statements of the same
   block, when the move is not inside a branch, loop, `?:`, `&&`, `||` or
   lambda of its statement; plain assignments, `clear`, `reset`, `assign` and
-  smart pointer uses other than `*`, `->` and `get` end the moved-from state).  IrDecl shape `unused_static` (C): a static object of
+  smart pointer uses other than `*`, `->` and `get` end the moved-from state).  Batch 56 mark (C++): `const_member_candidate` (a non-const, non-virtual,
+  non-static member function with a body, not a constructor, destructor,
+  operator other than `()` and `[]`, template or instantiation, that does not
+  return a non-const pointer or reference, has no const overload, uses the
+  object, and uses it only to read members or call const or static members;
+  a member that is a non-const pointer or reference ends the check, as does
+  `->` or `*` on a member).  IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
   Literals in skipped code and on `#include`,

@@ -1,5 +1,5 @@
-# OC-0235 no_single_use_variable and OC-0379 no_use_after_move (catalogue in Pymann/coding-rules).
-# They read marks that the frontend sets (doc/ir.md): single_use_variable, use_after_move.
+# OC-0235 no_single_use_variable, OC-0379 no_use_after_move and OC-0275 const_member_if_possible
+# (catalogue in Pymann/coding-rules). Marks (doc/ir.md): single_use_variable, use_after_move, const_member_candidate.
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -41,3 +41,21 @@
           return: void
           body:
             - call: [mark_findings, unit, "use_after_move", 379, "this object is used after it was passed to std::move; assign it a new value first", out]
+
+# OC-0275 const_member_if_possible: mark could_be_const (doc/ir.md).
+- class:
+    name: ConstMemberRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 275, "style.cpp98-.15.1.const_member_if_possible", "A member function that can be const is const", "warn", "c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "const_member_candidate", 275, "this member function only reads the object; declare it const", out]

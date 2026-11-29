@@ -859,6 +859,7 @@ public:
         note_batch50_decl(decl);
         note_batch52_decl(decl);
         note_batch54_decl(decl);
+        note_batch56_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -5847,6 +5848,115 @@ public:
             }
             if (!loop_counter) add_ast_mark("single_use_variable", var->getLocation());
         }
+    }
+
+    // Batch 56 (OC-0275): a non-const, non-virtual member function whose body
+    // only reads the object. Any use of `this` other than reading a member,
+    // calling a const member or a static one ends the check (not reported).
+    bool reads_object_only(const Stmt *stmt) {
+        if (stmt == nullptr) return true;
+        if (isa<LambdaExpr>(stmt) || isa<BlockExpr>(stmt)) return false;
+        if (const auto *self = dyn_cast<CXXThisExpr>(stmt)) {
+            if (!this_use_reads(self)) return false;
+            reads_this_ = true;
+        }
+        for (const Stmt *child : stmt->children()) {
+            if (!reads_object_only(child)) return false;
+        }
+        return true;
+    }
+
+    bool reads_this_ = false;
+
+    static bool const_method(const Decl *decl) {
+        const auto *method = dyn_cast_or_null<CXXMethodDecl>(decl);
+        return method != nullptr && (method->isStatic() || method->isConst());
+    }
+
+    // `this` (explicit or implicit) used to read a member or call a const one.
+    bool this_use_reads(const CXXThisExpr *self) {
+        const Stmt *child = self;
+        auto parents = context_.getParents(*child);
+        if (parents.size() != 1) return false;
+        const auto *member = parents[0].get<MemberExpr>();
+        if (member == nullptr || member->getBase()->IgnoreParenImpCasts() != self) return false;
+        if (!isa<FieldDecl>(member->getMemberDecl())) {
+            const auto *call = context_.getParents(*member).size() == 1 ? context_.getParents(*member)[0].get<CXXMemberCallExpr>() : nullptr;
+            return call != nullptr && const_method(member->getMemberDecl());
+        }
+        // a member that points to mutable data: writing through it changes
+        // the state the object stands for, so the function is not judged
+        QualType field_type = member->getType();
+        const auto *field = cast<FieldDecl>(member->getMemberDecl());
+        if (field->getType()->isReferenceType() && !field->getType()->getPointeeType().isConstQualified()) return false;
+        if (field_type->isPointerType() && !field_type->getPointeeType().isConstQualified()) return false;
+        child = member;
+        while (true) {
+            parents = context_.getParents(*child);
+            if (parents.size() != 1) return false;
+            if (const auto *cast = parents[0].get<ImplicitCastExpr>()) {
+                if (cast->getCastKind() == CK_LValueToRValue) return true;
+                if (cast->getCastKind() == CK_NoOp && cast->getType().isConstQualified()) return true;
+                if (cast->getCastKind() != CK_ArrayToPointerDecay) return false;
+                // a decayed array member: only reading an element
+                child = cast;
+                parents = context_.getParents(*child);
+                if (parents.size() != 1) return false;
+                const auto *index = parents[0].get<ArraySubscriptExpr>();
+                if (index == nullptr || index->getBase()->IgnoreParenImpCasts() != member) return false;
+                child = index;
+                continue;
+            }
+            if (const auto *paren = parents[0].get<ParenExpr>()) {
+                child = paren;
+                continue;
+            }
+            if (const auto *next = parents[0].get<MemberExpr>()) {
+                if (next->getBase()->IgnoreParens() != child || next->isArrow()) return false;
+                if (!isa<FieldDecl>(next->getMemberDecl())) {
+                    auto calls = context_.getParents(*next);
+                    return calls.size() == 1 && calls[0].get<CXXMemberCallExpr>() != nullptr && const_method(next->getMemberDecl());
+                }
+                QualType nested = next->getMemberDecl()->getType();
+                if ((nested->isPointerType() || nested->isReferenceType()) && !nested->getPointeeType().isConstQualified()) return false;
+                child = next;
+                continue;
+            }
+            if (const auto *op = parents[0].get<CXXOperatorCallExpr>()) {
+                if (op->getOperator() == OO_Arrow || op->getOperator() == OO_Star) return false;
+                return op->getNumArgs() > 0 && op->getArg(0)->IgnoreParens() == child && const_method(op->getCalleeDecl());
+            }
+            return false;
+        }
+    }
+
+    // Two declarations of one method that differ only in const.
+    static bool has_const_overload(const CXXMethodDecl *method) {
+        const CXXRecordDecl *record = method->getParent();
+        for (const Decl *member : record->decls()) {
+            const auto *other = dyn_cast<CXXMethodDecl>(member);
+            if (const auto *tmpl = dyn_cast<FunctionTemplateDecl>(member)) other = dyn_cast<CXXMethodDecl>(tmpl->getTemplatedDecl());
+            if (other == nullptr || other == method || !other->isConst() || other->getDeclName() != method->getDeclName()) continue;
+            if (other->getNumParams() == method->getNumParams()) return true;
+        }
+        return false;
+    }
+
+    void note_batch56_decl(const Decl *decl) {
+        const auto *method = dyn_cast<CXXMethodDecl>(decl);
+        if (method == nullptr || !method->doesThisDeclarationHaveABody() || method->isConst() || method->isStatic() || method->isVirtual() ||
+            method->isImplicit() || method->isDefaulted() || method->isDeleted() || isa<CXXConstructorDecl>(method) ||
+            isa<CXXDestructorDecl>(method) || method->isTemplated() || method->isTemplateInstantiation() || inside_instantiation(method) ||
+            method->getParent()->isLambda() || method->getParent()->isUnion() || method->getLocation().isMacroID() ||
+            !user_location(sm_, method->getLocation()) || method->isVolatile() || method->getRefQualifier() == RQ_RValue) return;
+        if (method->isOverloadedOperator() && method->getOverloadedOperator() != OO_Call && method->getOverloadedOperator() != OO_Subscript) return;
+        QualType result = method->getReturnType();
+        if ((result->isReferenceType() || result->isPointerType()) && !result->getPointeeType().isConstQualified()) return;
+        // a body that does not use the object at all is an interface for a
+        // template (handlers, parse of a formatter) or could be static
+        reads_this_ = false;
+        if (has_const_overload(method) || !reads_object_only(method->getBody()) || !reads_this_) return;
+        add_ast_mark("const_member_candidate", method->getCanonicalDecl()->getLocation());
     }
 
     void note_tag_use(TagTypeLoc loc) {

@@ -825,6 +825,8 @@
             - call: [<.rules.push, r0235]
             - decl: [r0379, ptr<Rule>, { new: UseAfterMoveRule }]
             - call: [<.rules.push, r0379]
+            - decl: [r0275, ptr<Rule>, { new: ConstMemberRule }]
+            - call: [<.rules.push, r0275]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]
