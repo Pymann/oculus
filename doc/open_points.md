@@ -436,6 +436,13 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   tables count too (Zephyr's `util_internal_is_eq.h` alone gives ~16000
   findings); whether macros that cannot be written as a function (a body that
   is a lone comma, a token list for another macro) are exempt is to be decided.
+- **OC-0376**: only algorithms with predicate, comparator or equality
+  parameters (not `for_each`, `generate`, `transform`), and only callables
+  whose body is visible in the project; containers' comparators and hashes
+  (template arguments) are not checked yet. No finding in the real projects.
+- **OC-0034**: within one unit. Findings in the real projects: sqlite 9
+  (`vfsList`, `mem0`, `isOpen`, the `sqlite3ext.h` API names), Zephyr 4
+  (`max`, `irq_lock`), fmt 0, yyjson 1 (`expect`).
 - **OC-0275**: not reported, to avoid false positives: functions that use a
   member pointing to mutable data (writing through it changes what the
   object stands for: imgui's `Ctx`, `TexRef._TexData`), and bodies that do

@@ -143,6 +143,7 @@
 - import: "src/rules/type_use.aiml"
 - import: "src/rules/variable_use.aiml"
 - import: "src/rules/side_effects.aiml"
+- import: "src/rules/macro_reuse.aiml"
 
 - class:
     name: RuleRegistry
@@ -834,6 +835,10 @@
             - call: [<.rules.push, r0098]
             - decl: [r0316, ptr<Rule>, { new: FunctionLikeMacroRule }]
             - call: [<.rules.push, r0316]
+            - decl: [r0376, ptr<Rule>, { new: PurePredicateRule }]
+            - call: [<.rules.push, r0376]
+            - decl: [r0034, ptr<Rule>, { new: MacroNameReuseRule }]
+            - call: [<.rules.push, r0034]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

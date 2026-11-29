@@ -933,6 +933,14 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   library functions, `noreturn` functions, const member functions without a
   visible body, and functions whose visible body writes only its own locals
   and calls only pure functions (more than six calls deep is not judged).
+  Batch 58 marks: `predicate_side_effect` (C++: a lambda, function or
+  function object of the project with one call operator, passed to a standard
+  algorithm that takes a predicate, comparator or equality, whose body has a
+  persistent side effect; at the effect for a lambda, at the argument
+  otherwise) and `macro_name_reused` (a user declaration whose name is a macro
+  name of the unit, defined before or after; identity macros `#define x x`,
+  reserved `__` names and library macros that the library undefines again are
+  not counted).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

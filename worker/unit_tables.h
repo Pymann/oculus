@@ -860,6 +860,7 @@ public:
         note_batch52_decl(decl);
         note_batch54_decl(decl);
         note_batch56_decl(decl);
+        note_batch58_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -6014,21 +6015,25 @@ public:
         return var->getParentFunctionOrMethod() == owner;
     }
 
-    bool body_pure(const Stmt *stmt, const FunctionDecl *owner, int depth) {
-        if (stmt == nullptr) return true;
-        if (isa<AsmStmt>(stmt) || isa<CXXThrowExpr>(stmt) || isa<CXXNewExpr>(stmt) || isa<CXXDeleteExpr>(stmt)) return false;
+    bool body_pure(const Stmt *stmt, const FunctionDecl *owner, int depth) { return body_effect(stmt, owner, depth) == nullptr; }
+
+    // The first statement of a body that has a persistent side effect, or
+    // null.
+    const Stmt *body_effect(const Stmt *stmt, const FunctionDecl *owner, int depth) {
+        if (stmt == nullptr) return nullptr;
+        if (isa<AsmStmt>(stmt) || isa<CXXThrowExpr>(stmt) || isa<CXXNewExpr>(stmt) || isa<CXXDeleteExpr>(stmt)) return stmt;
         if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
-            if (binary->isAssignmentOp() && !own_object(binary->getLHS(), owner)) return false;
+            if (binary->isAssignmentOp() && !own_object(binary->getLHS(), owner)) return stmt;
         }
         if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
-            if (unary->isIncrementDecrementOp() && !own_object(unary->getSubExpr(), owner)) return false;
+            if (unary->isIncrementDecrementOp() && !own_object(unary->getSubExpr(), owner)) return stmt;
         }
         if (const auto *cast = dyn_cast<ImplicitCastExpr>(stmt)) {
-            if (cast->getCastKind() == CK_LValueToRValue && cast->getSubExpr()->getType().isVolatileQualified()) return false;
+            if (cast->getCastKind() == CK_LValueToRValue && cast->getSubExpr()->getType().isVolatileQualified()) return stmt;
         }
         if (const auto *call = dyn_cast<CallExpr>(stmt)) {
             if (const auto *op = dyn_cast<CXXOperatorCallExpr>(call)) {
-                if (op->isAssignmentOp() && op->getNumArgs() > 0 && !own_object(op->getArg(0), owner)) return false;
+                if (op->isAssignmentOp() && op->getNumArgs() > 0 && !own_object(op->getArg(0), owner)) return stmt;
             }
             const FunctionDecl *callee = call->getDirectCallee();
             // a copy into an own object writes nothing that persists
@@ -6046,15 +6051,15 @@ public:
             }
             // calls through pointers or function objects inside a body are
             // not judged (taken as pure, so that nothing is reported)
-            if (!local_copy && callee != nullptr && !pure_function(callee, depth)) return false;
+            if (!local_copy && callee != nullptr && !pure_function(callee, depth)) return stmt;
         }
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
-            if (!make->getConstructor()->isTrivial() && !pure_function(make->getConstructor(), depth)) return false;
+            if (!make->getConstructor()->isTrivial() && !pure_function(make->getConstructor(), depth)) return stmt;
         }
         for (const Stmt *child : stmt->children()) {
-            if (!body_pure(child, owner, depth)) return false;
+            if (const Stmt *found = body_effect(child, owner, depth)) return found;
         }
-        return true;
+        return nullptr;
     }
 
     // The first subexpression of `expr` with a persistent side effect: an
@@ -6119,6 +6124,112 @@ public:
             if (inner->getSemanticForm() != nullptr) init_lists_seen_.insert(inner->getSemanticForm());
         }
         for (const Stmt *child : stmt->children()) mark_nested_lists(child);
+    }
+
+    // Batch 58: predicates with persistent side effects (OC-0376) and
+    // identifiers that are also macro names (OC-0034).
+    //
+    // Standard algorithms whose function arguments are predicates,
+    // comparators or equalities (not for_each, generate or transform, which
+    // are meant to have effects).
+    static bool predicate_algorithm(llvm::StringRef name) {
+        static const std::set<std::string> names = {
+            "count_if", "find_if", "find_if_not", "all_of", "any_of", "none_of", "remove_if", "remove_copy_if", "replace_if",
+            "replace_copy_if", "copy_if", "partition", "stable_partition", "partition_copy", "partition_point", "is_partitioned",
+            "sort", "stable_sort", "partial_sort", "partial_sort_copy", "nth_element", "is_sorted", "is_sorted_until",
+            "lower_bound", "upper_bound", "equal_range", "binary_search", "merge", "inplace_merge", "includes", "set_union",
+            "set_intersection", "set_difference", "set_symmetric_difference", "min_element", "max_element", "minmax_element",
+            "lexicographical_compare", "adjacent_find", "unique", "unique_copy", "equal", "mismatch", "search", "search_n",
+            "find_first_of", "find_end", "is_permutation", "next_permutation", "prev_permutation", "make_heap", "push_heap",
+            "pop_heap", "sort_heap", "is_heap", "is_heap_until", "erase_if"};
+        return names.count(name.str()) != 0;
+    }
+
+    void note_batch58(const Stmt *stmt) {
+        const auto *call = dyn_cast<CallExpr>(stmt);
+        if (call == nullptr || !context_.getLangOpts().CPlusPlus) return;
+        const FunctionDecl *callee = call->getDirectCallee();
+        if (callee == nullptr || callee->getIdentifier() == nullptr || !callee->isInStdNamespace() || !predicate_algorithm(callee->getName())) return;
+        if (!user_location(sm_, sm_.getExpansionLoc(call->getBeginLoc()))) return;
+        for (const Expr *arg : call->arguments()) {
+            const Expr *plain = arg->IgnoreParenImpCasts();
+            if (const auto *temp = dyn_cast<MaterializeTemporaryExpr>(plain)) plain = temp->getSubExpr()->IgnoreParenImpCasts();
+            if (const auto *bind = dyn_cast<CXXBindTemporaryExpr>(plain)) plain = bind->getSubExpr()->IgnoreParenImpCasts();
+            if (const auto *make = dyn_cast<CXXConstructExpr>(plain)) {
+                if (make->getNumArgs() == 1) plain = make->getArg(0)->IgnoreParenImpCasts();
+            }
+            if (const auto *lambda = dyn_cast<LambdaExpr>(plain)) {
+                const CXXMethodDecl *op = lambda->getCallOperator();
+                if (op == nullptr || op->isDependentContext() || !op->hasBody()) continue;
+                if (const Stmt *effect = body_effect(op->getBody(), op, 1)) add_ast_mark("predicate_side_effect", effect->getBeginLoc());
+                continue;
+            }
+            const FunctionDecl *function = nullptr;
+            if (const auto *ref = dyn_cast<DeclRefExpr>(plain)) function = dyn_cast<FunctionDecl>(ref->getDecl());
+            if (const auto *address = dyn_cast<UnaryOperator>(plain)) {
+                if (address->getOpcode() == UO_AddrOf) {
+                    if (const auto *ref = dyn_cast<DeclRefExpr>(address->getSubExpr()->IgnoreParenImpCasts())) function = dyn_cast<FunctionDecl>(ref->getDecl());
+                }
+            }
+            if (function == nullptr) {
+                // a function object of a user class with one call operator
+                const CXXRecordDecl *record = plain->getType()->getAsCXXRecordDecl();
+                if (record == nullptr || !record->hasDefinition() || !user_location(sm_, sm_.getExpansionLoc(record->getLocation()))) continue;
+                const CXXMethodDecl *only = nullptr;
+                int count = 0;
+                for (const CXXMethodDecl *method : record->methods()) {
+                    if (method->getOverloadedOperator() == OO_Call) {
+                        only = method;
+                        ++count;
+                    }
+                }
+                if (count != 1) continue;
+                function = only;
+            }
+            if (function == nullptr || !function->hasBody() || !user_location(sm_, sm_.getExpansionLoc(function->getLocation()))) continue;
+            const FunctionDecl *definition = nullptr;
+            function->hasBody(definition);
+            if (definition != nullptr && body_effect(definition->getBody(), definition, 1) != nullptr) add_ast_mark("predicate_side_effect", arg->getBeginLoc());
+        }
+    }
+
+    void note_macro_name(const Token &name, const MacroInfo *info) {
+        const IdentifierInfo *ident = name.getIdentifierInfo();
+        if (ident == nullptr || info == nullptr) return;
+        // `#define name name` keeps the identifier on purpose
+        if (info->getNumTokens() == 1 && info->getReplacementToken(0).getIdentifierInfo() == ident) return;
+        if (ident->getName().starts_with("__")) return;
+        if (sm_.isInSystemHeader(name.getLocation())) {
+            system_macro_names_.insert(ident->getName().str());
+        } else {
+            macro_names_.insert(ident->getName().str());
+        }
+    }
+
+    // A library macro that the library itself removes again (C++ <cmath>
+    // undefines the <math.h> macros isnan, signbit ... to declare functions
+    // of these names) is not a macro name of the unit for OC-0034.
+    void note_macro_name_undef(const Token &name) {
+        const IdentifierInfo *ident = name.getIdentifierInfo();
+        if (ident != nullptr && sm_.isInSystemHeader(name.getLocation())) system_undefined_.insert(ident->getName().str());
+    }
+
+    bool unit_macro_name(const std::string &name) const {
+        if (macro_names_.count(name) != 0) return true;
+        return system_macro_names_.count(name) != 0 && system_undefined_.count(name) == 0;
+    }
+
+    void note_batch58_decl(const Decl *decl) {
+        const auto *named = dyn_cast<NamedDecl>(decl);
+        if (named == nullptr || decl->isImplicit() || !named->getDeclName().isIdentifier() || named->getName().empty()) return;
+        if (!user_location(sm_, named->getLocation()) || named->getLocation().isMacroID()) return;
+        if (inside_instantiation(decl)) return;
+        if (const auto *record = dyn_cast<CXXRecordDecl>(decl)) {
+            if (record->isInjectedClassName()) return;
+        }
+        if (isa<CXXConstructorDecl>(decl) || isa<CXXDestructorDecl>(decl)) return;
+        if (!unit_macro_name(named->getName().str())) return;
+        add_ast_mark("macro_name_reused", named->getLocation());
     }
 
     void note_batch56_decl(const Decl *decl) {
@@ -8114,6 +8225,7 @@ public:
         note_batch48(stmt);
         note_batch55(stmt);
         note_batch57(stmt);
+        note_batch58(stmt);
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
             if (std_class(make->getType(), "thread") || std_class(make->getType(), "jthread")) creates_threads_ = true;
@@ -8880,6 +8992,9 @@ private:
     std::map<const FunctionDecl *, bool> throwing_memo_;
     std::map<const FunctionDecl *, bool> pure_memo_;
     std::set<const InitListExpr *> init_lists_seen_;
+    std::set<std::string> macro_names_;
+    std::set<std::string> system_macro_names_;
+    std::set<std::string> system_undefined_;
     std::vector<std::pair<const MacroInfo *, SourceLocation>> main_macros_;
     std::set<const MacroInfo *> used_macros_;
     std::set<std::string> guard_candidates_;
@@ -8998,10 +9113,12 @@ public:
         tables_->note_main_define(name, directive != nullptr ? directive->getMacroInfo() : nullptr);
         tables_->note_macro_prefix(name);
         tables_->note_macro_params(name, directive != nullptr ? directive->getMacroInfo() : nullptr);
+        tables_->note_macro_name(name, directive != nullptr ? directive->getMacroInfo() : nullptr);
     }
     void MacroUndefined(const Token &name, const MacroDefinition &definition,
                         const MacroDirective *) override {
         tables_->note_undef(pp_, name, definition);
+        tables_->note_macro_name_undef(name);
         tables_->note_macro_use(definition);
     }
     void Defined(const Token &, const MacroDefinition &definition, SourceRange) override { tables_->note_macro_use(definition); }
