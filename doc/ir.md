@@ -904,7 +904,11 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   C++ classes, which templates reach through `T::name`, are left out).  Batch 53 marks (C): `external_name_reused` and `internal_name_reused`
   (a user declaration whose name is the name of an object or function of
   the unit with external or internal linkage and that is another entity;
-  between two such entities the later one, else the other entity).  IrDecl shape `unused_static` (C): a static object of
+  between two such entities the later one, else the other entity).  Batch 54 mark (C++): `single_use_variable` (a non-static local of trivial,
+  non-volatile type, not a structured binding, range variable or for-loop
+  counter, used exactly once: an initialiser and no reference, or one plain
+  read or assignment and no initialiser; functions with code skipped by the
+  preprocessor are left out).  IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
   Literals in skipped code and on `#include`,

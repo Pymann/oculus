@@ -141,6 +141,7 @@
 - import: "src/rules/name_reuse.aiml"
 - import: "src/rules/tag_use.aiml"
 - import: "src/rules/type_use.aiml"
+- import: "src/rules/variable_use.aiml"
 
 - class:
     name: RuleRegistry
@@ -820,6 +821,8 @@
             - call: [<.rules.push, r0037]
             - decl: [r0038, ptr<Rule>, { new: InternalNameRule }]
             - call: [<.rules.push, r0038]
+            - decl: [r0235, ptr<Rule>, { new: SingleUseVariableRule }]
+            - call: [<.rules.push, r0235]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

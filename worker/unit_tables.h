@@ -858,6 +858,7 @@ public:
         note_batch49_decl(decl);
         note_batch50_decl(decl);
         note_batch52_decl(decl);
+        note_batch54_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -2677,6 +2678,7 @@ public:
         finish_batch50();
         finish_batch52();
         finish_batch53();
+        finish_batch54();
         if (creates_threads_) {
             for (SourceLocation call : unsafe_calls_) add_ast_mark("unsafe_in_threads", call);
         }
@@ -5690,6 +5692,68 @@ public:
         }
     }
 
+    // Batch 54 (OC-0235, C++): local variables of trivial type and the
+    // references to them.
+    std::map<const VarDecl *, int> var_refs_;
+    std::map<const VarDecl *, const DeclRefExpr *> last_var_ref_;
+    std::vector<const VarDecl *> single_use_candidates_;
+
+    void note_var_ref(const VarDecl *var, const DeclRefExpr *ref) {
+        ++var_refs_[var];
+        last_var_ref_[var] = ref;
+    }
+
+    // The reference is a plain read (an lvalue-to-rvalue conversion) or the
+    // left side of a plain assignment; not an address, a reference binding
+    // or an output argument.
+    bool plain_access(const DeclRefExpr *ref) {
+        const Stmt *child = ref;
+        auto parents = context_.getParents(*child);
+        while (parents.size() == 1 && parents[0].get<ParenExpr>() != nullptr) {
+            child = parents[0].get<ParenExpr>();
+            parents = context_.getParents(*child);
+        }
+        if (parents.size() != 1) return false;
+        if (const auto *cast = parents[0].get<ImplicitCastExpr>()) return cast->getCastKind() == CK_LValueToRValue;
+        if (const auto *assign = parents[0].get<BinaryOperator>()) return assign->getOpcode() == BO_Assign && assign->getLHS()->IgnoreParens() == ref;
+        return false;
+    }
+
+    void note_batch54_decl(const Decl *decl) {
+        const auto *var = dyn_cast<VarDecl>(decl);
+        if (var == nullptr || !context_.getLangOpts().CPlusPlus || isa<ParmVarDecl>(var) || isa<DecompositionDecl>(var) ||
+            !var->isLocalVarDecl() || var->isStaticLocal() || var->hasExternalStorage() || var->isImplicit()) return;
+        if (var->getLocation().isMacroID() || !user_location(sm_, var->getLocation()) || inside_instantiation(var)) return;
+        if (var->hasAttr<UnusedAttr>() || var->getName().empty() || var->isCXXForRangeDecl()) return;
+        QualType type = var->getType();
+        if (type->isDependentType() || type.isVolatileQualified() || type->isReferenceType() || !type.isTrivialType(context_)) return;
+        single_use_candidates_.push_back(var);
+    }
+
+    void finish_batch54() {
+        for (const VarDecl *var : single_use_candidates_) {
+            auto found = var_refs_.find(var);
+            int refs = found == var_refs_.end() ? 0 : found->second;
+            int uses = refs + (var->hasInit() ? 1 : 0);
+            if (uses != 1) continue;
+            if (refs == 1 && !plain_access(last_var_ref_[var])) continue;
+            // a loop counter of a for statement, and code the preprocessor
+            // skipped in the function (the other use may be there)
+            const auto *fn = dyn_cast_or_null<FunctionDecl>(var->getParentFunctionOrMethod());
+            if (fn == nullptr || fn->getBody() == nullptr || skips_inside(fn->getBody()->getSourceRange())) continue;
+            bool loop_counter = false;
+            for (const auto &parent : context_.getParents(*var)) {
+                const auto *group = parent.get<DeclStmt>();
+                if (group == nullptr) continue;
+                for (const auto &outer : context_.getParents(*group)) {
+                    const auto *loop = outer.get<ForStmt>();
+                    loop_counter = loop_counter || (loop != nullptr && loop->getInit() == group);
+                }
+            }
+            if (!loop_counter) add_ast_mark("single_use_variable", var->getLocation());
+        }
+    }
+
     void note_tag_use(TagTypeLoc loc) {
         const TagDecl *tag = loc.getDecl();
         note_type_ref(tag);
@@ -8617,6 +8681,7 @@ public:
     }
 
     bool VisitDeclRefExpr(DeclRefExpr *ref) {
+        if (const auto *var = dyn_cast<VarDecl>(ref->getDecl())) tables_.note_var_ref(var, ref);
         if (const auto *constant = dyn_cast<EnumConstantDecl>(ref->getDecl())) {
             tables_.note_type_ref(dyn_cast<EnumDecl>(constant->getDeclContext()));
         }

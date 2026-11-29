@@ -1,0 +1,25 @@
+# OC-0235 no_single_use_variable (catalogue in Pymann/coding-rules). It reads the mark
+# that the frontend sets (doc/ir.md): single_use_variable.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: SingleUseVariableRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 235, "style.cpp98-.2.2.no_single_use_variable", "A non-volatile trivial variable is used more than once", "warn", "c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "single_use_variable", 235, "this variable is used only once; remove it or make the value a constant", out]
