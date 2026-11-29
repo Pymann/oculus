@@ -6964,7 +6964,9 @@ public:
             if (isa<TypedefType>(plain) || isa<SubstTemplateTypeParmType>(plain) || isa<TemplateTypeParmType>(plain) || isa<AutoType>(plain) ||
                 isa<DecltypeType>(plain) || isa<TypeOfType>(plain) || isa<TypeOfExprType>(plain) || isa<UsingType>(plain) ||
                 isa<DeducedTemplateSpecializationType>(plain)) return nullptr;
+#if CLANG_VERSION_MAJOR < 22
             if (const auto *elaborated = dyn_cast<ElaboratedType>(plain)) { type = elaborated->getNamedType(); continue; }
+#endif
             if (const auto *paren = dyn_cast<ParenType>(plain)) { type = paren->getInnerType(); continue; }
             if (const auto *attributed = dyn_cast<AttributedType>(plain)) { type = attributed->getModifiedType(); continue; }
             if (const auto *pointer = dyn_cast<PointerType>(plain)) { type = pointer->getPointeeType(); continue; }
@@ -7066,16 +7068,24 @@ public:
         for (int level = 0; level < 32 && !type.isNull(); ++level) {
             std::string quals = (top || !outermost) ? type.getLocalQualifiers().getAsString() : "";
             const Type *plain = type.getTypePtr();
+#if CLANG_VERSION_MAJOR < 22
             if (const auto *elaborated = dyn_cast<ElaboratedType>(plain)) { type = context_.getQualifiedType(elaborated->getNamedType(), type.getLocalQualifiers()); continue; }
+#endif
             if (const auto *paren = dyn_cast<ParenType>(plain)) { type = context_.getQualifiedType(paren->getInnerType(), type.getLocalQualifiers()); continue; }
             if (const auto *attributed = dyn_cast<AttributedType>(plain)) { type = context_.getQualifiedType(attributed->getModifiedType(), type.getLocalQualifiers()); continue; }
             if (const auto *adjusted = dyn_cast<AdjustedType>(plain)) { type = context_.getQualifiedType(adjusted->getOriginalType(), type.getLocalQualifiers()); continue; }
             if (const auto *alias = dyn_cast<TypedefType>(plain)) return out + quals + " " + alias->getDecl()->getQualifiedNameAsString();
             if (const auto *alias = dyn_cast<UsingType>(plain)) {
                 // `std::FILE` brought in by a using-declaration is the alias `FILE`
+#if CLANG_VERSION_MAJOR >= 22
+                const NamedDecl *target = alias->getDecl()->getTargetDecl();
+                QualType underlying = alias->desugar();
+#else
                 const NamedDecl *target = alias->getFoundDecl()->getTargetDecl();
+                QualType underlying = alias->getUnderlyingType();
+#endif
                 if (const auto *typedef_decl = dyn_cast<TypedefNameDecl>(target)) return out + quals + " " + typedef_decl->getQualifiedNameAsString();
-                type = context_.getQualifiedType(alias->getUnderlyingType(), type.getLocalQualifiers());
+                type = context_.getQualifiedType(underlying, type.getLocalQualifiers());
                 continue;
             }
             outermost = false;
