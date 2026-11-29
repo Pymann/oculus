@@ -400,3 +400,8 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   and reads on the path of one branch); "may be unset" through loops and
   objects passed by address are not reported. No finding in the five real
   projects.
+- **OC-0012**: types of the main file only (headers in phase 2, with the list
+  of interface headers). Member types of C++ classes (`value_type`,
+  `iterator_category`) are not judged: templates use them through `T::name`,
+  which no declaration of the unit shows. An enumerator in use counts as a
+  use of its enum.

@@ -898,7 +898,10 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   other declaration and whose typedef has another name).  Batch 51 mark: `read_before_write` (Clang's uninitialised-use analysis,
   `-Wuninitialized`: a local read that is unset on every path, or on the
   path of one branch (at the read its note names), and `int x = x;`;
-  `-Wconditional-uninitialized` stays off).  IrDecl shape `unused_static` (C): a static object of
+  `-Wconditional-uninitialized` stays off).  Batch 52 mark: `unused_type` (a named typedef, alias or tag definition
+  whose declarations are all in the main file and that no type, nested name
+  or enumerator refers to; templates, instantiations, lambdas and members of
+  C++ classes, which templates reach through `T::name`, are left out).  IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
   Literals in skipped code and on `#include`,

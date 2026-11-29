@@ -1,1 +1,2 @@
 tests/e2e/fallback/main.c:5:5: OC-0040: bit-field 'level' has type 'plain_t'; use signed int, unsigned int or bool
+tests/e2e/fallback/main.c:4:8: OC-0012: this type is declared but never used

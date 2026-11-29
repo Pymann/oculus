@@ -857,6 +857,7 @@ public:
         note_batch47_decl(decl);
         note_batch49_decl(decl);
         note_batch50_decl(decl);
+        note_batch52_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -2674,6 +2675,7 @@ public:
         finish_batch48();
         finish_batch49();
         finish_batch50();
+        finish_batch52();
         if (creates_threads_) {
             for (SourceLocation call : unsafe_calls_) add_ast_mark("unsafe_in_threads", call);
         }
@@ -5653,8 +5655,43 @@ public:
     std::map<const TagDecl *, int> tag_uses_;
     std::vector<const TagDecl *> typedef_tags_;
 
+    // Batch 52 (OC-0012): types of the main file and the references to them.
+    std::map<const Decl *, int> type_refs_;
+    std::vector<const TypeDecl *> main_types_;
+
+    void note_type_ref(const TypeDecl *type) {
+        if (type != nullptr) ++type_refs_[type->getCanonicalDecl()];
+    }
+
+    void note_batch52_decl(const Decl *decl) {
+        const auto *type = dyn_cast<TypeDecl>(decl);
+        if (type == nullptr || decl->isImplicit() || type->getName().empty() || decl->getLocation().isMacroID()) return;
+        if (!isa<TypedefNameDecl>(decl) && !isa<TagDecl>(decl)) return;
+        if (const auto *tag = dyn_cast<TagDecl>(decl)) {
+            if (!tag->isThisDeclarationADefinition()) return;
+        }
+        if (const auto *record = dyn_cast<CXXRecordDecl>(decl)) {
+            if (record->isLambda() || record->isInjectedClassName() || record->getDescribedClassTemplate() != nullptr ||
+                isa<ClassTemplateSpecializationDecl>(record) || record->getTemplateInstantiationPattern() != nullptr) return;
+        }
+        if (decl->isTemplated() || inside_instantiation(decl)) return;
+        // members of a C++ class are found by templates through T::name
+        if (isa<CXXRecordDecl>(decl->getDeclContext())) return;
+        for (const Decl *other : decl->redecls()) {
+            if (!sm_.isInMainFile(sm_.getExpansionLoc(other->getLocation()))) return;
+        }
+        main_types_.push_back(type);
+    }
+
+    void finish_batch52() {
+        for (const TypeDecl *type : main_types_) {
+            if (type_refs_.count(type->getCanonicalDecl()) == 0) add_ast_mark("unused_type", type->getLocation());
+        }
+    }
+
     void note_tag_use(TagTypeLoc loc) {
         const TagDecl *tag = loc.getDecl();
+        note_type_ref(tag);
         if (tag == nullptr || loc.getNameLoc() == tag->getLocation()) return;
         ++tag_uses_[tag->getCanonicalDecl()];
     }
@@ -8523,6 +8560,18 @@ public:
 
     bool VisitTagTypeLoc(TagTypeLoc loc) {
         tables_.note_tag_use(loc);
+        return true;
+    }
+
+    bool VisitTypedefTypeLoc(TypedefTypeLoc loc) {
+        tables_.note_type_ref(loc.getTypePtr()->getDecl());
+        return true;
+    }
+
+    bool VisitDeclRefExpr(DeclRefExpr *ref) {
+        if (const auto *constant = dyn_cast<EnumConstantDecl>(ref->getDecl())) {
+            tables_.note_type_ref(dyn_cast<EnumDecl>(constant->getDeclContext()));
+        }
         return true;
     }
 

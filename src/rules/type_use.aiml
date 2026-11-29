@@ -1,0 +1,25 @@
+# OC-0012 no_unused_type (catalogue in Pymann/coding-rules). It reads the mark that the
+# frontend sets (doc/ir.md): unused_type.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: UnusedTypeRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 12, "style.c90-.2.2.no_unused_type", "Every declared type is used somewhere in the project", "warn", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "unused_type", 12, "this type is declared but never used", out]

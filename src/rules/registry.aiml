@@ -140,6 +140,7 @@
 - import: "src/rules/constant_values.aiml"
 - import: "src/rules/name_reuse.aiml"
 - import: "src/rules/tag_use.aiml"
+- import: "src/rules/type_use.aiml"
 
 - class:
     name: RuleRegistry
@@ -813,6 +814,8 @@
             - call: [<.rules.push, r0013]
             - decl: [r0060, ptr<Rule>, { new: ReadBeforeWriteRule }]
             - call: [<.rules.push, r0060]
+            - decl: [r0012, ptr<Rule>, { new: UnusedTypeRule }]
+            - call: [<.rules.push, r0012]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]
