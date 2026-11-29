@@ -1,0 +1,2 @@
+bad.c:6:9
+bad_two_counters.c:3:24

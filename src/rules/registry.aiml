@@ -839,6 +839,8 @@
             - call: [<.rules.push, r0376]
             - decl: [r0034, ptr<Rule>, { new: MacroNameReuseRule }]
             - call: [<.rules.push, r0034]
+            - decl: [r0101, ptr<Rule>, { new: WellFormedForRule }]
+            - call: [<.rules.push, r0101]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

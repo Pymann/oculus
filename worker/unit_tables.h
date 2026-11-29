@@ -6232,6 +6232,129 @@ public:
         add_ast_mark("macro_name_reused", named->getLocation());
     }
 
+    // Batch 59: well-formed for loops (OC-0101).
+    //
+    // The variable a statement writes by assignment, compound assignment,
+    // increment or decrement, or null.
+    static const VarDecl *written_var(const Stmt *stmt) {
+        const Expr *target = nullptr;
+        if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            if (binary->isAssignmentOp()) target = binary->getLHS();
+        } else if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
+            if (unary->isIncrementDecrementOp()) target = unary->getSubExpr();
+        }
+        if (target == nullptr) return nullptr;
+        const auto *ref = dyn_cast<DeclRefExpr>(target->IgnoreParenImpCasts());
+        return ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+    }
+
+    // The first write (assignment, increment, decrement) of `var` in `stmt`.
+    static const Stmt *first_write(const Stmt *stmt, const VarDecl *var) {
+        if (stmt == nullptr) return nullptr;
+        if (isa<LambdaExpr>(stmt)) return nullptr;
+        if (written_var(stmt) == var) return stmt;
+        for (const Stmt *child : stmt->children()) {
+            if (const Stmt *found = first_write(child, var)) return found;
+        }
+        return nullptr;
+    }
+
+    static bool uses_var(const Stmt *stmt, const VarDecl *var) {
+        if (stmt == nullptr) return false;
+        if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
+            if (ref->getDecl() == var) return true;
+        }
+        for (const Stmt *child : stmt->children()) {
+            if (uses_var(child, var)) return true;
+        }
+        return false;
+    }
+
+    static void cond_vars(const Stmt *stmt, std::vector<const VarDecl *> &out) {
+        if (stmt == nullptr) return;
+        if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
+            if (const auto *var = dyn_cast<VarDecl>(ref->getDecl())) out.push_back(var);
+        }
+        for (const Stmt *child : stmt->children()) cond_vars(child, out);
+    }
+
+    // The first clause or statement that breaks the well-formed shape of a
+    // for loop, or an invalid location.
+    SourceLocation for_break(const ForStmt *loop) {
+        const Stmt *init = loop->getInit();
+        const Expr *cond = loop->getCond();
+        const Expr *step = loop->getInc();
+        if (init == nullptr && cond == nullptr && step == nullptr) return {};
+        const VarDecl *counter = nullptr;
+        if (const auto *decls = dyn_cast_or_null<DeclStmt>(init)) {
+            if (!decls->isSingleDecl()) {
+                auto it = decls->decl_begin();
+                ++it;
+                return (*it)->getLocation();
+            }
+            counter = dyn_cast<VarDecl>(decls->getSingleDecl());
+        } else if (const auto *expr = dyn_cast_or_null<Expr>(init)) {
+            const Expr *plain = expr->IgnoreParenImpCasts();
+            if (const auto *comma = dyn_cast<BinaryOperator>(plain)) {
+                if (comma->getOpcode() == BO_Comma) return comma->getRHS()->getBeginLoc();
+            }
+            counter = written_var(plain);
+            if (counter == nullptr) return {};  // not judged: the counter is unknown
+        }
+        if (counter == nullptr && step != nullptr) counter = written_var(step->IgnoreParenImpCasts());
+        if (counter == nullptr) return {};
+        QualType type = counter->getType();
+        if (!type->isIntegerType() && !type->isPointerType()) return {};  // iterators and floats: other rules
+        if (cond != nullptr) {
+            if (const Expr *effect = persistent_effect(cond)) return effect->getBeginLoc();
+            if (!uses_var(cond, counter)) return cond->getBeginLoc();
+        }
+        if (step != nullptr) {
+            const Expr *plain = step->IgnoreParenImpCasts();
+            if (const auto *comma = dyn_cast<BinaryOperator>(plain)) {
+                if (comma->getOpcode() == BO_Comma) return comma->getRHS()->getBeginLoc();
+            }
+            bool fitting = false;
+            const Expr *amount = nullptr;
+            if (const auto *unary = dyn_cast<UnaryOperator>(plain)) fitting = unary->isIncrementDecrementOp() && written_var(unary) == counter;
+            if (const auto *binary = dyn_cast<BinaryOperator>(plain)) {
+                fitting = (binary->getOpcode() == BO_AddAssign || binary->getOpcode() == BO_SubAssign) && written_var(binary) == counter;
+                amount = binary->getRHS();
+            }
+            if (const auto *op = dyn_cast<CXXOperatorCallExpr>(plain)) {
+                (void)op;
+                return {};
+            }
+            if (!fitting) return step->getBeginLoc();
+            if (amount != nullptr && persistent_effect(amount) != nullptr) return amount->getBeginLoc();
+            if (amount != nullptr) {
+                std::vector<const VarDecl *> used;
+                cond_vars(amount, used);
+                for (const VarDecl *var : used) {
+                    if (const Stmt *write = first_write(loop->getBody(), var)) return write->getBeginLoc();
+                }
+            }
+        }
+        if (const Stmt *write = first_write(loop->getBody(), counter)) return write->getBeginLoc();
+        if (cond != nullptr) {
+            std::vector<const VarDecl *> used;
+            cond_vars(cond, used);
+            for (const VarDecl *var : used) {
+                if (var == counter || var->getType()->isBooleanType()) continue;
+                if (const Stmt *write = first_write(loop->getBody(), var)) return write->getBeginLoc();
+            }
+        }
+        return {};
+    }
+
+    void note_batch59(const Stmt *stmt) {
+        const auto *loop = dyn_cast<ForStmt>(stmt);
+        if (loop == nullptr || !user_location(sm_, sm_.getExpansionLoc(loop->getBeginLoc()))) return;
+        if (loop->getCond() != nullptr && (loop->getCond()->isValueDependent() || loop->getCond()->isTypeDependent())) return;
+        SourceLocation at = for_break(loop);
+        if (at.isValid()) add_ast_mark("for_not_well_formed", at);
+    }
+
     void note_batch56_decl(const Decl *decl) {
         const auto *method = dyn_cast<CXXMethodDecl>(decl);
         if (method == nullptr || !method->doesThisDeclarationHaveABody() || method->isConst() || method->isStatic() || method->isVirtual() ||
@@ -8226,6 +8349,7 @@ public:
         note_batch55(stmt);
         note_batch57(stmt);
         note_batch58(stmt);
+        note_batch59(stmt);
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
             if (std_class(make->getType(), "thread") || std_class(make->getType(), "jthread")) creates_threads_ = true;

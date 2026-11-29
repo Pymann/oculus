@@ -941,6 +941,15 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   name of the unit, defined before or after; identity macros `#define x x`,
   reserved `__` names and library macros that the library undefines again are
   not counted).
+  Batch 59 mark: `for_not_well_formed` (the first part of a `for` loop that
+  breaks its shape: a second variable or a comma in the first clause, a
+  persistent side effect in the condition or a condition without the
+  counter, a third clause other than `++`, `--`, `+= n` or `-= n` of the
+  counter or with `n` written in the body, a write of the counter in the
+  body, or a write of a non-Boolean variable of the condition in the body;
+  the counter is the variable of the first clause, otherwise the one the
+  third clause writes; loops with counters that are neither integers nor
+  pointers, and `for (;;)`, are not judged).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

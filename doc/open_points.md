@@ -443,6 +443,11 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0034**: within one unit. Findings in the real projects: sqlite 9
   (`vfsList`, `mem0`, `isOpen`, the `sqlite3ext.h` API names), Zephyr 4
   (`max`, `irq_lock`), fmt 0, yyjson 1 (`expect`).
+- **OC-0101**: writes of the counter count only as direct assignments,
+  increments and decrements (not through pointers or calls); iterator
+  counters are not judged. Linked-list loops (`p = p->next`) and the loops of
+  macros such as Zephyr's `K_SPINLOCK` and `SYS_DLIST_FOR_EACH_NODE` are
+  reported. Findings: sqlite 447, imgui 99, Zephyr 43, yyjson 38, fmt 32.
 - **OC-0275**: not reported, to avoid false positives: functions that use a
   member pointing to mutable data (writing through it changes what the
   object stands for: imgui's `Ctx`, `TexRef._TexData`), and bodies that do

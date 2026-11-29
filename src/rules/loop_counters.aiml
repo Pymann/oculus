@@ -8,6 +8,7 @@
 - import: "src/report/finding.aiml"
 - import: "src/rules/rule.aiml"
 - import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
 
 # Whether the call a node is an argument of calls a function named in names.
 - def:
@@ -85,3 +86,21 @@
                       then:
                         - call: [out.push, { call: [src_finding, unit, node.pos, 255, "this array decays to a pointer and loses its size; pass a std::span, a std::array or a reference to the array"] }]
                   - set: [idx, { "+": [idx, 1] }]
+
+# OC-0101 well_formed_for: mark for_not_well_formed (doc/ir.md).
+- class:
+    name: WellFormedForRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 101, "safety.c90-.4.1.well_formed_for", "A for loop has one counter, set up, tested and stepped only in its header", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "for_not_well_formed", 101, "this for loop does not control its counter in its header alone (one counter, set up, tested and stepped there and nowhere else)", out]
