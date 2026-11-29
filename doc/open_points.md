@@ -408,9 +408,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0037** and **OC-0038**: C only, within one unit (other units in
   phase 2). Static locals have no linkage and are not counted as internal
   names: with them, sqlite's `static const ... x[]` would make every other
-  `x` of the amalgamation a finding (325 instead of 6). The rule text's
-  exception for static locals of the same name in different functions
-  therefore never comes into play; to be decided whether it should.
+  `x` of the amalgamation a finding (325 instead of 6). Decided: a static
+  local has no linkage and is not an internal name; the rule text's
+  exception for static locals therefore never comes into play.
 - **OC-0235**: a single use that takes the address, binds a reference or is
   an output argument is not reported; functions with code skipped by the
   preprocessor are not judged. No finding in fmt and imgui.
