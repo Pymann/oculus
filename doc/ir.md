@@ -901,7 +901,10 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   `-Wconditional-uninitialized` stays off).  Batch 52 mark: `unused_type` (a named typedef, alias or tag definition
   whose declarations are all in the main file and that no type, nested name
   or enumerator refers to; templates, instantiations, lambdas and members of
-  C++ classes, which templates reach through `T::name`, are left out).  IrDecl shape `unused_static` (C): a static object of
+  C++ classes, which templates reach through `T::name`, are left out).  Batch 53 marks (C): `external_name_reused` and `internal_name_reused`
+  (a user declaration whose name is the name of an object or function of
+  the unit with external or internal linkage and that is another entity;
+  between two such entities the later one, else the other entity).  IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
   Literals in skipped code and on `#include`,

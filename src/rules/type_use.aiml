@@ -1,5 +1,5 @@
-# OC-0012 no_unused_type (catalogue in Pymann/coding-rules). It reads the mark that the
-# frontend sets (doc/ir.md): unused_type.
+# OC-0012 no_unused_type, OC-0037 and OC-0038 (catalogue in Pymann/coding-rules). They read
+# marks that the frontend sets (doc/ir.md): unused_type, external_name_reused, internal_name_reused.
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -23,3 +23,39 @@
           return: void
           body:
             - call: [mark_findings, unit, "unused_type", 12, "this type is declared but never used", out]
+
+# OC-0037 and OC-0038 (C, within one unit; other units in phase 2): marks
+# external_name_reused and internal_name_reused.
+- class:
+    name: ExternalNameRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 37, "safety.c90-.5.4.unique_external_object_name", "A name that defines an external object or function is not reused anywhere", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "external_name_reused", 37, "this name is also the name of an object or function with external linkage", out]
+
+- class:
+    name: InternalNameRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 38, "style.c90-.5.4.unique_internal_object_name", "A name that defines an internal object or function is not reused anywhere", "warn", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "internal_name_reused", 38, "this name is also the name of a static object or function", out]

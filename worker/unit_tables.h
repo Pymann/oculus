@@ -2676,6 +2676,7 @@ public:
         finish_batch49();
         finish_batch50();
         finish_batch52();
+        finish_batch53();
         if (creates_threads_) {
             for (SourceLocation call : unsafe_calls_) add_ast_mark("unsafe_in_threads", call);
         }
@@ -5790,6 +5791,53 @@ public:
                     const NamedDecl *tag = isa<TagDecl>(first) ? first : (isa<TagDecl>(second) ? second : nullptr);
                     if (alias != nullptr) add_ast_mark("typedef_name_reused", (alias == second && !isa<TypedefNameDecl>(first)) ? first->getLocation() : second->getLocation());
                     if (tag != nullptr) add_ast_mark("tag_name_reused", (tag == second && !isa<TagDecl>(first)) ? first->getLocation() : second->getLocation());
+                }
+            }
+        }
+    }
+
+    // Batch 53 (C, within one unit): names of objects and functions with
+    // external linkage (OC-0037) or internal linkage (OC-0038; static
+    // locals have no linkage and are not counted) that another entity of the unit uses too. The mark goes to
+    // the other entity, or to the later of two such objects.
+    static int linkage_class(const NamedDecl *decl) {
+        if (!isa<VarDecl>(decl) && !isa<FunctionDecl>(decl)) return 0;
+        if (const auto *var = dyn_cast<VarDecl>(decl)) {
+            if (isa<ParmVarDecl>(var) || var->isLocalVarDecl() && !var->hasExternalStorage()) return 0;
+        }
+        Linkage linkage = decl->getFormalLinkage();
+        if (linkage == Linkage::External || linkage == Linkage::UniqueExternal) return 1;
+        if (linkage == Linkage::Internal) return 2;
+        return 0;
+    }
+
+    void finish_batch53() {
+        for (const auto &entry : named_entities_) {
+            const std::vector<const NamedDecl *> &decls = entry.second;
+            bool any = false;
+            for (const NamedDecl *decl : decls) any = any || linkage_class(decl) != 0;
+            if (!any) continue;
+            for (size_t at = 0; at < decls.size(); ++at) {
+                for (size_t other = at + 1; other < decls.size(); ++other) {
+                    const NamedDecl *first = decls[at];
+                    const NamedDecl *second = decls[other];
+                    if (first->getCanonicalDecl() == second->getCanonicalDecl()) continue;
+                    if (sm_.isBeforeInTranslationUnit(second->getLocation(), first->getLocation())) std::swap(first, second);
+                    int first_class = linkage_class(first);
+                    int second_class = linkage_class(second);
+                    if (first_class == 0 && second_class == 0) continue;
+                    // the entity that reuses the name, and the class of the name
+                    const NamedDecl *reuser = second;
+                    int kind = first_class;
+                    if (second_class == 1 || (first_class == 0 && second_class == 2)) {
+                        reuser = first;
+                        kind = second_class;
+                    }
+                    if (first_class == 2 && second_class == 2) {
+                        reuser = second;
+                        kind = 2;
+                    }
+                    add_ast_mark(kind == 1 ? "external_name_reused" : "internal_name_reused", reuser->getLocation());
                 }
             }
         }
