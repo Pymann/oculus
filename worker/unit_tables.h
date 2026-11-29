@@ -863,6 +863,7 @@ public:
         note_batch58_decl(decl);
         note_batch60_decl(decl);
         note_batch63_decl(decl);
+        note_batch64_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -2686,6 +2687,7 @@ public:
         finish_batch55();
         finish_batch61();
         finish_batch63();
+        finish_batch64();
         if (creates_threads_) {
             for (SourceLocation call : unsafe_calls_) add_ast_mark("unsafe_in_threads", call);
         }
@@ -6946,6 +6948,109 @@ public:
         }
     }
 
+    // Batch 64: basic numeric types written without a typedef that states
+    // size and signedness (OC-0248).
+    std::set<const FunctionDecl *> fixed_signatures_;  // address taken: the signature may serve an interface
+
+    // The first basic numeric type reached through pointers, arrays,
+    // references and qualifiers, or null when a typedef, a template
+    // parameter, auto or decltype stands in between.
+    static const BuiltinType *bare_numeric(QualType type) {
+        for (int level = 0; level < 16 && !type.isNull(); ++level) {
+            const Type *plain = type.getTypePtr();
+            if (isa<TypedefType>(plain) || isa<SubstTemplateTypeParmType>(plain) || isa<TemplateTypeParmType>(plain) || isa<AutoType>(plain) ||
+                isa<DecltypeType>(plain) || isa<TypeOfType>(plain) || isa<TypeOfExprType>(plain) || isa<UsingType>(plain) ||
+                isa<DeducedTemplateSpecializationType>(plain)) return nullptr;
+            if (const auto *elaborated = dyn_cast<ElaboratedType>(plain)) { type = elaborated->getNamedType(); continue; }
+            if (const auto *paren = dyn_cast<ParenType>(plain)) { type = paren->getInnerType(); continue; }
+            if (const auto *attributed = dyn_cast<AttributedType>(plain)) { type = attributed->getModifiedType(); continue; }
+            if (const auto *pointer = dyn_cast<PointerType>(plain)) { type = pointer->getPointeeType(); continue; }
+            if (const auto *reference = dyn_cast<ReferenceType>(plain)) { type = reference->getPointeeTypeAsWritten(); continue; }
+            if (const auto *array = dyn_cast<ArrayType>(plain)) { type = array->getElementType(); continue; }
+            if (const auto *adjusted = dyn_cast<AdjustedType>(plain)) { type = adjusted->getOriginalType(); continue; }
+            const auto *builtin = dyn_cast<BuiltinType>(plain);
+            if (builtin == nullptr) return nullptr;
+            switch (builtin->getKind()) {
+            case BuiltinType::Short: case BuiltinType::UShort: case BuiltinType::Int: case BuiltinType::UInt: case BuiltinType::Long:
+            case BuiltinType::ULong: case BuiltinType::LongLong: case BuiltinType::ULongLong: case BuiltinType::Float: case BuiltinType::Double:
+            case BuiltinType::LongDouble:
+                return builtin;
+            default:
+                return nullptr;
+            }
+        }
+        return nullptr;
+    }
+
+    void note_batch64_stmt(const Stmt *stmt) {
+        // a function named other than as the callee: a callback whose
+        // signature an interface may fix
+        const auto *ref = dyn_cast<DeclRefExpr>(stmt);
+        if (ref == nullptr) return;
+        const auto *function = dyn_cast<FunctionDecl>(ref->getDecl());
+        if (function == nullptr) return;
+        auto parents = context_.getParents(*ref);
+        while (parents.size() == 1 && parents[0].get<ImplicitCastExpr>() != nullptr) parents = context_.getParents(parents[0]);
+        if (parents.size() == 1) {
+            if (const auto *call = parents[0].get<CallExpr>()) {
+                if (call->getCallee()->IgnoreParenImpCasts() == ref) return;
+            }
+        }
+        fixed_signatures_.insert(function->getCanonicalDecl());
+    }
+
+    bool interface_signature(const FunctionDecl *function) const {
+        if (function->isMain() || fixed_signatures_.count(function->getCanonicalDecl()) != 0 || function->isOverloadedOperator()) return true;
+        if (const auto *method = dyn_cast<CXXMethodDecl>(function)) {
+            if (method->size_overridden_methods() > 0 || isa<CXXConversionDecl>(method)) return true;
+        }
+        for (const FunctionDecl *other : function->redecls()) {
+            if (sm_.isInSystemHeader(sm_.getExpansionLoc(other->getLocation()))) return true;
+        }
+        return function->isExternC() && function->getBuiltinID() != 0;
+    }
+
+    void note_batch64_decl(const Decl *decl) {
+        if (decl->isImplicit() || !user_location(sm_, sm_.getExpansionLoc(decl->getLocation())) || inside_instantiation(decl)) return;
+        if (isa<TypedefNameDecl>(decl)) return;
+        if (const auto *function = dyn_cast<FunctionDecl>(decl)) {
+            if (function->isTemplateInstantiation() || function->getTemplateSpecializationKind() == TSK_ImplicitInstantiation) return;
+            if (isa<CXXConstructorDecl>(function) || isa<CXXDestructorDecl>(function) || function->isDefaulted()) return;
+            pending_signatures_.push_back(function);
+            return;
+        }
+        if (const auto *field = dyn_cast<FieldDecl>(decl)) {
+            if (field->isBitField()) return;
+            const TypeSourceInfo *written = field->getTypeSourceInfo();
+            if (written != nullptr && bare_numeric(written->getType()) != nullptr) add_ast_mark("unsized_numeric", field->getLocation());
+            return;
+        }
+        if (isa<ParmVarDecl>(decl)) return;  // judged with the function
+        const auto *variable = dyn_cast<VarDecl>(decl);
+        if (variable == nullptr || isa<DecompositionDecl>(variable)) return;
+        const TypeSourceInfo *written = variable->getTypeSourceInfo();
+        if (written != nullptr && bare_numeric(written->getType()) != nullptr) add_ast_mark("unsized_numeric", variable->getLocation());
+    }
+
+    std::vector<const FunctionDecl *> pending_signatures_;
+
+    void finish_batch64() {
+        for (const FunctionDecl *function : pending_signatures_) {
+            if (interface_signature(function)) continue;
+            QualType result = function->getDeclaredReturnType();
+            if (!isa<CXXConversionDecl>(function) && bare_numeric(result) != nullptr) {
+                SourceLocation begin = function->getReturnTypeSourceRange().getBegin();
+                if (begin.isValid()) add_ast_mark("unsized_numeric", begin);
+            }
+            for (const ParmVarDecl *param : function->parameters()) {
+                if (param->isImplicit() || param->getLocation().isInvalid()) continue;
+                const TypeSourceInfo *written = param->getTypeSourceInfo();
+                if (written == nullptr || bare_numeric(written->getType()) == nullptr) continue;
+                add_ast_mark("unsized_numeric", param->getIdentifier() != nullptr ? param->getLocation() : param->getTypeSpecStartLoc());
+            }
+        }
+    }
+
     void note_batch56_decl(const Decl *decl) {
         const auto *method = dyn_cast<CXXMethodDecl>(decl);
         if (method == nullptr || !method->doesThisDeclarationHaveABody() || method->isConst() || method->isStatic() || method->isVirtual() ||
@@ -8954,6 +9059,7 @@ public:
         note_batch58(stmt);
         note_batch59(stmt);
         note_batch61(stmt);
+        note_batch64_stmt(stmt);
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
             if (std_class(make->getType(), "thread") || std_class(make->getType(), "jthread")) creates_threads_ = true;

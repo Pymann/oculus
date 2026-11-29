@@ -145,6 +145,7 @@
 - import: "src/rules/side_effects.aiml"
 - import: "src/rules/macro_reuse.aiml"
 - import: "src/rules/copy_and_lookup.aiml"
+- import: "src/rules/numeric_types.aiml"
 
 - class:
     name: RuleRegistry
@@ -848,6 +849,8 @@
             - call: [<.rules.push, r0293]
             - decl: [r0242, ptr<Rule>, { new: ConfusableNameRule }]
             - call: [<.rules.push, r0242]
+            - decl: [r0248, ptr<Rule>, { new: SizedNumericTypeRule }]
+            - call: [<.rules.push, r0248]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

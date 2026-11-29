@@ -968,6 +968,10 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   name visible in the same scope only by case, underscores, look-alike
   characters `l1I`, `O0`, `S5`, `Z2`, `nh`, `B8` or `rn`/`m`; the later one is
   marked).
+  Batch 64 mark: `unsized_numeric` (a variable, member, parameter or return
+  type written as `short`, `int`, `long`, `long long`, `float`, `double` or
+  `long double`, perhaps behind pointers, arrays or references, without a
+  typedef in between).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

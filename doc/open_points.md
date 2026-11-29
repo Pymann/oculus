@@ -445,6 +445,15 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   reading: case-only pairs of a type and a variable (`Db`/`db`) and a parameter
   next to a member with an underscore (`specs`/`specs_`) are reported. Findings
   in the real projects: yyjson 31, fmt 692, sqlite 782, imgui 225, Zephyr 85.
+- **OC-0248**: written types only (a typedef, a template parameter, `auto` or
+  `decltype` in between is fine); `char`, `bool`, bit-fields and typedef
+  declarations are not reported, nor the signature of `main`, of overriding
+  methods, operators, conversions, functions also declared in a system header,
+  and functions whose address the unit takes (callbacks). A callback
+  registered in another unit is still reported (phase 2). Loop counters are
+  reported; a project setting to allow `int` counters does not exist yet.
+  Findings in the real projects: yyjson 725, fmt 1300, sqlite 7501,
+  imgui 6096, Zephyr 1111.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes
