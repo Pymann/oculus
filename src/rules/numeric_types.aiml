@@ -1,5 +1,5 @@
-# OC-0248 sized_numeric_types (catalogue in Pymann/coding-rules).
-# Mark (doc/ir.md): unsized_numeric.
+# OC-0248 sized_numeric_types and OC-0048 consistent_redeclaration (catalogue in
+# Pymann/coding-rules). Marks (doc/ir.md): unsized_numeric, redeclared_differently.
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -23,3 +23,20 @@
           return: void
           body:
             - call: [mark_findings, unit, "unsized_numeric", 248, "this basic numeric type has no stated size; use a typedef such as int32_t or uint16_t", out]
+
+- class:
+    name: ConsistentRedeclarationRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 48, "safety.c90-.6.3.consistent_redeclaration", "Declarations of one entity spell types and parameter names the same", "warn", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "redeclared_differently", 48, "this declaration spells the type or a parameter name differently from the previous one; write them the same", out]

@@ -851,6 +851,8 @@
             - call: [<.rules.push, r0242]
             - decl: [r0248, ptr<Rule>, { new: SizedNumericTypeRule }]
             - call: [<.rules.push, r0248]
+            - decl: [r0048, ptr<Rule>, { new: ConsistentRedeclarationRule }]
+            - call: [<.rules.push, r0048]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

@@ -864,6 +864,7 @@ public:
         note_batch60_decl(decl);
         note_batch63_decl(decl);
         note_batch64_decl(decl);
+        note_batch65_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -2688,6 +2689,7 @@ public:
         finish_batch61();
         finish_batch63();
         finish_batch64();
+        finish_batch65();
         if (creates_threads_) {
             for (SourceLocation call : unsafe_calls_) add_ast_mark("unsafe_in_threads", call);
         }
@@ -7047,6 +7049,103 @@ public:
                 const TypeSourceInfo *written = param->getTypeSourceInfo();
                 if (written == nullptr || bare_numeric(written->getType()) == nullptr) continue;
                 add_ast_mark("unsized_numeric", param->getIdentifier() != nullptr ? param->getLocation() : param->getTypeSpecStartLoc());
+            }
+        }
+    }
+
+    // Batch 65: redeclarations that spell the type or the parameter names
+    // differently (OC-0048, within one unit).
+    std::vector<const DeclaratorDecl *> redeclared_;
+
+    // The type as written: aliases by their qualified name, the rest by the
+    // canonical type; qualifiers of the outermost level only if `top`.
+    std::string written_spelling(QualType type, bool top) const {
+        std::string out;
+        bool outermost = true;
+        for (int level = 0; level < 32 && !type.isNull(); ++level) {
+            std::string quals = (top || !outermost) ? type.getLocalQualifiers().getAsString() : "";
+            const Type *plain = type.getTypePtr();
+            if (const auto *elaborated = dyn_cast<ElaboratedType>(plain)) { type = context_.getQualifiedType(elaborated->getNamedType(), type.getLocalQualifiers()); continue; }
+            if (const auto *paren = dyn_cast<ParenType>(plain)) { type = context_.getQualifiedType(paren->getInnerType(), type.getLocalQualifiers()); continue; }
+            if (const auto *attributed = dyn_cast<AttributedType>(plain)) { type = context_.getQualifiedType(attributed->getModifiedType(), type.getLocalQualifiers()); continue; }
+            if (const auto *adjusted = dyn_cast<AdjustedType>(plain)) { type = context_.getQualifiedType(adjusted->getOriginalType(), type.getLocalQualifiers()); continue; }
+            if (const auto *alias = dyn_cast<TypedefType>(plain)) return out + quals + " " + alias->getDecl()->getQualifiedNameAsString();
+            if (const auto *alias = dyn_cast<UsingType>(plain)) {
+                // `std::FILE` brought in by a using-declaration is the alias `FILE`
+                const NamedDecl *target = alias->getFoundDecl()->getTargetDecl();
+                if (const auto *typedef_decl = dyn_cast<TypedefNameDecl>(target)) return out + quals + " " + typedef_decl->getQualifiedNameAsString();
+                type = context_.getQualifiedType(alias->getUnderlyingType(), type.getLocalQualifiers());
+                continue;
+            }
+            outermost = false;
+            if (const auto *pointer = dyn_cast<PointerType>(plain)) { out += quals + "*"; type = pointer->getPointeeType(); continue; }
+            if (const auto *reference = dyn_cast<LValueReferenceType>(plain)) { out += "&"; type = reference->getPointeeTypeAsWritten(); continue; }
+            if (const auto *reference = dyn_cast<RValueReferenceType>(plain)) { out += "&&"; type = reference->getPointeeTypeAsWritten(); continue; }
+            if (const auto *array = dyn_cast<ConstantArrayType>(plain)) { out += "[" + std::to_string(array->getSize().getZExtValue()) + "]"; type = array->getElementType(); continue; }
+            if (const auto *array = dyn_cast<IncompleteArrayType>(plain)) { out += "[]"; type = array->getElementType(); continue; }
+            if (const auto *function = dyn_cast<FunctionProtoType>(plain)) {
+                out += "(";
+                for (QualType param : function->getParamTypes()) out += written_spelling(param, false) + ",";
+                out += ")";
+                type = function->getReturnType();
+                continue;
+            }
+            return out + quals + " " + type.getLocalUnqualifiedType().getCanonicalType().getAsString();
+        }
+        return out;
+    }
+
+    void note_batch65_decl(const Decl *decl) {
+        const auto *declarator = dyn_cast<DeclaratorDecl>(decl);
+        if (declarator == nullptr || decl->isImplicit() || inside_instantiation(decl) || decl->isTemplated()) return;
+        if (!isa<FunctionDecl>(decl) && !isa<VarDecl>(decl)) return;
+        if (isa<ParmVarDecl>(decl)) return;
+        if (const auto *function = dyn_cast<FunctionDecl>(decl)) {
+            if (function->isTemplateInstantiation() || function->getTemplateSpecializationKind() != TSK_Undeclared || function->getBuiltinID() != 0) return;
+        }
+        if (decl->getPreviousDecl() == nullptr || !user_location(sm_, sm_.getExpansionLoc(decl->getLocation()))) return;
+        redeclared_.push_back(declarator);
+    }
+
+    void finish_batch65() {
+        for (const DeclaratorDecl *later : redeclared_) {
+            const auto *earlier = dyn_cast_or_null<DeclaratorDecl>(later->getPreviousDecl());
+            if (earlier == nullptr || earlier->isImplicit() || !user_location(sm_, sm_.getExpansionLoc(earlier->getLocation()))) continue;
+            const TypeSourceInfo *late_info = later->getTypeSourceInfo(), *early_info = earlier->getTypeSourceInfo();
+            if (late_info == nullptr || early_info == nullptr) continue;
+            const auto *late_fn = dyn_cast<FunctionDecl>(later);
+            const auto *early_fn = dyn_cast<FunctionDecl>(earlier);
+            if (late_fn == nullptr) {
+                QualType late = late_info->getType(), early = early_info->getType();
+                // completing an array type is no other spelling
+                const auto *late_array = context_.getAsArrayType(late);
+                const auto *early_array = context_.getAsArrayType(early);
+                if (late_array != nullptr && early_array != nullptr && (isa<IncompleteArrayType>(late_array) || isa<IncompleteArrayType>(early_array))) {
+                    if (written_spelling(late_array->getElementType(), true) == written_spelling(early_array->getElementType(), true)) continue;
+                }
+                if (written_spelling(late, true) != written_spelling(early, true)) add_ast_mark("redeclared_differently", later->getLocation());
+                continue;
+            }
+            if (early_fn == nullptr || late_fn->hasWrittenPrototype() != early_fn->hasWrittenPrototype()) continue;
+            if (late_fn->getDeclaredReturnType().isNull() || early_fn->getDeclaredReturnType().isNull()) continue;
+            if (isa<AutoType>(late_fn->getDeclaredReturnType().getTypePtr()) || isa<AutoType>(early_fn->getDeclaredReturnType().getTypePtr())) continue;
+            if (written_spelling(late_fn->getDeclaredReturnType(), true) != written_spelling(early_fn->getDeclaredReturnType(), true)) {
+                SourceLocation begin = late_fn->getReturnTypeSourceRange().getBegin();
+                add_ast_mark("redeclared_differently", begin.isValid() ? begin : later->getLocation());
+                continue;
+            }
+            if (late_fn->getNumParams() != early_fn->getNumParams()) continue;
+            for (unsigned index = 0; index < late_fn->getNumParams(); ++index) {
+                const ParmVarDecl *late_param = late_fn->getParamDecl(index), *early_param = early_fn->getParamDecl(index);
+                const TypeSourceInfo *late_type = late_param->getTypeSourceInfo(), *early_type = early_param->getTypeSourceInfo();
+                bool type_differs = late_type != nullptr && early_type != nullptr &&
+                                    written_spelling(late_type->getType(), false) != written_spelling(early_type->getType(), false);
+                bool name_differs = late_param->getIdentifier() != nullptr && early_param->getIdentifier() != nullptr &&
+                                    late_param->getName() != early_param->getName();
+                if (type_differs || name_differs) {
+                    add_ast_mark("redeclared_differently", late_param->getLocation());
+                    break;
+                }
             }
         }
     }

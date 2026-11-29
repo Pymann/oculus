@@ -972,6 +972,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   type written as `short`, `int`, `long`, `long long`, `float`, `double` or
   `long double`, perhaps behind pointers, arrays or references, without a
   typedef in between).
+  Batch 65 mark: `redeclared_differently` (a redeclaration of a function or
+  object whose type, return type or a parameter name is written differently
+  from the previous declaration; at the first difference).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

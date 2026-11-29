@@ -454,6 +454,13 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   reported; a project setting to allow `int` counters does not exist yet.
   Findings in the real projects: yyjson 725, fmt 1300, sqlite 7501,
   imgui 6096, Zephyr 1111.
+- **OC-0048**: within one unit, each declaration against the previous one
+  (phase 2 for other units). Types compare as written: aliases by their
+  qualified name (a using-declaration of an alias counts as the alias), the
+  rest by the canonical type; top-level qualifiers of parameters, unnamed
+  parameters, templates, deduced return types and completed array bounds are
+  not compared. Findings in the real projects: yyjson 59, fmt 31, sqlite 135,
+  imgui 113, Zephyr 11 (parameter names that differ from the header).
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes
