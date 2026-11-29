@@ -42,12 +42,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 
 ## Deferred: needs more frontend or IR
 
-- **OC-0316** function-like macros: needs expansion records for the user's own
-  macros, not only system macros. Without them a macro used as a constant
-  expression cannot be told apart.
-- **OC-0094** and **OC-0096**: side effects of calls in initializer lists and
-  next to `++`/`--`. These are ambiguous without knowing which functions are pure
-  (library model, phase 2).
+- **OC-0096**: side effects of calls next to `++`/`--`. Ambiguous without
+  knowing which functions are pure; the purity judgement of batch 57 (OC-0094,
+  OC-0098) could now be reused.
 - **OC-0196**: qualifiers on function types. Clang drops the qualifier before the
   AST, so the IR never sees it.
 - **OC-0141** (characters in header names), **OC-0322** (C library headers in
@@ -431,11 +428,15 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   copies into the function's own objects (`memcpy(&local, ...)`) are not
   writes. Volatile reads are reported (no configuration key yet). OC-0094 is C
   only: C++ evaluates braced lists in order.
-- **OC-0316**: reports every function-like macro outside system headers that
-  uses neither `#`, `##` nor a call-site macro. Preprocessor metaprogramming
-  tables count too (Zephyr's `util_internal_is_eq.h` alone gives ~16000
-  findings); whether macros that cannot be written as a function (a body that
-  is a lone comma, a token list for another macro) are exempt is to be decided.
+- **OC-0316**: decided 2026-11-29 (rule text, `coding-rules/internal/DECISIONS.md`):
+  macros that cannot be a function are not reported; a cast type, a called
+  parameter and `sizeof` of a parameter are exempt in C only. Open: the split
+  makes code shared by C and C++ (headers) write a cast differently, where a
+  macro like `CAST_TO` could keep it the same; to be taken up again.
+  Within one unit: a header macro is judged only by units that use it, so a
+  header macro nobody uses is not reported (phase 2 could combine the units).
+  Findings in the real projects: yyjson 11, fmt 4, sqlite 142, imgui 47,
+  Zephyr 22 (expressions such as `MIN`, flag tests, `IM_COUNTOF` in C++).
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes
@@ -448,6 +449,12 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   counters are not judged. Linked-list loops (`p = p->next`) and the loops of
   macros such as Zephyr's `K_SPINLOCK` and `SYS_DLIST_FOR_EACH_NODE` are
   reported. Findings: sqlite 447, imgui 99, Zephyr 43, yyjson 38, fmt 32.
+- **OC-0288**: only the body is judged, not the member initializers. A
+  reference count raised through a member pointer in a copy constructor is a
+  write through the new object's member and not reported. Findings: fmt 0
+  after these exceptions (move constructors that empty their source).
+- **OC-0293**: names of members of instantiated bases only; type names
+  (`value_type x;` finding a global typedef) are not checked yet.
 - **OC-0275**: not reported, to avoid false positives: functions that use a
   member pointing to mutable data (writing through it changes what the
   object stands for: imgui's `Ctx`, `TexRef._TexData`), and bodies that do

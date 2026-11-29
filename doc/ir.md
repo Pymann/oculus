@@ -932,7 +932,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   marked pure or const, builtins Clang knows as such, a list of reading C
   library functions, `noreturn` functions, const member functions without a
   visible body, and functions whose visible body writes only its own locals
-  and calls only pure functions (more than six calls deep is not judged).
+  and calls only pure functions (more than six calls deep is not judged);
+  member functions and operators called on such own objects (and, in a
+  constructor, on the object being built) count as writes of that object.
   Batch 58 marks: `predicate_side_effect` (C++: a lambda, function or
   function object of the project with one call operator, passed to a standard
   algorithm that takes a predicate, comparator or equality, whose body has a
@@ -950,6 +952,18 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   the counter is the variable of the first clause, otherwise the one the
   third clause writes; loops with counters that are neither integers nor
   pointers, and `for (;;)`, are not judged).
+  Batch 60 marks: `copy_ctor_effect` (C++: the first persistent side effect
+  in the body of a user copy or move constructor; writes to the new object,
+  also through its members, writes to the source of a move constructor,
+  allocation and `throw` are not effects) and `dependent_base_name` (C++: in a
+  member function of a class template with a dependent base, an unqualified
+  name that finds a declaration at namespace scope while a base of an
+  instantiation declares a member of that name).
+  Batch 61 mark: `replaceable_macro` (a function-like macro of the user that a
+  function could replace; judged from the body tokens and from the uses in the
+  unit: every use must be a complete expression or statement, a header macro
+  without a use in the unit is left to other units; the exemptions are listed in
+  the rule text of OC-0316, those that only C needs apply to C units only).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

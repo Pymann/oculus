@@ -1,7 +1,6 @@
 # OC-0094 no_side_effect_in_init_list, OC-0098 no_side_effect_after_logic and
 # OC-0316 no_function_like_macro (catalogue in Pymann/coding-rules).
-# Marks (doc/ir.md): init_list_side_effect, logic_side_effect.  OC-0316 reads
-# RuleInformation.macros.
+# Marks (doc/ir.md): init_list_side_effect, logic_side_effect, replaceable_macro.
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -58,15 +57,4 @@
           args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
           return: void
           body:
-            - decl: [info, RuleInformation, unit.info]
-            - decl: [idx, i32, 0]
-            - while:
-                condition: { lt: [idx, info.macros.len] }
-                body:
-                  - decl: [rec, ref<IrMacro>, { at: [info.macros, idx] }]
-                  - decl: [needs_pp, bool, { "||": [rec.uses_call_site, { gt: [{ "+": [rec.stringize_count, rec.paste_count] }, 0] }] }]
-                  - if:
-                      condition: { "&&": [{ "&&": [{ eq: [{ call: [regex.search, "^define$", rec.kind] }, 0] }, rec.function_like] }, { eq: [needs_pp, false] }] }
-                      then:
-                        - call: [out.push, { call: [pos_finding, unit, rec.name_pos, 316, "macro '${rec.name}' is function-like; use an inline function, a template or a constexpr function"] }]
-                  - set: [idx, { "+": [idx, 1] }]
+            - call: [mark_findings, unit, "replaceable_macro", 316, "this function-like macro could be a function; use an inline function, a template or a constexpr function", out]

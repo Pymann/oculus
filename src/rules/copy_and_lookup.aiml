@@ -1,0 +1,43 @@
+# OC-0288 copy_ctor_copies_only and OC-0293 qualified_dependent_base_names
+# (catalogue in Pymann/coding-rules). Marks (doc/ir.md): copy_ctor_effect,
+# dependent_base_name.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: CopyCtorEffectRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 288, "safety.cpp98-.15.3.copy_ctor_copies_only", "A copy constructor only initialises bases and non-static members", "error", "c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "copy_ctor_effect", 288, "this copy or move constructor has an effect besides building the new object, and copies may be elided; remove the effect", out]
+
+- class:
+    name: DependentBaseNameRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 293, "safety.cpp98-.16.1.qualified_dependent_base_names", "Names from a dependent base are qualified or accessed through this->", "error", "c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "dependent_base_name", 293, "this name finds a declaration outside the class although a dependent base declares it too; write this-> or Base<T>::", out]

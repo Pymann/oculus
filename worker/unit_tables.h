@@ -861,6 +861,7 @@ public:
         note_batch54_decl(decl);
         note_batch56_decl(decl);
         note_batch58_decl(decl);
+        note_batch60_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -2682,6 +2683,7 @@ public:
         finish_batch53();
         finish_batch54();
         finish_batch55();
+        finish_batch61();
         if (creates_threads_) {
             for (SourceLocation call : unsafe_calls_) add_ast_mark("unsafe_in_threads", call);
         }
@@ -5997,10 +5999,20 @@ public:
     static bool own_object(const Expr *target, const FunctionDecl *owner) {
         // a member or an element of an own object is the object's own too
         target = target->IgnoreParenImpCasts();
+        const auto *builder = dyn_cast_or_null<CXXConstructorDecl>(owner);
         for (int guard = 0; guard < 32; ++guard) {
             if (const auto *member = dyn_cast<MemberExpr>(target)) {
-                if (member->isArrow()) return false;
+                if (member->isArrow() && builder == nullptr) return false;
                 target = member->getBase()->IgnoreParenImpCasts();
+            } else if (builder != nullptr && isa<CXXThisExpr>(target)) {
+                // a constructor builds its own object, also what its members
+                // point to
+                return true;
+            } else if (const auto *deref = dyn_cast<UnaryOperator>(target); builder != nullptr && deref != nullptr && deref->getOpcode() == UO_Deref) {
+                target = deref->getSubExpr()->IgnoreParenImpCasts();
+            } else if (const auto *op = dyn_cast<CXXOperatorCallExpr>(target);
+                       builder != nullptr && op != nullptr && (op->getOperator() == OO_Star || op->getOperator() == OO_Arrow) && op->getNumArgs() > 0) {
+                target = op->getArg(0)->IgnoreParenImpCasts();
             } else if (const auto *element = dyn_cast<ArraySubscriptExpr>(target)) {
                 const Expr *base = element->getBase()->IgnoreParenImpCasts();
                 if (!base->getType()->isArrayType()) return false;
@@ -6011,7 +6023,11 @@ public:
         }
         const auto *ref = dyn_cast<DeclRefExpr>(target);
         const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
-        if (var == nullptr || !var->hasLocalStorage() || var->getType()->isReferenceType()) return false;
+        if (var == nullptr || !var->hasLocalStorage()) return false;
+        // a move constructor may leave its source empty
+        if (builder != nullptr && builder->isMoveConstructor() && isa<ParmVarDecl>(var) && var->getType()->isRValueReferenceType())
+            return var->getParentFunctionOrMethod() == owner;
+        if (var->getType()->isReferenceType()) return false;
         return var->getParentFunctionOrMethod() == owner;
     }
 
@@ -6021,7 +6037,10 @@ public:
     // null.
     const Stmt *body_effect(const Stmt *stmt, const FunctionDecl *owner, int depth) {
         if (stmt == nullptr) return nullptr;
-        if (isa<AsmStmt>(stmt) || isa<CXXThrowExpr>(stmt) || isa<CXXNewExpr>(stmt) || isa<CXXDeleteExpr>(stmt)) return stmt;
+        if (isa<AsmStmt>(stmt) || isa<CXXDeleteExpr>(stmt)) return stmt;
+        // a constructor may allocate for its object and may fail with throw
+        if ((isa<CXXThrowExpr>(stmt) || isa<CXXNewExpr>(stmt)) && !isa_and_nonnull<CXXConstructorDecl>(owner)) return stmt;
+        if (isa<CXXThrowExpr>(stmt)) return nullptr;  // building the exception is no effect of the constructor
         if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
             if (binary->isAssignmentOp() && !own_object(binary->getLHS(), owner)) return stmt;
         }
@@ -6048,6 +6067,18 @@ public:
                     }
                     local_copy = own_object(dest, owner);
                 }
+            }
+            // a member function called on an own object changes only that
+            // object
+            if (const auto *member_call = dyn_cast<CXXMemberCallExpr>(call)) {
+                const Expr *object = member_call->getImplicitObjectArgument();
+                if (object != nullptr) {
+                    const Expr *plain = object->IgnoreParenImpCasts();
+                    if (isa<CXXThisExpr>(plain) ? isa_and_nonnull<CXXConstructorDecl>(owner) : own_object(plain, owner)) local_copy = true;
+                }
+            }
+            if (const auto *op = dyn_cast<CXXOperatorCallExpr>(call)) {
+                if (op->getNumArgs() > 0 && own_object(op->getArg(0), owner)) local_copy = true;
             }
             // calls through pointers or function objects inside a body are
             // not judged (taken as pure, so that nothing is reported)
@@ -6353,6 +6384,375 @@ public:
         if (loop->getCond() != nullptr && (loop->getCond()->isValueDependent() || loop->getCond()->isTypeDependent())) return;
         SourceLocation at = for_break(loop);
         if (at.isValid()) add_ast_mark("for_not_well_formed", at);
+    }
+
+    // Batch 60: copy and move constructors with effects (OC-0288) and
+    // unqualified names that a dependent base declares (OC-0293).
+    void note_batch60_decl(const Decl *decl) {
+        if (const auto *make = dyn_cast<CXXConstructorDecl>(decl)) {
+            if (!make->isCopyOrMoveConstructor() || !make->doesThisDeclarationHaveABody() || make->isDependentContext()) return;
+            if (make->isDefaulted() || !user_location(sm_, sm_.getExpansionLoc(make->getLocation()))) return;
+            if (const Stmt *effect = body_effect(make->getBody(), make, 1)) add_ast_mark("copy_ctor_effect", effect->getBeginLoc());
+            return;
+        }
+        const auto *special = dyn_cast<ClassTemplateSpecializationDecl>(decl);
+        if (special == nullptr || !special->hasDefinition()) return;
+        if (special->getTemplateSpecializationKind() != TSK_ImplicitInstantiation &&
+            special->getTemplateSpecializationKind() != TSK_ExplicitInstantiationDefinition) return;
+        const CXXRecordDecl *pattern = special->getTemplateInstantiationPattern();
+        if (pattern == nullptr || !pattern->hasDefinition() || !user_location(sm_, sm_.getExpansionLoc(pattern->getLocation()))) return;
+        bool dependent = false;
+        for (const CXXBaseSpecifier &base : pattern->bases()) dependent = dependent || base.getType()->isDependentType();
+        if (!dependent) return;
+        std::set<std::string> names;
+        std::vector<const CXXRecordDecl *> todo;
+        for (const CXXBaseSpecifier &base : special->bases()) {
+            if (const CXXRecordDecl *record = base.getType()->getAsCXXRecordDecl()) todo.push_back(record);
+        }
+        for (size_t at = 0; at < todo.size() && at < 64; ++at) {
+            const CXXRecordDecl *record = todo[at];
+            if (!record->hasDefinition()) continue;
+            for (const Decl *member : record->decls()) {
+                const auto *named = dyn_cast<NamedDecl>(member);
+                if (named != nullptr && named->getDeclName().isIdentifier() && !named->getName().empty()) names.insert(named->getName().str());
+            }
+            for (const CXXBaseSpecifier &base : record->bases()) {
+                if (const CXXRecordDecl *next = base.getType()->getAsCXXRecordDecl()) todo.push_back(next);
+            }
+        }
+        if (names.empty()) return;
+        for (const Decl *member : pattern->decls()) {
+            const FunctionDecl *function = dyn_cast<FunctionDecl>(member);
+            if (const auto *generic = dyn_cast<FunctionTemplateDecl>(member)) function = generic->getTemplatedDecl();
+            if (function == nullptr) continue;
+            const FunctionDecl *definition = nullptr;
+            if (!function->hasBody(definition) || definition == nullptr) continue;
+            global_name_uses(definition->getBody(), names);
+        }
+    }
+
+    // Unqualified uses of non-member names that a base also declares.
+    void global_name_uses(const Stmt *stmt, const std::set<std::string> &names) {
+        if (stmt == nullptr) return;
+        if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
+            const ValueDecl *target = ref->getDecl();
+            if (!ref->hasQualifier() && target->getDeclName().isIdentifier() && target->getDeclContext()->isFileContext() &&
+                names.count(target->getName().str()) != 0) add_ast_mark("dependent_base_name", ref->getLocation());
+        } else if (const auto *lookup = dyn_cast<UnresolvedLookupExpr>(stmt)) {
+            if (!lookup->getQualifier() && lookup->getName().isIdentifier() && names.count(lookup->getName().getAsString()) != 0) {
+                bool global = false;
+                for (const NamedDecl *found : lookup->decls()) global = global || found->getDeclContext()->isFileContext();
+                if (global) add_ast_mark("dependent_base_name", lookup->getNameLoc());
+            }
+        }
+        for (const Stmt *child : stmt->children()) global_name_uses(child, names);
+    }
+
+    // Batch 61: function-like macros that a function could replace
+    // (OC-0316, decided 2026-11-29).
+    struct FnMacro {
+        const MacroInfo *info;
+        SourceLocation at;
+        std::string name;
+    };
+    std::vector<FnMacro> fn_macros_;
+    std::set<const MacroInfo *> macro_param_seen_;   // a parameter got a macro name at a use
+    std::set<const MacroInfo *> macro_param_plain_;  // a called parameter got something else at a use
+    std::set<const MacroInfo *> macro_in_directive_; // expanded in #if or #elif
+    // each use written in the file, and the source ranges that statements
+    // and expressions cover: a use that no expression or statement covers
+    // exactly expands to something a call cannot stand for
+    std::map<const MacroInfo *, std::vector<std::pair<unsigned, unsigned>>> fn_uses_;
+    std::set<std::pair<unsigned, unsigned>> stmt_ranges_;
+    std::set<std::pair<unsigned, unsigned>> constant_ranges_;  // C: uses that are constant expressions
+    std::map<std::string, const MacroInfo *> fn_by_name_;
+
+    void note_batch61(const Stmt *stmt) {
+        SourceLocation begin = stmt->getBeginLoc(), end = stmt->getEndLoc();
+        const LangOptions &lang = context_.getLangOpts();
+        if (!begin.isMacroID()) return;
+        bool constant = false;
+        if (!lang.CPlusPlus) {
+            if (const auto *expr = dyn_cast<Expr>(stmt)) constant = !expr->isValueDependent() && expr->isEvaluatable(context_);
+            if (const auto *list = dyn_cast<InitListExpr>(stmt)) constant = constant || list->isConstantInitializer(context_, false);
+        }
+        for (int level = 0; level < 12 && begin.isMacroID() && end.isMacroID(); ++level) {
+            SourceLocation first, last;
+            if (!Lexer::isAtStartOfMacroExpansion(begin, sm_, lang, &first) || !Lexer::isAtEndOfMacroExpansion(end, sm_, lang, &last)) {
+                // inside a macro argument: go to where the argument was written
+                if (!sm_.isMacroArgExpansion(begin) || !sm_.isMacroArgExpansion(end)) return;
+                begin = sm_.getImmediateSpellingLoc(begin);
+                end = sm_.getImmediateSpellingLoc(end);
+                continue;
+            }
+            begin = first;
+            end = last;
+            stmt_ranges_.insert({begin.getRawEncoding(), end.getRawEncoding()});
+            // in C a call is never a constant expression: a constant use may
+            // sit where C needs one (case label, static initializer)
+            if (constant) constant_ranges_.insert({begin.getRawEncoding(), end.getRawEncoding()});
+        }
+    }
+
+    std::map<std::string, std::vector<std::string>> macro_words_;  // identifiers of each macro body
+    std::set<std::string> paste_macros_;                            // function-like macros with # or ##
+
+    void note_fn_macro(const Token &name, const MacroInfo *info) {
+        const IdentifierInfo *macro_name = name.getIdentifierInfo();
+        if (info == nullptr || macro_name == nullptr) return;
+        std::vector<std::string> &list = macro_words_[macro_name->getName().str()];
+        list.clear();
+        for (const Token &token : info->tokens()) {
+            if (info->isFunctionLike() && token.isOneOf(tok::hash, tok::hashhash, tok::hashat)) paste_macros_.insert(macro_name->getName().str());
+            if (token.getIdentifierInfo() != nullptr) list.push_back(token.getIdentifierInfo()->getName().str());
+        }
+        if (!info->isFunctionLike() || !user_location(sm_, name.getLocation())) return;
+        if (const IdentifierInfo *ident = name.getIdentifierInfo()) fn_macros_.push_back({info, name.getLocation(), ident->getName().str()});
+    }
+
+    // At a use: a parameter that the body calls received the name of a
+    // macro, so the macro passes macros around.
+    void note_fn_macro_use(Preprocessor &pp, const MacroDefinition &definition, SourceRange range, const MacroArgs *args) {
+        const MacroInfo *info = definition.getMacroInfo();
+        if (info != nullptr && pp.isParsingIfOrElifDirective()) macro_in_directive_.insert(info);
+        if (info != nullptr && info->isFunctionLike())
+            fn_uses_[info].push_back({range.getBegin().getRawEncoding(), range.getEnd().getRawEncoding()});
+        if (info == nullptr || args == nullptr || !info->isFunctionLike() || macro_param_seen_.count(info) != 0) return;
+        llvm::ArrayRef<Token> body = info->tokens();
+        unsigned index = 0;
+        for (const IdentifierInfo *param : info->params()) {
+            bool called = false;
+            for (size_t at = 0; at + 1 < body.size(); ++at) called = called || (body[at].getIdentifierInfo() == param && body[at + 1].is(tok::l_paren));
+            if (called && index < args->getNumMacroArguments()) {
+                const Token *arg = args->getUnexpArgument(index);
+                if (arg != nullptr && arg->getIdentifierInfo() != nullptr && arg->getIdentifierInfo()->hasMacroDefinition()) {
+                    macro_param_seen_.insert(info);
+                    return;
+                }
+                macro_param_plain_.insert(info);
+            }
+            ++index;
+        }
+    }
+
+    bool free_name_in(const MacroInfo *info, llvm::ArrayRef<Token> body) const {
+        TranslationUnitDecl *unit = context_.getTranslationUnitDecl();
+        for (size_t at = 0; at < body.size(); ++at) {
+            const IdentifierInfo *ident = body[at].getIdentifierInfo();
+            if (ident == nullptr || !body[at].is(tok::identifier)) continue;
+            llvm::StringRef word = ident->getName();
+            if (word.starts_with("__") || word == "__VA_ARGS__") continue;
+            bool param = false;
+            for (const IdentifierInfo *name : info->params()) param = param || name == ident;
+            if (param || macro_words_.count(word.str()) != 0) continue;
+            if (at > 0 && body[at - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon)) continue;
+            if (at + 1 < body.size() && body[at + 1].is(tok::coloncolon)) continue;
+            if (unit->lookup(DeclarationName(const_cast<IdentifierInfo *>(ident))).empty()) return true;
+        }
+        return false;
+    }
+
+    // 0: a function could replace the macro (reported), 1: it cannot in C or
+    // C++ (never reported), 2: only C cannot do without it (a parameter used
+    // as a type, as an array for sizeof, or called as a function).
+    // a macro that calls a macro no function can replace cannot be one either
+    int macro_need(const MacroInfo *info, const std::set<std::string> &pp_names, int depth = 0) const {
+        int need = macro_need_own(info, pp_names);
+        if (need == 1 || depth > 6) return need;
+        llvm::ArrayRef<Token> body = info->tokens();
+        for (size_t at = 0; at + 1 < body.size(); ++at) {
+            const IdentifierInfo *ident = body[at].getIdentifierInfo();
+            if (ident == nullptr || !body[at + 1].is(tok::l_paren)) continue;
+            auto callee = fn_by_name_.find(ident->getName().str());
+            if (callee != fn_by_name_.end() && callee->second != info) {
+                int inner = macro_need(callee->second, pp_names, depth + 1);
+                if (inner == 1) return 1;
+                need = std::max(need, inner);
+            }
+        }
+        return need;
+    }
+
+    int macro_need_own(const MacroInfo *info, const std::set<std::string> &pp_names) const {
+        llvm::ArrayRef<Token> body = info->tokens();
+        bool has_word = false;
+        for (const Token &token : body) has_word = has_word || token.getIdentifierInfo() != nullptr || token.isLiteral();
+        if (!has_word) return 1;  // empty, or punctuation for preprocessor tables
+        if (macro_in_directive_.count(info) != 0) return 1;  // used in #if or #elif
+        auto uses = fn_uses_.find(info);
+        if (uses != fn_uses_.end()) {
+            for (const auto &use : uses->second) if (stmt_ranges_.count(use) == 0) return 1;  // a use is no expression or statement
+        }
+        // (void)0 or ((void)0): a placeholder that expands to nothing
+        {
+            size_t first = 0, last = body.size();
+            while (first < last && body[first].is(tok::l_paren) && body[last - 1].is(tok::r_paren) && last - first > 4) { ++first; --last; }
+            if (last - first == 4 && body[first].is(tok::l_paren) && body[first + 1].is(tok::kw_void) && body[first + 2].is(tok::r_paren) &&
+                body[first + 3].is(tok::numeric_constant)) return 1;
+        }
+        // a for, while, if or switch header whose statement follows the macro
+        for (size_t at = 0; at + 1 < body.size(); ++at) {
+            if (!body[at].isOneOf(tok::kw_for, tok::kw_while, tok::kw_if, tok::kw_switch) || !body[at + 1].is(tok::l_paren)) continue;
+            int depth = 0;
+            size_t close = at + 1;
+            for (; close < body.size(); ++close) {
+                if (body[close].is(tok::l_paren)) ++depth;
+                if (body[close].is(tok::r_paren) && --depth == 0) break;
+            }
+            if (close + 1 >= body.size()) return 1;
+        }
+        // a name that is neither a parameter, nor a macro, nor declared at
+        // file scope refers to the caller's locals
+        if (free_name_in(info, body)) return 1;
+        auto is_param = [&](const Token &token) {
+            const IdentifierInfo *ident = token.getIdentifierInfo();
+            if (ident == nullptr) return false;
+            if (ident->getName() == "__VA_ARGS__") return true;
+            for (const IdentifierInfo *param : info->params()) if (param == ident) return true;
+            return false;
+        };
+        // only a parameter, perhaps in parentheses, or no parameter used at
+        // all: a hook a configuration fills in (debug and release variants)
+        {
+            size_t first = 0, last = body.size();
+            while (last - first > 1 && body[first].is(tok::l_paren) && body[last - 1].is(tok::r_paren)) { ++first; --last; }
+            if (last - first == 1 && is_param(body[first])) return 1;
+            // a parameter the body leaves out is never evaluated, a function
+            // argument always is (and may not even exist in this configuration)
+            for (const IdentifierInfo *param : info->params()) {
+                bool used = false;
+                for (const Token &token : body) used = used || token.getIdentifierInfo() == param;
+                if (!used) return 1;
+            }
+            // `f P`: the argument is a parenthesized argument list
+            for (size_t at = 1; at < body.size(); ++at)
+                if (is_param(body[at]) && body[at - 1].is(tok::identifier) && !is_param(body[at - 1])) return 1;
+        }
+        // in C a braced initializer cannot come from a function
+        if (!context_.getLangOpts().CPlusPlus && body.front().is(tok::l_brace)) return 1;
+        if (!context_.getLangOpts().CPlusPlus) {
+            auto uses = fn_uses_.find(info);
+            if (uses != fn_uses_.end()) {
+                for (const auto &use : uses->second) if (constant_ranges_.count(use) != 0) return 1;
+            }
+        }
+        // the macro writes to an argument (`a = b`, `A++`, `&A`): a function
+        // gets copies
+        for (size_t at = 0; at < body.size(); ++at) {
+            if (!is_param(body[at])) continue;
+            size_t after = at + 1;
+            while (after < body.size() && body[after].is(tok::r_paren)) ++after;
+            size_t before = at;
+            while (before > 0 && body[before - 1].is(tok::l_paren)) --before;
+            if (after < body.size() && (body[after].isOneOf(tok::plusplus, tok::minusminus, tok::equal, tok::plusequal, tok::minusequal,
+                    tok::starequal, tok::slashequal, tok::percentequal, tok::ampequal, tok::pipeequal, tok::caretequal, tok::lesslessequal,
+                    tok::greatergreaterequal))) return 1;
+            if (before > 0 && body[before - 1].isOneOf(tok::plusplus, tok::minusminus)) return 1;
+            if (before > 0 && body[before - 1].is(tok::amp) && (before == 1 || body[before - 2].isOneOf(tok::l_paren, tok::comma, tok::equal)))
+                return 1;
+        }
+        // a parameter evaluated only on one branch (after ?, && or ||): a
+        // function would evaluate the argument always
+        {
+            size_t lazy = body.size();
+            for (size_t at = 0; at < body.size() && lazy == body.size(); ++at)
+                if (body[at].isOneOf(tok::question, tok::ampamp, tok::pipepipe)) lazy = at;
+            for (const IdentifierInfo *param : info->params()) {
+                bool early = false, late = false;
+                for (size_t at = 0; at < body.size(); ++at) {
+                    if (body[at].getIdentifierInfo() != param) continue;
+                    if (at < lazy) early = true; else late = true;
+                }
+                if (late && !early) return 1;
+            }
+        }
+        for (size_t at = 0; at < body.size(); ++at) {
+            bool scoped = (at > 0 && body[at - 1].is(tok::coloncolon)) || (at + 1 < body.size() && body[at + 1].is(tok::coloncolon));
+            if (scoped && is_param(body[at])) return 1;  // ::call builds a qualified name
+        }
+        // (void)(x)
+        {
+            size_t first = 0, last = body.size();
+            while (last - first > 6 && body[first].is(tok::l_paren) && body[last - 1].is(tok::r_paren)) { ++first; --last; }
+            if (last - first == 6 && body[first].is(tok::l_paren) && body[first + 1].is(tok::kw_void) && body[first + 2].is(tok::r_paren) &&
+                body[first + 3].is(tok::l_paren) && is_param(body[first + 4]) && body[first + 5].is(tok::r_paren)) return 1;
+        }
+        // only __VA_ARGS__, perhaps in parentheses
+        {
+            size_t first = 0, last = body.size();
+            while (first < last && body[first].is(tok::l_paren) && body[last - 1].is(tok::r_paren)) { ++first; --last; }
+            if (last == first + 1 && body[first].getIdentifierInfo() != nullptr && body[first].getIdentifierInfo()->getName() == "__VA_ARGS__") return 1;
+        }
+        bool loop = false;
+        for (const Token &token : body) loop = loop || token.isOneOf(tok::kw_for, tok::kw_while, tok::kw_do, tok::kw_switch);
+        int need = 0;
+        for (size_t at = 0; at < body.size(); ++at) {
+            const Token &token = body[at];
+            if (token.isOneOf(tok::hash, tok::hashhash, tok::hashat)) return 1;
+            if (token.isOneOf(tok::kw_return, tok::kw_goto, tok::kw_case, tok::kw_default)) return 1;  // control flow of the caller
+            if (token.isOneOf(tok::kw_try, tok::kw_catch, tok::kw_throw, tok::kw_alignas, tok::kw__Alignas, tok::kw___declspec,
+                              tok::kw___attribute, tok::kw_asm)) return 1;  // statements, attributes, pragmas
+            if (token.is(tok::l_square) && at + 1 < body.size() && body[at + 1].is(tok::l_square)) return 1;  // [[attribute]]
+            if (!loop && token.isOneOf(tok::kw_break, tok::kw_continue)) return 1;
+            if (token.isOneOf(tok::kw_static, tok::kw_extern, tok::kw_typedef, tok::kw_struct, tok::kw_union, tok::kw_enum, tok::kw_class,
+                              tok::kw_namespace, tok::kw_template, tok::kw__Static_assert, tok::kw_static_assert, tok::kw__Generic)) return 1;
+            if (const IdentifierInfo *ident = token.getIdentifierInfo()) {
+                llvm::StringRef word = ident->getName();
+                if (word == "__FILE__" || word == "__LINE__" || word == "__func__" || word == "__FUNCTION__" || word == "__PRETTY_FUNCTION__") return 1;
+                if (pp_names.count(word.str()) != 0) return 1;  // builds tokens through another macro
+                if (word == "defined" || word == "__has_include" || word == "__has_include_next" || word == "__has_attribute" ||
+                    word == "__has_cpp_attribute" || word == "__has_c_attribute" || word == "__has_builtin" || word == "__has_feature" ||
+                    word == "__has_extension" || word == "__has_declspec_attribute" || word == "__attribute__" || word == "__declspec" ||
+                    word == "_Pragma" || word == "__pragma" || word == "__asm__" || word == "__builtin_constant_p") return 1;  // preprocessor tests and compiler extensions
+                // type-generic builtins: C has no templates
+                if (word.starts_with("__atomic_") || word.starts_with("__sync_") || word.starts_with("__c11_atomic_") || word == "__typeof__" ||
+                    word == "typeof" || word == "__typeof" || word == "__auto_type" || word == "__builtin_types_compatible_p" ||
+                    word == "__builtin_choose_expr" || word == "__builtin_offsetof" || word == "offsetof")
+                    need = std::max(need, 2);
+            }
+            // a declaration: a type keyword at the start followed by a name
+            if (at == 0 && at + 1 < body.size() && token.isOneOf(tok::kw_int, tok::kw_char, tok::kw_short, tok::kw_long, tok::kw_unsigned,
+                    tok::kw_signed, tok::kw_float, tok::kw_double, tok::kw_void, tok::kw_bool, tok::kw__Bool, tok::kw_const, tok::kw_volatile) &&
+                body[at + 1].getIdentifierInfo() != nullptr) return 1;
+            if (is_param(token) && token.getIdentifierInfo()->getName() != "__VA_ARGS__") {
+                bool called = at + 1 < body.size() && body[at + 1].is(tok::l_paren);
+                bool as_type = at > 0 && at + 1 < body.size() && body[at - 1].is(tok::l_paren) && body[at + 1].is(tok::r_paren) && at + 2 < body.size() &&
+                               (body[at + 2].is(tok::l_paren) || body[at + 2].getIdentifierInfo() != nullptr || body[at + 2].isLiteral()) &&
+                               !(at >= 2 && body[at - 2].is(tok::kw_sizeof));
+                bool declares = at + 1 < body.size() && body[at + 1].getIdentifierInfo() != nullptr;
+                bool sized = at >= 2 && body[at - 1].is(tok::l_paren) && body[at - 2].is(tok::kw_sizeof);
+                if (at >= 1 && body[at - 1].is(tok::kw_sizeof)) sized = true;
+                if (declares) return 1;  // `T name`: a parameter is a type of a declaration
+                // a C++ use must have passed something a function can take
+                if (called) need = (macro_param_seen_.count(info) != 0 || macro_param_plain_.count(info) == 0) ? std::max(need, 1) : std::max(need, 2);
+                if (need == 1) return 1;
+                if (as_type || sized) need = std::max(need, 2);
+            }
+        }
+        return need;
+    }
+
+    void finish_batch61() {
+        // macros that use # or ## (or a macro that does)
+        std::map<std::string, std::vector<std::string>> &words = macro_words_;
+        std::set<std::string> pp_names = paste_macros_;
+        std::map<std::string, std::vector<std::string>> users;
+        for (const auto &entry : words) for (const std::string &word : entry.second) users[word].push_back(entry.first);
+        std::vector<std::string> todo(pp_names.begin(), pp_names.end());
+        while (!todo.empty()) {
+            std::string name = todo.back();
+            todo.pop_back();
+            for (const std::string &user : users[name]) if (pp_names.insert(user).second) todo.push_back(user);
+        }
+        bool cxx = context_.getLangOpts().CPlusPlus;
+        for (const FnMacro &macro : fn_macros_) fn_by_name_[macro.name] = macro.info;
+        for (const FnMacro &macro : fn_macros_) {
+            // a header macro this unit does not use is left to the units that use it
+            if (fn_uses_.count(macro.info) == 0 && !sm_.isInMainFile(macro.at)) continue;
+            int need = macro_need(macro.info, pp_names);
+            if (need == 1 || (need == 2 && !cxx)) continue;
+            add_ast_mark("replaceable_macro", macro.at);
+        }
     }
 
     void note_batch56_decl(const Decl *decl) {
@@ -8350,6 +8750,7 @@ public:
         note_batch57(stmt);
         note_batch58(stmt);
         note_batch59(stmt);
+        note_batch61(stmt);
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
             if (std_class(make->getType(), "thread") || std_class(make->getType(), "jthread")) creates_threads_ = true;
@@ -9238,6 +9639,7 @@ public:
         tables_->note_macro_prefix(name);
         tables_->note_macro_params(name, directive != nullptr ? directive->getMacroInfo() : nullptr);
         tables_->note_macro_name(name, directive != nullptr ? directive->getMacroInfo() : nullptr);
+        tables_->note_fn_macro(name, directive != nullptr ? directive->getMacroInfo() : nullptr);
     }
     void MacroUndefined(const Token &name, const MacroDefinition &definition,
                         const MacroDirective *) override {
@@ -9255,6 +9657,7 @@ public:
         tables_->note_macro_use(definition);
         tables_->note_expansion(pp_, name, definition, args);
         tables_->note_argument_range(definition, range);
+        tables_->note_fn_macro_use(pp_, definition, range, args);
     }
     void PragmaDirective(SourceLocation loc, PragmaIntroducerKind) override {
         tables_->note_pragma(loc);
