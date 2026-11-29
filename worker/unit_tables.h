@@ -7707,9 +7707,13 @@ public:
     }
 
     // Side effects other than `self` in a full expression: assignments, compound
-    // assignments and other builtin ++/--.  Calls are not counted.  Unevaluated
-    // operands, statement expressions and lambdas are not entered.
-    static bool other_effect(const Stmt *stmt, const Stmt *self) {
+    // assignments, other builtin ++/--, new, delete, throw, and calls of
+    // functions known to have an effect (a visible body judged by
+    // pure_function, a library function that is not pure).  Calls of
+    // functions without a visible body outside the system headers, calls
+    // through pointers and reads of volatile objects are not counted.
+    // Unevaluated operands, statement expressions and lambdas are not entered.
+    bool other_effect(const Stmt *stmt, const Stmt *self) {
         if (stmt == nullptr) return false;
         if (isa<UnaryExprOrTypeTraitExpr>(stmt) || isa<StmtExpr>(stmt) || isa<LambdaExpr>(stmt) ||
             isa<GenericSelectionExpr>(stmt) || isa<CXXTypeidExpr>(stmt) || isa<CXXNoexceptExpr>(stmt) ||
@@ -7724,6 +7728,14 @@ public:
             if (const auto *op = dyn_cast<CXXOperatorCallExpr>(stmt)) {
                 if (op->isAssignmentOp()) return true;
             }
+            if (isa<CXXThrowExpr>(stmt) || isa<CXXNewExpr>(stmt) || isa<CXXDeleteExpr>(stmt)) return true;
+            if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+                const FunctionDecl *callee = call->getDirectCallee();
+                const FunctionDecl *definition = nullptr;
+                bool known = callee != nullptr && ((callee->hasBody(definition) && definition != nullptr) || callee->getBuiltinID() != 0 ||
+                                                   sm_.isInSystemHeader(sm_.getExpansionLoc(callee->getLocation())));
+                if (known && !callee->isDependentContext() && !pure_function(callee, 0)) return true;
+            }
         }
         for (const Stmt *child : stmt->children()) {
             if (other_effect(child, self)) return true;
@@ -7733,7 +7745,7 @@ public:
 
     // A builtin ++/-- whose full expression has another side effect (not in the
     // third clause of a for header, not in a macro of a system header).
-    bool increment_with_effects(const UnaryOperator *unary) const {
+    bool increment_with_effects(const UnaryOperator *unary) {
         if (unary->isTypeDependent() || unary->isValueDependent()) return false;
         const Expr *top = full_expression(unary);
         auto parents = context_.getParents(*top);

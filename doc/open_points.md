@@ -42,9 +42,6 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 
 ## Deferred: needs more frontend or IR
 
-- **OC-0096**: side effects of calls next to `++`/`--`. Ambiguous without
-  knowing which functions are pure; the purity judgement of batch 57 (OC-0094,
-  OC-0098) could now be reused.
 - **OC-0196**: qualifiers on function types. Clang drops the qualifier before the
   AST, so the IR never sees it.
 - **OC-0141** (characters in header names), **OC-0322** (C library headers in
@@ -155,9 +152,13 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   functions yet).
 - **OC-0375**: only written `std::vector<...>` types; an instantiation reached
   only through a template parameter is not reported.
-- **OC-0096** lone increment: only assignments, compound assignments and other
-  builtin `++`/`--` count as the other side effect; calls (which may have side
-  effects) and overloaded `++` on iterators (`*out++ = v`) are not checked.
+- **OC-0096** lone increment: the other side effect is an assignment, another
+  builtin `++`/`--`, `new`, `delete`, `throw`, or a call of a function known to
+  have an effect (visible body judged impure, or a library function that is not
+  pure). Calls of functions without a visible body outside the system headers,
+  calls through pointers and volatile reads are not counted; overloaded `++` on
+  iterators (`*out++ = v`) is not checked. Findings in the real projects:
+  yyjson 168, fmt 41, sqlite 418, imgui 75, Zephyr 15.
 - **OC-0475**: `signed char` named by a typedef (`int8_t`, sqlite's `i8`,
   imgui's `ImS8`) is a small integer, not a character, and is not reported;
   casts to enum types neither. Arguments are only checked for the ctype
