@@ -861,6 +861,8 @@
             - call: [<.rules.push, r0236]
             - decl: [r0247, ptr<Rule>, { new: ExternalInHeaderRule }]
             - call: [<.rules.push, r0247]
+            - decl: [r0268, ptr<Rule>, { new: IsolatedAssemblerRule }]
+            - call: [<.rules.push, r0268]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

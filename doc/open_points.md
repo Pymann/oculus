@@ -482,6 +482,11 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   `destructor`, `weak`, `alias`, `section`). ADL hooks such as `format_as` for
   a type of the same file are reported. Findings in the real projects: fmt 74
   (test files), imgui 2.
+- **OC-0268** (C and C++): a function body that mixes assembler statements with
+  other code. Glue around the assembler is accepted: empty statements, local
+  declarations with simple initialisers, `(void)` casts and a return of a
+  variable or literal. Not reported: `asm` statements with an empty template
+  (compiler barriers), and bodies that come entirely from one macro use.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

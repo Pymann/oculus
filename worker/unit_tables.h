@@ -867,6 +867,7 @@ public:
         note_batch65_decl(decl);
         note_batch67_decl(decl);
         note_batch68_decl(decl);
+        note_batch69_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -7380,6 +7381,74 @@ public:
             if (!sm_.isInMainFile(sm_.getExpansionLoc(other->getLocation()))) return;  // a header declares it
         }
         add_ast_mark("external_without_header", named->getLocation());
+    }
+
+    // Batch 69: assembly mixed with other code in one function (OC-0268).
+    static const AsmStmt *first_asm(const Stmt *stmt) {
+        if (stmt == nullptr) return nullptr;
+        if (const auto *code = dyn_cast<AsmStmt>(stmt)) {
+            // an empty template is a compiler barrier, not assembly code
+            if (const auto *gnu = dyn_cast<GCCAsmStmt>(code)) {
+#if CLANG_VERSION_MAJOR >= 21
+                std::string text = gnu->getAsmString();
+#else
+                std::string text = gnu->getAsmString() != nullptr ? gnu->getAsmString()->getString().str() : std::string("x");
+#endif
+                if (llvm::StringRef(text).trim().empty()) return nullptr;
+            }
+            return code;
+        }
+        if (isa<LambdaExpr>(stmt)) return nullptr;
+        for (const Stmt *child : stmt->children()) {
+            if (const AsmStmt *found = first_asm(child)) return found;
+        }
+        return nullptr;
+    }
+
+    // Glue around assembly: locals, `(void)x`, a return of a plain value.
+    static bool asm_glue(const Stmt *item) {
+        if (isa<AsmStmt>(item) || isa<NullStmt>(item)) return true;
+        if (const auto *decl_stmt = dyn_cast<DeclStmt>(item)) {
+            for (const Decl *decl : decl_stmt->decls()) {
+                const auto *var = dyn_cast<VarDecl>(decl);
+                if (var == nullptr || !(var->hasLocalStorage() || var->hasAttr<AsmLabelAttr>())) return false;
+                if (const Expr *init = var->getInit()) {
+                    const Expr *plain = init->IgnoreParenImpCasts();
+                    if (!isa<DeclRefExpr>(plain) && !isa<IntegerLiteral>(plain) && !isa<CStyleCastExpr>(plain) && !isa<InitListExpr>(plain)) return false;
+                }
+            }
+            return true;
+        }
+        if (const auto *back = dyn_cast<ReturnStmt>(item)) {
+            const Expr *value = back->getRetValue();
+            if (value == nullptr) return true;
+            value = value->IgnoreParenImpCasts();
+            if (const auto *cast = dyn_cast<CStyleCastExpr>(value)) value = cast->getSubExpr()->IgnoreParenImpCasts();
+            return isa<DeclRefExpr>(value) || isa<IntegerLiteral>(value);
+        }
+        if (const auto *cast = dyn_cast<ExplicitCastExpr>(item)) return cast->getType()->isVoidType();
+        return false;
+    }
+
+    void note_batch69_decl(const Decl *decl) {
+        const auto *function = dyn_cast<FunctionDecl>(decl);
+        if (function == nullptr || !function->doesThisDeclarationHaveABody() || inside_instantiation(function) || function->isTemplateInstantiation()) return;
+        const auto *block = dyn_cast_or_null<CompoundStmt>(function->getBody());
+        const AsmStmt *code = first_asm(block);
+        if (block == nullptr || code == nullptr || !user_location(sm_, sm_.getExpansionLoc(code->getAsmLoc()))) return;
+        // the whole body from one macro use: assembly hidden in a macro
+        if (code->getAsmLoc().isMacroID()) {
+            SourceLocation use = sm_.getExpansionLoc(code->getAsmLoc());
+            bool one_use = true;
+            for (const Stmt *item : block->body())
+                one_use = one_use && item->getBeginLoc().isMacroID() && sm_.getExpansionLoc(item->getBeginLoc()) == use;
+            if (one_use) return;
+        }
+        for (const Stmt *item : block->body()) {
+            if (asm_glue(item)) continue;
+            add_ast_mark("mixed_assembler", code->getAsmLoc());
+            return;
+        }
     }
 
     void note_batch56_decl(const Decl *decl) {
