@@ -988,6 +988,8 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   for C23 also `constexpr` objects, `typeof` written as such and `_BitInt`).
   Batch 71 mark: `member_without_value` (C++: a written constructor that
   never names a member that needs a value, at the constructor's name).
+  Batch 72 mark: `short_allocation` (a C library allocation with a constant
+  size smaller than the type its result is converted to, at the size argument).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

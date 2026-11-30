@@ -501,6 +501,11 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   defaulted constructors, unions, and constructors that use `this` otherwise,
   call a member function, make a call not resolved in a template, or hold
   skipped preprocessor code. Findings in the real projects: fmt 3, the others 0.
+- **OC-0449** (C and C++): so far only the first half. Reported: `malloc`,
+  `realloc` or `aligned_alloc` of the C library with a constant, non-zero size
+  smaller than the complete type of the pointer the result is converted to (not
+  void or character pointers). Open: sizes that are not constant, and the
+  wrapping `count * size` multiplication, which needs value ranges.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

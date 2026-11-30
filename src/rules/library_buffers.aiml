@@ -1,5 +1,6 @@
-# OC-0206, OC-0208 (catalogue in Pymann/coding-rules). They read marks that the
-# frontend sets (doc/ir.md): stale_library_buffer, tgmath_odd_argument.
+# OC-0206, OC-0208, OC-0449 (catalogue in Pymann/coding-rules). They read marks
+# that the frontend sets (doc/ir.md): stale_library_buffer, tgmath_odd_argument,
+# short_allocation.
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -40,3 +41,20 @@
           return: void
           body:
             - call: [mark_findings, unit, "tgmath_odd_argument", 208, "this argument of a type-generic macro is Boolean, character or enum", out]
+
+- class:
+    name: SufficientAllocationRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 449, "security.c90-.14.1.sufficient_allocation", "Allocations are large enough for the object stored in them", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "short_allocation", 449, "this allocation is smaller than the type the result is stored as; size it with sizeof of the pointed-to type", out]

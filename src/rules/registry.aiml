@@ -868,6 +868,8 @@
             - call: [<.rules.push, r0178]
             - decl: [r0356, ptr<Rule>, { new: MemberValueRule }]
             - call: [<.rules.push, r0356]
+            - decl: [r0449, ptr<Rule>, { new: SufficientAllocationRule }]
+            - call: [<.rules.push, r0449]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

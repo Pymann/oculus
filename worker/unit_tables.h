@@ -7246,6 +7246,33 @@ public:
         return false;
     }
 
+    // OC-0449: the result of malloc, realloc or aligned_alloc converted to a
+    // pointer to a complete type larger than the constant size requested.
+    void note_batch72(const Stmt *stmt) {
+        const auto *cast = dyn_cast<CastExpr>(stmt);
+        if (cast == nullptr || cast->getCastKind() != CK_BitCast || !cast->getType()->isPointerType()) return;
+        const auto *call = dyn_cast<CallExpr>(cast->getSubExpr()->IgnoreParenImpCasts());
+        if (call == nullptr) return;
+        const FunctionDecl *callee = call->getDirectCallee();
+        int size_arg = -1;
+        if (system_function(callee, "malloc") && call->getNumArgs() == 1) size_arg = 0;
+        if ((system_function(callee, "realloc") || system_function(callee, "aligned_alloc")) && call->getNumArgs() == 2) size_arg = 1;
+        if (size_arg < 0) return;
+        QualType target = cast->getType()->getPointeeType();
+        if (target.isNull() || target->isVoidType() || target->isIncompleteType() || target->isDependentType() || target->isCharType() ||
+            target->isFunctionType()) return;
+        const Expr *size = call->getArg(static_cast<unsigned>(size_arg));
+        Expr::EvalResult result;
+        if (size->isValueDependent() || !size->EvaluateAsInt(result, context_)) return;
+        llvm::APSInt value = result.Val.getInt();
+        CharUnits need = context_.getTypeSizeInChars(target);
+        if (value.isSigned() && value.isNegative()) return;
+        if (value.getZExtValue() == 0 || value.getZExtValue() >= static_cast<uint64_t>(need.getQuantity())) return;
+        SourceLocation at = sm_.getExpansionLoc(size->getBeginLoc());
+        if (!user_location(sm_, at)) return;
+        add_ast_mark("short_allocation", at);
+    }
+
     void note_batch66(const Stmt *stmt) {
         if (!stmt->getBeginLoc().isMacroID()) return;
         if (!unused_args_.empty() && isa<Expr>(stmt)) spelled_exprs_.insert(sm_.getSpellingLoc(stmt->getBeginLoc()).getRawEncoding());
@@ -9564,6 +9591,7 @@ public:
         note_batch61(stmt);
         note_batch64_stmt(stmt);
         note_batch66(stmt);
+        note_batch72(stmt);
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
             if (std_class(make->getType(), "thread") || std_class(make->getType(), "jthread")) creates_threads_ = true;
@@ -10605,6 +10633,7 @@ public:
             if (!(loc.isValid() && sm_.isInSystemHeader(sm_.getExpansionLoc(loc)))) {
                 tables_.note_implicit_cast(implicit);
                 tables_.note_batch40(implicit);
+                tables_.note_batch72(implicit);
             }
         }
         stack_.push_back(skipped ? parent : tables_.node_of(stmt, parent, function_));

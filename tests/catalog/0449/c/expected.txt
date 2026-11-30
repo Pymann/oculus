@@ -1,0 +1,2 @@
+bad.c:7:35
+bad_other_type.c:7:51
