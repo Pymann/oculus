@@ -1,0 +1,25 @@
+# OC-0072 no_narrowing_assignment (catalogue in Pymann/coding-rules).  Reads the
+# mark narrowing_store (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: NarrowingStoreRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 72, "safety.c90-.8.1.no_narrowing_assignment", "An assignment does not narrow the essential type or change its category", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "narrowing_store", 72, "this value is stored into a narrower type or another category (Boolean, character, signed, unsigned, enum, floating); convert it explicitly", out]

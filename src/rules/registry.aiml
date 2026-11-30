@@ -153,6 +153,7 @@
 - import: "src/rules/identifier_forms.aiml"
 - import: "src/rules/boolean_conditions.aiml"
 - import: "src/rules/composite_types.aiml"
+- import: "src/rules/essential_operands.aiml"
 
 - class:
     name: RuleRegistry
@@ -890,6 +891,8 @@
             - call: [<.rules.push, r0076]
             - decl: [r0073, ptr<Rule>, { new: SameCategoryOperandsRule }]
             - call: [<.rules.push, r0073]
+            - decl: [r0072, ptr<Rule>, { new: NarrowingStoreRule }]
+            - call: [<.rules.push, r0072]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

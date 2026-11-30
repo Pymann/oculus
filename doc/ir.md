@@ -1005,6 +1005,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   Batch 78 mark: `mixed_category_operands` (C: the operands of an operator with
   the usual arithmetic conversions, a compound assignment or `?:` belong to
   different essential type categories, OC-0073).
+  Batch 79 mark: `narrowing_store` (C: a value assigned with `=`, initialised,
+  passed to a prototyped parameter or returned into a narrower essential type or
+  another category, OC-0072).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

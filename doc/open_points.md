@@ -558,7 +558,7 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   projects: sqlite 68, yyjson 58, Zephyr 27, fmt and imgui 0 (C++).
 - **OC-0075** (C only so far): composite values assigned with `=`, initialised,
   passed to a prototyped parameter or returned, to a wider type or another
-  category. Same essential type model as OC-0077. Findings: sqlite 506, yyjson 53, Zephyr 46.
+  category. Same essential type model as OC-0077. Findings: sqlite 416, yyjson 49, Zephyr 45.
 - **OC-0076** (C only so far): a composite operand of a binary arithmetic,
   bitwise or comparison operator, a compound assignment or `?:`, whose partner
   has the same category and a wider type. Integer constant partners are not
@@ -572,6 +572,14 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   composite operands without an essential type. `n * sizeof(T)` with a signed `n`
   is reported. `__builtin_expect` counts with its type `long` here. Findings: sqlite 1347,
   yyjson 361, Zephyr 123, fmt and imgui 0 (C++).
+- **OC-0072** (C only so far): values stored with `=`, by initialisation, as an
+  argument of a prototyped non-builtin function or by `return` into a narrower
+  essential type or another category. Constants: a non-negative one into an
+  unsigned type that holds it, and one of the same category that fits, are not
+  reported; each branch of a `?:` without composite operands is judged on its own;
+  a Boolean spelled by a macro on the receiving object counts as Boolean. Not yet:
+  elements of braced initialisers and compound assignments. Findings: sqlite 2126,
+  yyjson 366, Zephyr 261.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

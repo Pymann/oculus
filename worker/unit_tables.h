@@ -7444,7 +7444,19 @@ public:
     // A non-negative integer constant takes the category of its partner.
     std::pair<char, uint64_t> operand_type(const Expr *expr, char partner) const {
         const Expr *plain = expr->IgnoreParenImpCasts();
-        if (composite_value(plain)) return composite_type(plain);
+        if (composite_value(plain) || isa<ConditionalOperator>(plain)) return composite_type(plain);
+        if (const auto *pair = dyn_cast<BinaryOperator>(plain)) {
+            if (pair->getOpcode() == BO_Comma) return operand_type(pair->getRHS(), partner);
+        }
+        // ~ on unsigned, unary - and + on signed or floating keep the operand's type
+        if (const auto *unary = dyn_cast<UnaryOperator>(plain)) {
+            UnaryOperatorKind kind = unary->getOpcode();
+            if (kind == UO_Not || kind == UO_Minus || kind == UO_Plus) {
+                std::pair<char, uint64_t> inner = operand_type(unary->getSubExpr(), 0);
+                if (kind == UO_Not && inner.first == 'u') return inner;
+                if (kind != UO_Not && (inner.first == 's' || inner.first == 'f')) return inner;
+            }
+        }
         if (const auto *call = dyn_cast<CallExpr>(plain)) {
             unsigned builtin = call->getBuiltinCallee();
             if (builtin == Builtin::BI__builtin_expect || builtin == Builtin::BI__builtin_expect_with_probability) {
@@ -7497,6 +7509,11 @@ public:
             right = choice->getFalseExpr();
         }
         if (left == nullptr || right == nullptr) return {0, 0};
+        // a choice between two constants (c ? 1 : 0) has its written type
+        if (isa<ConditionalOperator>(plain) && constant_operand(left) && constant_operand(right)) {
+            const EnumDecl *ignored = nullptr;
+            return {type_category(plain->getType(), &ignored), context_.getTypeSize(plain->getType())};
+        }
         std::pair<char, uint64_t> first = operand_type(left, 0);
         // a constant shifted by a value has the width of its written type (1UL << n)
         if (shift && constant_operand(left) && !constant_operand(right)) {
@@ -7562,12 +7579,65 @@ public:
 
     // OC-0075: a composite value assigned, initialised, passed or returned to
     // an object of a wider essential type or another category (C).
+    // OC-0072: a value stored into a narrower essential type or another
+    // category (C). Constants that fit are not reported.
+    // The object that receives a stored value (for a Boolean spelled by a macro).
+    const ValueDecl *receiver_ = nullptr;
+
+    char receiver_category(QualType target) const {
+        if (receiver_ != nullptr && declared_boolean(receiver_)) return 'b';
+        return target_category(target);
+    }
+
+    void check_narrowing_store(const Expr *value, QualType target, SourceLocation where) {
+        if (!narrows(value, target)) return;
+        SourceLocation at = used_at(where.isValid() ? where : value->IgnoreImpCasts()->getBeginLoc());
+        if (at.isInvalid() || !user_location(sm_, at)) return;
+        add_ast_mark("narrowing_store", at);
+    }
+
+    bool narrows(const Expr *value, QualType target) const {
+        const Expr *plain = value->IgnoreParenImpCasts();
+        if (plain->isTypeDependent() || plain->isValueDependent()) return false;
+        char to = receiver_category(target);
+        if (to == 0) return false;
+        // each branch of a choice is stored on its own
+        if (const auto *choice = dyn_cast<ConditionalOperator>(plain)) {
+            if (!composite_value(plain)) return narrows(choice->getTrueExpr(), target) || narrows(choice->getFalseExpr(), target);
+        }
+        uint64_t width = context_.getTypeSize(target);
+        std::optional<llvm::APSInt> constant;
+        if (constant_operand(plain) && !isa<ExplicitCastExpr>(plain)) constant = plain->getIntegerConstantExpr(context_);
+        if (constant.has_value()) {
+            const EnumDecl *ignored = nullptr;
+            char from = essential_category(plain, &ignored);
+            bool negative = constant->isSigned() && constant->isNegative();
+            bool fits = to == 'u' ? (!negative && constant->getActiveBits() <= width)
+                                  : (constant->isUnsigned() ? constant->getActiveBits() < width : constant->getSignificantBits() <= width);
+            if (to == 'e') return !(from == 'e' && same_enum(plain, target));
+            return !(fits && (to == 'u' || to == from));
+        }
+        std::pair<char, uint64_t> from = operand_type(value, 0);
+        if (from.first == 0) return false;
+        if (to == 'e') return !(from.first == 'e' && same_enum(plain, target));
+        return !(from.first == to && from.second <= width);
+    }
+
+    bool same_enum(const Expr *value, QualType target) const {
+        const EnumDecl *from_enum = nullptr;
+        const EnumDecl *to_enum = nullptr;
+        essential_category(value, &from_enum);
+        type_category(target, &to_enum);
+        return from_enum != nullptr && from_enum == to_enum;
+    }
+
     void check_composite_store(const Expr *value, QualType target, SourceLocation where) {
         if (value == nullptr || target.isNull() || context_.getLangOpts().CPlusPlus) return;
+        check_narrowing_store(value, target, where);
         const Expr *plain = value->IgnoreParenImpCasts();
         if (plain->isTypeDependent() || !composite_value(plain)) return;
         std::pair<char, uint64_t> from = composite_type(plain);
-        char to = target_category(target);
+        char to = receiver_category(target);
         if (from.first == 0 || to == 0) return;
         if (to == from.first && context_.getTypeSize(target) <= from.second) return;
         SourceLocation at = used_at(where.isValid() ? where : value->IgnoreImpCasts()->getBeginLoc());
@@ -7577,21 +7647,38 @@ public:
 
     void note_batch76(const Stmt *stmt) {
         if (context_.getLangOpts().CPlusPlus) return;
+        receiver_ = nullptr;
         if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
-            if (binary->getOpcode() == BO_Assign) check_composite_store(binary->getRHS(), binary->getLHS()->getType(), binary->getOperatorLoc());
+            if (binary->getOpcode() == BO_Assign) {
+                const Expr *object = binary->getLHS()->IgnoreParenImpCasts();
+                if (const auto *ref = dyn_cast<DeclRefExpr>(object)) receiver_ = ref->getDecl();
+                if (const auto *member = dyn_cast<MemberExpr>(object)) receiver_ = member->getMemberDecl();
+                check_composite_store(binary->getRHS(), binary->getLHS()->getType(), binary->getOperatorLoc());
+            }
         } else if (const auto *ret = dyn_cast<ReturnStmt>(stmt)) {
-            if (ret->getRetValue() != nullptr) check_composite_store(ret->getRetValue(), ret->getRetValue()->getType(), SourceLocation());
+            if (ret->getRetValue() != nullptr) {
+                const auto *fn = dyn_cast_or_null<FunctionDecl>(enclosing_function_decl(ret));
+                QualType target = fn != nullptr ? fn->getReturnType() : ret->getRetValue()->getType();
+                receiver_ = fn;
+                check_composite_store(ret->getRetValue(), target, SourceLocation());
+            }
         } else if (const auto *call = dyn_cast<CallExpr>(stmt)) {
             QualType callee = call->getCallee()->getType();
             if (const auto *pointer = callee->getAs<PointerType>()) callee = pointer->getPointeeType();
             const auto *proto = callee->getAs<FunctionProtoType>();
-            if (proto == nullptr) return;
+            if (proto == nullptr || call->getBuiltinCallee() != 0) return;
             unsigned count = std::min<unsigned>(proto->getNumParams(), call->getNumArgs());
-            for (unsigned index = 0; index < count; ++index) check_composite_store(call->getArg(index), proto->getParamType(index), SourceLocation());
+            const FunctionDecl *direct = call->getDirectCallee();
+            for (unsigned index = 0; index < count; ++index) {
+                receiver_ = direct != nullptr && index < direct->getNumParams() ? direct->getParamDecl(index) : nullptr;
+                check_composite_store(call->getArg(index), proto->getParamType(index), SourceLocation());
+            }
         } else if (const auto *group = dyn_cast<DeclStmt>(stmt)) {
             for (const Decl *decl : group->decls()) {
                 const auto *var = dyn_cast<VarDecl>(decl);
-                if (var != nullptr && var->getInit() != nullptr) check_composite_store(var->getInit(), var->getType(), var->getLocation());
+                if (var == nullptr || var->getInit() == nullptr) continue;
+                receiver_ = var;
+                check_composite_store(var->getInit(), var->getType(), var->getLocation());
             }
         }
     }
