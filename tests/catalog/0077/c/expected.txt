@@ -1,0 +1,4 @@
+bad.c:5:12
+bad_category.c:5:20
+bad_category.c:6:21
+bad_category.c:7:12

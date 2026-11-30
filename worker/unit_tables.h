@@ -7411,7 +7411,117 @@ public:
                 return 's';
             }
         }
+        if (composite_value(plain)) return composite_type(plain).first;
         return type_category(plain->getType(), which);
+    }
+
+    // A composite expression (CONCEPTS.md): a binary arithmetic or bitwise
+    // operator, or a conditional operator, that is not an integer constant.
+    bool composite_value(const Expr *expr) const {
+        const Expr *plain = expr->IgnoreParens();
+        bool shaped = false;
+        if (const auto *binary = dyn_cast<BinaryOperator>(plain)) {
+            BinaryOperatorKind kind = binary->getOpcode();
+            shaped = kind == BO_Add || kind == BO_Sub || kind == BO_Mul || kind == BO_Div || kind == BO_Rem ||
+                     kind == BO_And || kind == BO_Or || kind == BO_Xor || kind == BO_Shl || kind == BO_Shr;
+        } else if (const auto *choice = dyn_cast<ConditionalOperator>(plain)) {
+            // only with a composite second or third operand
+            shaped = composite_value(choice->getTrueExpr()) || composite_value(choice->getFalseExpr());
+        }
+        if (!shaped || plain->isValueDependent() || plain->isTypeDependent()) return false;
+        if (plain->getType()->isIntegerType() && plain->getIntegerConstantExpr(context_).has_value()) return false;
+        return true;
+    }
+
+    // The essential type of an operand as (category, width in bits); category 0
+    // when it has none we can judge: operands of different categories, a
+    // character or enum operand of arithmetic, a shift of a signed value.
+    // A non-negative integer constant takes the category of its partner.
+    std::pair<char, uint64_t> operand_type(const Expr *expr, char partner) const {
+        const Expr *plain = expr->IgnoreParenImpCasts();
+        if (composite_value(plain)) return composite_type(plain);
+        if (boolean_value(expr)) return {'b', 1};
+        if (isa<CharacterLiteral>(plain)) return {'c', 8};
+        if (!plain->isValueDependent() && plain->getType()->isIntegerType()) {
+            if (std::optional<llvm::APSInt> value = plain->getIntegerConstantExpr(context_)) {
+                const EnumDecl *ignored = nullptr;
+                if (isa<DeclRefExpr>(plain) && essential_category(plain, &ignored) == 'e') return {'e', context_.getTypeSize(plain->getType())};
+                bool negative = value->isSigned() && value->isNegative();
+                char category = plain->getType()->isUnsignedIntegerType() ? 'u' : 's';
+                if (!negative && (partner == 's' || partner == 'u')) category = partner;
+                unsigned bits = category == 'u' ? value->getActiveBits() : value->getSignificantBits();
+                if (negative) bits = value->getSignificantBits();
+                uint64_t width = bits <= 8 ? 8 : bits <= 16 ? 16 : bits <= 32 ? 32 : 64;
+                return {category, width};
+            }
+        }
+        const EnumDecl *ignored = nullptr;
+        char category = type_category(plain->getType(), &ignored);
+        if (category == 0) return {0, 0};
+        return {category, context_.getTypeSize(plain->getType())};
+    }
+
+    bool constant_operand(const Expr *expr) const {
+        const Expr *plain = expr->IgnoreParenImpCasts();
+        if (isa<CharacterLiteral>(plain) || plain->isValueDependent() || !plain->getType()->isIntegerType()) return false;
+        return plain->getIntegerConstantExpr(context_).has_value();
+    }
+
+    std::pair<char, uint64_t> composite_type(const Expr *expr) const {
+        const Expr *plain = expr->IgnoreParens();
+        const Expr *left = nullptr;
+        const Expr *right = nullptr;
+        bool shift = false;
+        if (const auto *binary = dyn_cast<BinaryOperator>(plain)) {
+            left = binary->getLHS();
+            right = binary->getRHS();
+            shift = binary->getOpcode() == BO_Shl || binary->getOpcode() == BO_Shr;
+        } else if (const auto *choice = dyn_cast<ConditionalOperator>(plain)) {
+            left = choice->getTrueExpr();
+            right = choice->getFalseExpr();
+        }
+        if (left == nullptr || right == nullptr) return {0, 0};
+        std::pair<char, uint64_t> first = operand_type(left, 0);
+        if (shift) {
+            if (first.first == 'u') return first;
+            return {0, 0};
+        }
+        std::pair<char, uint64_t> second = operand_type(right, 0);
+        // a constant fits the category of the other operand
+        if (constant_operand(left) && !constant_operand(right)) first = operand_type(left, second.first);
+        if (constant_operand(right) && !constant_operand(left)) second = operand_type(right, first.first);
+        if (first.first != second.first) return {0, 0};
+        char category = first.first;
+        bool arithmetic = category == 's' || category == 'u' || category == 'f';
+        if (isa<ConditionalOperator>(plain)) arithmetic = arithmetic || category == 'b' || category == 'c';
+        if (!arithmetic) return {0, 0};
+        return {category, std::max(first.second, second.second)};
+    }
+
+    // OC-0077: the value of a composite expression cast to a wider essential
+    // type or to another category (C).
+    void note_batch75(const Stmt *stmt) {
+        const auto *cast = dyn_cast<CStyleCastExpr>(stmt);
+        if (cast == nullptr || context_.getLangOpts().CPlusPlus || cast->getType()->isVoidType()) return;
+        const Expr *operand = cast->getSubExpr();
+        if (operand == nullptr || operand->isTypeDependent() || !composite_value(operand)) return;
+        std::pair<char, uint64_t> from = composite_type(operand);
+        if (from.first == 0) return;
+        QualType written = cast->getTypeAsWritten();
+        const EnumDecl *ignored = nullptr;
+        char to = type_category(written, &ignored);
+        for (QualType step = written; !step.isNull();) {
+            const auto *alias = step->getAs<TypedefType>();
+            if (alias == nullptr) break;
+            if (boolean_name(alias->getDecl()->getName())) to = 'b';
+            step = alias->getDecl()->getUnderlyingType();
+        }
+        if (to == 0) return;
+        bool bad = to != from.first || context_.getTypeSize(written) > from.second;
+        if (!bad) return;
+        SourceLocation at = used_at(cast->getLParenLoc());
+        if (at.isInvalid() || !user_location(sm_, at)) return;
+        add_ast_mark("widening_composite_cast", at);
     }
 
     char type_category(QualType type, const EnumDecl **which) const {
@@ -9785,6 +9895,7 @@ public:
         note_batch66(stmt);
         note_batch72(stmt);
         note_batch74(stmt);
+        note_batch75(stmt);
         if (rec.function_uid < 0 || rec.function_uid >= static_cast<int>(decls.size()) || !decls[rec.function_uid].origin.instantiated) note_batch73(stmt);
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {

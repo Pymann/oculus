@@ -994,6 +994,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   is not essentially Boolean; in a macro body at each use).
   Batch 74 mark: `unfitting_cast` (C: an explicit cast between essential type
   categories that do not fit, OC-0074; in a macro body at each use).
+  Batch 75 mark: `widening_composite_cast` (C: an explicit cast of a composite
+  expression to a wider essential type or another category, OC-0077; in a macro
+  body at each use).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

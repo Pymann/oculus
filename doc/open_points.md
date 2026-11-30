@@ -544,8 +544,18 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   character constants are characters, Boolean as in OC-0103. Not reported:
   casts to void, pointer and record operands, signed/unsigned casts (OC-0077).
   A cast written in a user macro body is reported at each use of the macro.
+  Composite operands whose operands do not share one category (character
+  arithmetic such as `v % 10 + '0'`) have no essential type and are not reported.
   Open: the C++ form (static_cast and C++ categories). Findings in the real projects:
-  yyjson 104, Zephyr 23, sqlite 17.
+  yyjson 92, Zephyr 23, sqlite 13.
+- **OC-0077** (C only so far): explicit casts of a composite expression (binary
+  arithmetic or bitwise operator, conditional operator; not an integer constant
+  expression) to another category or a wider type. Essential type of the operands
+  as in CONCEPTS.md, width by the size of the type; a non-negative integer
+  constant takes its partner's category and its smallest width. No report when the
+  operands do not share one category, for character or enum arithmetic, signed
+  shifts and pointer operands. Open: the C++ form. Findings in the real
+  projects: sqlite 68, yyjson 58, Zephyr 27, fmt and imgui 0 (C++).
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes
