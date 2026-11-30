@@ -524,19 +524,28 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   such as `_TexData` and `stbtt__edge`, 16 upper-case functions), fmt 2 (gtest
   `RUN_ALL_TESTS`).
 - **OC-0103** (C and C++): conditions of `if`, `while`, `do`, `for` and `?:`
-  and the operands of `!`, `&&` and `||` that are not essentially Boolean.
-  Boolean are: `bool`/`_Bool` values (also functions returning them and C++
+  and the operands of `!`, `&&` and `||` that are not essentially Boolean,
+  reported at every use (decision 2026-11-30): conditions in a user macro body
+  at each use of the macro, also `do ... while (0)`, `assert(ptr)`,
+  `x && "message"` and C++ conditions that declare a variable. Boolean are:
+  `bool`/`_Bool` values (also functions returning them and C++
   `operator bool`), comparisons, logical operators, values whose type is a
   typedef or macro named `bool`, `boolean`, `bool_t` or `boolean_t` (any case;
   a configuration key is still open), `true`/`false`/`TRUE`/`FALSE` from a
-  macro, and `__builtin_expect` (`likely`) of a Boolean. Not reported, to be
-  reviewed with the levels: `do ... while (0)` of a macro body, conditions that
-  a system macro such as `assert` builds around its argument (the argument
-  itself is checked), a string literal as an operand (`x && "message"`),
-  conditions in template instantiations, C++ conditions that declare a
-  variable. A condition written in a macro body is reported once, at the
-  definition. Findings in the real projects: sqlite 5452, imgui 1789,
-  yyjson 1380, Zephyr 229, fmt 109.
+  macro, and `__builtin_expect` (`likely`) of a Boolean. Not reported:
+  conditions written entirely in system headers, template instantiations (the
+  template itself is checked). Findings in the real projects: sqlite 5630,
+  imgui 2395, yyjson 1672, Zephyr 278, fmt 150.
+- **OC-0074** (C only so far): explicit casts from Boolean to another
+  category, to Boolean from a non-Boolean (except the constants 0 and 1), to an
+  enum from anything but the same enum, from floating to character, and to
+  character from anything but a character or an integer constant. Categories as
+  in CONCEPTS.md: enumerators of a named or typedef'd enum belong to that enum,
+  character constants are characters, Boolean as in OC-0103. Not reported:
+  casts to void, pointer and record operands, signed/unsigned casts (OC-0077).
+  A cast written in a user macro body is reported at each use of the macro.
+  Open: the C++ form (static_cast and C++ categories). Findings in the real projects:
+  yyjson 104, Zephyr 23, sqlite 17.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

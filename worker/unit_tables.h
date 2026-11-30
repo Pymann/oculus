@@ -7349,37 +7349,23 @@ public:
     }
 
     void check_boolean(const Expr *condition, SourceLocation owner) {
+        (void)owner;
         if (condition == nullptr || boolean_value(condition)) return;
-        // the controlling statement written by a library macro (assert)
-        if (owner.isValid() && owner.isMacroID() && sm_.isInSystemHeader(sm_.getSpellingLoc(owner))) return;
-        // assert(x && "message"): the literal documents the check
-        if (isa<StringLiteral>(condition->IgnoreParenImpCasts())) return;
-        SourceLocation begin = condition->IgnoreParenImpCasts()->getBeginLoc();
-        // written in a macro body: at the definition; from an argument: where
-        // the argument is written
-        SourceLocation at = sm_.getFileLoc(begin);
-        if (begin.isMacroID() && sm_.isMacroBodyExpansion(begin)) {
-            SourceLocation spelled = sm_.getSpellingLoc(begin);
-            if (spelled.isValid() && sm_.isInSystemHeader(spelled)) return;
-            at = spelled;
-        }
-        if (!user_location(sm_, at)) return;
+        SourceLocation at = used_at(condition->IgnoreParenImpCasts()->getBeginLoc());
+        if (at.isInvalid() || !user_location(sm_, at)) return;
         add_ast_mark("non_boolean_condition", at);
     }
 
     void note_batch73(const Stmt *stmt) {
         if (stmt == nullptr) return;
         if (const auto *branch = dyn_cast<IfStmt>(stmt)) {
-            if (branch->getConditionVariable() == nullptr && !branch->isConsteval()) check_boolean(branch->getCond(), branch->getIfLoc());
+            if (!branch->isConsteval()) check_boolean(branch->getCond(), branch->getIfLoc());
         } else if (const auto *loop = dyn_cast<WhileStmt>(stmt)) {
-            if (loop->getConditionVariable() == nullptr) check_boolean(loop->getCond(), loop->getWhileLoc());
+            check_boolean(loop->getCond(), loop->getWhileLoc());
         } else if (const auto *loop = dyn_cast<DoStmt>(stmt)) {
-            const Expr *cond = loop->getCond();
-            const auto *literal = cond != nullptr ? dyn_cast<IntegerLiteral>(cond->IgnoreParenImpCasts()) : nullptr;
-            // do { ... } while (0) of a macro body
-            if (literal == nullptr || !loop->getDoLoc().isMacroID()) check_boolean(cond, loop->getDoLoc());
+            check_boolean(loop->getCond(), loop->getDoLoc());
         } else if (const auto *loop = dyn_cast<ForStmt>(stmt)) {
-            if (loop->getConditionVariable() == nullptr) check_boolean(loop->getCond(), loop->getForLoc());
+            check_boolean(loop->getCond(), loop->getForLoc());
         } else if (const auto *choice = dyn_cast<ConditionalOperator>(stmt)) {
             check_boolean(choice->getCond(), choice->getQuestionLoc());
         } else if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
@@ -7390,6 +7376,93 @@ public:
                 check_boolean(binary->getRHS(), binary->getOperatorLoc());
             }
         }
+    }
+
+    // Where a finding about a written token goes when it is reported at every
+    // use: a token of a macro body at the macro's use in the file, a token of
+    // an argument where the argument is written.  An invalid location when the
+    // token was written in a system header (library code).
+    SourceLocation used_at(SourceLocation begin) const {
+        if (!begin.isMacroID()) return begin;
+        SourceLocation spelled = sm_.getSpellingLoc(begin);
+        if (spelled.isValid() && sm_.isInSystemHeader(spelled)) return SourceLocation();
+        return sm_.getFileLoc(begin);
+    }
+
+    // OC-0074: the essential type category of a C expression (CONCEPTS.md):
+    // 'b' Boolean, 'c' character, 's' signed, 'u' unsigned, 'e' enum, 'f'
+    // floating, 0 none (pointers, records).
+    char essential_category(const Expr *expr, const EnumDecl **which) const {
+        if (expr == nullptr) return 0;
+        const Expr *plain = expr->IgnoreParenImpCasts();
+        if (boolean_value(expr)) return 'b';
+        if (isa<CharacterLiteral>(plain)) return 'c';
+        if (const auto *ref = dyn_cast<DeclRefExpr>(plain)) {
+            if (const auto *constant = dyn_cast<EnumConstantDecl>(ref->getDecl())) {
+                const auto *owner = dyn_cast<EnumDecl>(constant->getDeclContext());
+                if (owner != nullptr && owner->getIdentifier() != nullptr && owner->getTypedefNameForAnonDecl() == nullptr) {
+                    *which = owner->getCanonicalDecl();
+                    return 'e';
+                }
+                if (owner != nullptr && owner->getTypedefNameForAnonDecl() != nullptr) {
+                    *which = owner->getCanonicalDecl();
+                    return 'e';
+                }
+                return 's';
+            }
+        }
+        return type_category(plain->getType(), which);
+    }
+
+    char type_category(QualType type, const EnumDecl **which) const {
+        if (type.isNull()) return 0;
+        QualType canonical = type.getCanonicalType();
+        if (canonical->isBooleanType()) return 'b';
+        if (const auto *tag = canonical->getAs<EnumType>()) {
+            *which = tag->getDecl()->getCanonicalDecl();
+            return 'e';
+        }
+        if (canonical->isRealFloatingType() || canonical->isComplexType()) return 'f';
+        if (const auto *builtin = canonical->getAs<BuiltinType>()) {
+            if (builtin->getKind() == BuiltinType::Char_S || builtin->getKind() == BuiltinType::Char_U) return 'c';
+        }
+        if (canonical->isSignedIntegerType()) return 's';
+        if (canonical->isUnsignedIntegerType()) return 'u';
+        return 0;
+    }
+
+    // OC-0074: an explicit cast in C to a category that does not fit.
+    void note_batch74(const Stmt *stmt) {
+        const auto *cast = dyn_cast<CStyleCastExpr>(stmt);
+        if (cast == nullptr || context_.getLangOpts().CPlusPlus || cast->getType()->isVoidType()) return;
+        const Expr *operand = cast->getSubExpr();
+        if (operand == nullptr || operand->isTypeDependent()) return;
+        const EnumDecl *from_enum = nullptr;
+        const EnumDecl *to_enum = nullptr;
+        char from = essential_category(operand, &from_enum);
+        QualType written = cast->getTypeAsWritten();
+        char to = 0;
+        for (QualType step = written; !step.isNull();) {
+            const auto *alias = step->getAs<TypedefType>();
+            if (alias == nullptr) break;
+            if (boolean_name(alias->getDecl()->getName())) to = 'b';
+            step = alias->getDecl()->getUnderlyingType();
+        }
+        if (to == 0 && cast->getTypeInfoAsWritten() != nullptr && spelled_boolean(cast->getTypeInfoAsWritten()->getTypeLoc().getBeginLoc())) to = 'b';
+        if (to == 0) to = type_category(written, &to_enum);
+        if (from == 0 || to == 0) return;
+        std::optional<llvm::APSInt> constant = operand->IgnoreParenImpCasts()->getIntegerConstantExpr(context_);
+        bool integer_constant = constant.has_value() && from != 'f';
+        bool bad = false;
+        if (from == 'b' && to != 'b') bad = true;
+        if (to == 'b' && from != 'b') bad = !(integer_constant && (*constant == 0 || *constant == 1));
+        if (to == 'e' && (from != 'e' || from_enum != to_enum)) bad = true;
+        if (from == 'f' && to == 'c') bad = true;
+        if (to == 'c' && from != 'c' && from != 'f' && !integer_constant) bad = true;
+        if (!bad) return;
+        SourceLocation at = used_at(cast->getLParenLoc());
+        if (at.isInvalid() || !user_location(sm_, at)) return;
+        add_ast_mark("unfitting_cast", at);
     }
 
     void note_batch66(const Stmt *stmt) {
@@ -9711,6 +9784,7 @@ public:
         note_batch64_stmt(stmt);
         note_batch66(stmt);
         note_batch72(stmt);
+        note_batch74(stmt);
         if (rec.function_uid < 0 || rec.function_uid >= static_cast<int>(decls.size()) || !decls[rec.function_uid].origin.instantiated) note_batch73(stmt);
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {

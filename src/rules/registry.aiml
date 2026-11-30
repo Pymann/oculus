@@ -879,6 +879,8 @@
             - call: [<.rules.push, r0327]
             - decl: [r0103, ptr<Rule>, { new: EssentialBooleanConditionRule }]
             - call: [<.rules.push, r0103]
+            - decl: [r0074, ptr<Rule>, { new: FittingCastRule }]
+            - call: [<.rules.push, r0074]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

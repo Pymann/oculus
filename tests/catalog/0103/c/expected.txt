@@ -1,3 +1,5 @@
 bad.c:3:9
 bad_pointer.c:3:12
+bad_macro_use.c:7:12
+bad_macro_use.c:8:5
 bad_loop.c:4:12
