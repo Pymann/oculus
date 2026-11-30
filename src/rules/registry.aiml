@@ -151,6 +151,7 @@
 - import: "src/rules/emergent_features.aiml"
 - import: "src/rules/preprocessor_use.aiml"
 - import: "src/rules/identifier_forms.aiml"
+- import: "src/rules/boolean_conditions.aiml"
 
 - class:
     name: RuleRegistry
@@ -876,6 +877,8 @@
             - call: [<.rules.push, r0318]
             - decl: [r0327, ptr<Rule>, { new: IdentifierFormRule }]
             - call: [<.rules.push, r0327]
+            - decl: [r0103, ptr<Rule>, { new: EssentialBooleanConditionRule }]
+            - call: [<.rules.push, r0103]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

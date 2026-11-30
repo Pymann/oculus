@@ -507,14 +507,14 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   void or character pointers). Open: sizes that are not constant, and the
   wrapping `count * size` multiplication, which needs value ranges.
 - **OC-0318** (C++): object-like macros whose body is code (a statement
-  keyword, a brace or a semicolon) or a type made only of type keywords, names,
-  `::`, `*` and `&` with at least one built-in type keyword. Not reported yet,
-  to be decided at the review of levels: macros that stand for a qualifier or
-  specifier only (`const`, `inline`, `constexpr`, attributes), which the rule
-  text names but which are the usual portability switches; constants that could
-  be `constexpr`; bodies with string or character literals. Function-like macros
-  are left to OC-0316. Findings in the real projects: fmt 4 (`try`, namespace
-  openers and closers, a `switch` blocker), imgui 4 (type macros).
+  keyword, a brace or a semicolon), a type made only of type keywords, names,
+  `::`, `*` and `&` with at least one built-in type keyword, or qualifiers,
+  specifiers and attributes only (`constexpr`, `inline`, `static`,
+  `__attribute__((...))`, `[[...]]`, `__declspec(...)`; strict reading decided
+  2026-11-30). Not reported: a macro that only renames another macro, constants
+  that could be `constexpr`, bodies with string or character literals.
+  Function-like macros are left to OC-0316. Findings in the real projects: fmt 20,
+  imgui 7, yyjson 3.
 - **OC-0327** (C++): names starting with `_` and an upper-case letter or
   holding `__`, names with characters outside the basic source set, and
   functions and methods named in upper case only (not `extern "C"`), at every
@@ -523,6 +523,20 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   kind of entity. Findings in the real projects: imgui 181 (165 reserved forms
   such as `_TexData` and `stbtt__edge`, 16 upper-case functions), fmt 2 (gtest
   `RUN_ALL_TESTS`).
+- **OC-0103** (C and C++): conditions of `if`, `while`, `do`, `for` and `?:`
+  and the operands of `!`, `&&` and `||` that are not essentially Boolean.
+  Boolean are: `bool`/`_Bool` values (also functions returning them and C++
+  `operator bool`), comparisons, logical operators, values whose type is a
+  typedef or macro named `bool`, `boolean`, `bool_t` or `boolean_t` (any case;
+  a configuration key is still open), `true`/`false`/`TRUE`/`FALSE` from a
+  macro, and `__builtin_expect` (`likely`) of a Boolean. Not reported, to be
+  reviewed with the levels: `do ... while (0)` of a macro body, conditions that
+  a system macro such as `assert` builds around its argument (the argument
+  itself is checked), a string literal as an operand (`x && "message"`),
+  conditions in template instantiations, C++ conditions that declare a
+  variable. A condition written in a macro body is reported once, at the
+  definition. Findings in the real projects: sqlite 5452, imgui 1789,
+  yyjson 1380, Zephyr 229, fmt 109.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

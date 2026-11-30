@@ -7273,6 +7273,125 @@ public:
         add_ast_mark("short_allocation", at);
     }
 
+    // A type written through a macro or typedef named as a Boolean type
+    // (`#define bool unsigned char` of C89 code).
+    static bool boolean_name(llvm::StringRef name) {
+        return name.equals_insensitive("bool") || name.equals_insensitive("boolean") || name.equals_insensitive("bool_t") ||
+               name.equals_insensitive("boolean_t");
+    }
+
+    bool spelled_boolean(SourceLocation loc) const {
+        if (loc.isInvalid() || !loc.isMacroID()) return false;
+        return boolean_name(Lexer::getImmediateMacroName(loc, sm_, context_.getLangOpts()));
+    }
+
+    bool declared_boolean(const ValueDecl *decl) const {
+        if (decl == nullptr) return false;
+        if (const auto *fn = dyn_cast<FunctionDecl>(decl)) return spelled_boolean(fn->getReturnTypeSourceRange().getBegin());
+        if (const auto *declarator = dyn_cast<DeclaratorDecl>(decl)) {
+            if (const TypeSourceInfo *info = declarator->getTypeSourceInfo()) return spelled_boolean(info->getTypeLoc().getBeginLoc());
+        }
+        return false;
+    }
+
+    // OC-0103: an essentially Boolean value: a bool, a comparison, a logical
+    // operator, a value of a typedef named as the project's Boolean type, or
+    // true and false from a macro.
+    bool boolean_value(const Expr *expr) const {
+        if (expr == nullptr) return true;
+        const Expr *plain = expr->IgnoreParenImpCasts();
+        if (plain->isTypeDependent() || plain->isValueDependent() || plain->getType()->isBooleanType()) return true;
+        if (const auto *binary = dyn_cast<BinaryOperator>(plain)) {
+            if (binary->isComparisonOp() || binary->isLogicalOp()) return true;
+            if (binary->getOpcode() == BO_Comma) return boolean_value(binary->getRHS());
+        }
+        if (const auto *unary = dyn_cast<UnaryOperator>(plain)) {
+            if (unary->getOpcode() == UO_LNot) return true;
+        }
+        if (const auto *choice = dyn_cast<ConditionalOperator>(plain)) return boolean_value(choice->getTrueExpr()) && boolean_value(choice->getFalseExpr());
+        for (QualType type = expr->IgnoreParens()->getType(); !type.isNull();) {
+            const auto *alias = type->getAs<TypedefType>();
+            if (alias == nullptr) break;
+            llvm::StringRef name = alias->getDecl()->getName();
+            if (name.equals_insensitive("bool") || name.equals_insensitive("boolean") || name.equals_insensitive("bool_t") ||
+                name.equals_insensitive("boolean_t")) return true;
+            type = alias->getDecl()->getUnderlyingType();
+        }
+        for (const Expr *inner : {plain, expr->IgnoreParens()}) {
+            if (const auto *ref = dyn_cast<DeclRefExpr>(inner)) {
+                QualType declared = ref->getDecl()->getType();
+                while (const auto *alias = declared->getAs<TypedefType>()) {
+                    llvm::StringRef name = alias->getDecl()->getName();
+                    if (name.equals_insensitive("bool") || name.equals_insensitive("boolean") || name.equals_insensitive("bool_t") ||
+                        name.equals_insensitive("boolean_t")) return true;
+                    declared = alias->getDecl()->getUnderlyingType();
+                }
+            }
+        }
+        if (const auto *ref = dyn_cast<DeclRefExpr>(plain)) {
+            if (declared_boolean(ref->getDecl())) return true;
+        }
+        if (const auto *member = dyn_cast<MemberExpr>(plain)) {
+            if (declared_boolean(member->getMemberDecl())) return true;
+        }
+        if (const auto *call = dyn_cast<CallExpr>(plain)) {
+            if (declared_boolean(call->getDirectCallee())) return true;
+            // likely(x) and unlikely(x): __builtin_expect(!!(x), 1)
+            unsigned builtin = call->getBuiltinCallee();
+            if ((builtin == Builtin::BI__builtin_expect || builtin == Builtin::BI__builtin_expect_with_probability) && call->getNumArgs() >= 1)
+                return boolean_value(call->getArg(0));
+        }
+        if (isa<IntegerLiteral>(plain) && plain->getBeginLoc().isMacroID()) {
+            std::string name = Lexer::getImmediateMacroName(plain->getBeginLoc(), sm_, context_.getLangOpts()).str();
+            if (name == "true" || name == "false" || name == "TRUE" || name == "FALSE") return true;
+        }
+        return false;
+    }
+
+    void check_boolean(const Expr *condition, SourceLocation owner) {
+        if (condition == nullptr || boolean_value(condition)) return;
+        // the controlling statement written by a library macro (assert)
+        if (owner.isValid() && owner.isMacroID() && sm_.isInSystemHeader(sm_.getSpellingLoc(owner))) return;
+        // assert(x && "message"): the literal documents the check
+        if (isa<StringLiteral>(condition->IgnoreParenImpCasts())) return;
+        SourceLocation begin = condition->IgnoreParenImpCasts()->getBeginLoc();
+        // written in a macro body: at the definition; from an argument: where
+        // the argument is written
+        SourceLocation at = sm_.getFileLoc(begin);
+        if (begin.isMacroID() && sm_.isMacroBodyExpansion(begin)) {
+            SourceLocation spelled = sm_.getSpellingLoc(begin);
+            if (spelled.isValid() && sm_.isInSystemHeader(spelled)) return;
+            at = spelled;
+        }
+        if (!user_location(sm_, at)) return;
+        add_ast_mark("non_boolean_condition", at);
+    }
+
+    void note_batch73(const Stmt *stmt) {
+        if (stmt == nullptr) return;
+        if (const auto *branch = dyn_cast<IfStmt>(stmt)) {
+            if (branch->getConditionVariable() == nullptr && !branch->isConsteval()) check_boolean(branch->getCond(), branch->getIfLoc());
+        } else if (const auto *loop = dyn_cast<WhileStmt>(stmt)) {
+            if (loop->getConditionVariable() == nullptr) check_boolean(loop->getCond(), loop->getWhileLoc());
+        } else if (const auto *loop = dyn_cast<DoStmt>(stmt)) {
+            const Expr *cond = loop->getCond();
+            const auto *literal = cond != nullptr ? dyn_cast<IntegerLiteral>(cond->IgnoreParenImpCasts()) : nullptr;
+            // do { ... } while (0) of a macro body
+            if (literal == nullptr || !loop->getDoLoc().isMacroID()) check_boolean(cond, loop->getDoLoc());
+        } else if (const auto *loop = dyn_cast<ForStmt>(stmt)) {
+            if (loop->getConditionVariable() == nullptr) check_boolean(loop->getCond(), loop->getForLoc());
+        } else if (const auto *choice = dyn_cast<ConditionalOperator>(stmt)) {
+            check_boolean(choice->getCond(), choice->getQuestionLoc());
+        } else if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
+            if (unary->getOpcode() == UO_LNot) check_boolean(unary->getSubExpr(), unary->getOperatorLoc());
+        } else if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            if (binary->isLogicalOp()) {
+                check_boolean(binary->getLHS(), binary->getOperatorLoc());
+                check_boolean(binary->getRHS(), binary->getOperatorLoc());
+            }
+        }
+    }
+
     void note_batch66(const Stmt *stmt) {
         if (!stmt->getBeginLoc().isMacroID()) return;
         if (!unused_args_.empty() && isa<Expr>(stmt)) spelled_exprs_.insert(sm_.getSpellingLoc(stmt->getBeginLoc()).getRawEncoding());
@@ -9592,6 +9711,7 @@ public:
         note_batch64_stmt(stmt);
         note_batch66(stmt);
         note_batch72(stmt);
+        if (rec.function_uid < 0 || rec.function_uid >= static_cast<int>(decls.size()) || !decls[rec.function_uid].origin.instantiated) note_batch73(stmt);
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
             if (std_class(make->getType(), "thread") || std_class(make->getType(), "jthread")) creates_threads_ = true;

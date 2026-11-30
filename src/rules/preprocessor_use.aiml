@@ -1,8 +1,9 @@
 # OC-0318 minimal_preprocessor (catalogue in Pymann/coding-rules), C++.  Read
 # from RuleInformation: the #define records of the user's files with their body
 # as tokens separated by one space.  Reported are object-like macros whose body
-# is code (statement keywords, braces or semicolons) or a type made of type
-# keywords.  Bodies with string or character literals are not looked at.
+# is code (statement keywords, braces or semicolons), a type made of type
+# keywords, or qualifiers, specifiers and attributes (decision of 2026-11-30).
+# Bodies with string or character literals are not looked at.
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -27,6 +28,19 @@
       - decl: [shape, bool, { eq: [{ call: [regex.search, "^([A-Za-z_][A-Za-z0-9_]*|::|\\*|&)( ([A-Za-z_][A-Za-z0-9_]*|::|\\*|&))*$", body] }, 0] }]
       - decl: [keyword, bool, { gte: [{ call: [regex.search, "[ ](void|char|short|int|long|float|double|signed|unsigned|bool|wchar_t|char8_t|char16_t|char32_t)[ ]", " ${body} "] }, 0] }]
       - return: { "&&": [shape, keyword] }
+
+# The body stands for qualifiers, specifiers or attributes: only keywords,
+# names, parentheses, brackets, commas and numbers, with at least one
+# qualifier or specifier keyword or attribute.
+- def:
+    name: body_is_qualifier
+    args: [[body, string]]
+    return: bool
+    body:
+      - decl: [shape, bool, { eq: [{ call: [regex.search, "^([A-Za-z_][A-Za-z0-9_]*|[0-9][A-Za-z0-9_]*|::|[(),]|\\[|\\])( ([A-Za-z_][A-Za-z0-9_]*|[0-9][A-Za-z0-9_]*|::|[(),]|\\[|\\]))*$", body] }, 0] }]
+      - decl: [keyword, bool, { gte: [{ call: [regex.search, "[ ](const|volatile|static|inline|extern|constexpr|consteval|constinit|mutable|register|thread_local|explicit|virtual|noexcept|alignas|restrict|__restrict|__restrict__|__inline|__inline__|__forceinline|__attribute__|__declspec|__thread)[ ]", " ${body} "] }, 0] }]
+      - decl: [attribute, bool, { gte: [{ call: [regex.search, "^\\[ \\[", body] }, 0] }]
+      - return: { "&&": [shape, { "||": [keyword, attribute] }] }
 
 - class:
     name: MinimalPreprocessorRule
@@ -63,4 +77,9 @@
                                   condition: { call: [body_is_type, rec.body] }
                                   then:
                                     - call: [out.push, { call: [pos_finding, unit, rec.name_pos, 318, "this macro stands for a type; use a type alias instead"] }]
+                                  else:
+                                    - if:
+                                        condition: { call: [body_is_qualifier, rec.body] }
+                                        then:
+                                          - call: [out.push, { call: [pos_finding, unit, rec.name_pos, 318, "this macro stands for qualifiers, specifiers or attributes; write them out"] }]
                   - set: [idx, { "+": [idx, 1] }]

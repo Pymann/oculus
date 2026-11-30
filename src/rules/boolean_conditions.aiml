@@ -1,0 +1,25 @@
+# OC-0103 boolean_condition (catalogue in Pymann/coding-rules).  Reads the mark
+# non_boolean_condition (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: EssentialBooleanConditionRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 103, "safety.c90-.4.1.boolean_condition", "Conditions of if and loops are essentially Boolean", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "non_boolean_condition", 103, "this condition is not Boolean; compare it explicitly, for example with != 0 or != NULL", out]

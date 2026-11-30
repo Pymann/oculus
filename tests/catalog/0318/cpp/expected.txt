@@ -1,2 +1,3 @@
 bad.cpp:1:9
 bad_type.cpp:1:9
+bad_qualifier.cpp:1:9

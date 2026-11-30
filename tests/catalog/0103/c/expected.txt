@@ -1,0 +1,3 @@
+bad.c:3:9
+bad_pointer.c:3:12
+bad_loop.c:4:12
