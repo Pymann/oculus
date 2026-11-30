@@ -152,6 +152,7 @@
 - import: "src/rules/preprocessor_use.aiml"
 - import: "src/rules/identifier_forms.aiml"
 - import: "src/rules/boolean_conditions.aiml"
+- import: "src/rules/composite_types.aiml"
 
 - class:
     name: RuleRegistry
@@ -883,6 +884,10 @@
             - call: [<.rules.push, r0074]
             - decl: [r0077, ptr<Rule>, { new: WideningCompositeCastRule }]
             - call: [<.rules.push, r0077]
+            - decl: [r0075, ptr<Rule>, { new: WideningCompositeStoreRule }]
+            - call: [<.rules.push, r0075]
+            - decl: [r0076, ptr<Rule>, { new: WiderCompositePartnerRule }]
+            - call: [<.rules.push, r0076]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

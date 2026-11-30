@@ -997,6 +997,11 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   Batch 75 mark: `widening_composite_cast` (C: an explicit cast of a composite
   expression to a wider essential type or another category, OC-0077; in a macro
   body at each use).
+  Batch 76 mark: `widening_composite_store` (C: a composite value assigned,
+  initialised, passed or returned to a wider type or another category, OC-0075).
+  Batch 77 mark: `wider_composite_partner` (C: a composite operand whose partner
+  under the usual arithmetic conversions has the same category and a wider type,
+  OC-0076).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

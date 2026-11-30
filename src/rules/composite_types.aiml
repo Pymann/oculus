@@ -1,0 +1,43 @@
+# OC-0075 no_widening_composite_assign and OC-0076 no_wider_partner_of_composite
+# (catalogue in Pymann/coding-rules).  Read the marks widening_composite_store
+# and wider_composite_partner (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: WideningCompositeStoreRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 75, "safety.c90-.8.1.no_widening_composite_assign", "A composite expression is not assigned to a wider type", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "widening_composite_store", 75, "the result of this arithmetic is computed in a narrower type or another category than the object that receives it; convert an operand first", out]
+
+- class:
+    name: WiderCompositePartnerRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 76, "safety.c90-.8.1.no_wider_partner_of_composite", "The partner of a composite operand is not of a wider type", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "wider_composite_partner", 76, "the arithmetic on one side is computed in a narrower type than the other operand and widened only afterwards; convert an operand of that arithmetic first", out]

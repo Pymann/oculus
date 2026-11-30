@@ -556,6 +556,14 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   operands do not share one category, for character or enum arithmetic, signed
   shifts and pointer operands. Open: the C++ form. Findings in the real
   projects: sqlite 68, yyjson 58, Zephyr 27, fmt and imgui 0 (C++).
+- **OC-0075** (C only so far): composite values assigned with `=`, initialised,
+  passed to a prototyped parameter or returned, to a wider type or another
+  category. Same essential type model as OC-0077. Findings: sqlite 506, yyjson 53, Zephyr 46.
+- **OC-0076** (C only so far): a composite operand of a binary arithmetic,
+  bitwise or comparison operator, a compound assignment or `?:`, whose partner
+  has the same category and a wider type. Integer constant partners are not
+  judged. A constant cast to a type counts with that type, and a constant shifted
+  by a value (`1UL << n`) with its written type. Findings: sqlite 100, Zephyr 7, yyjson 3.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

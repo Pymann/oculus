@@ -7442,7 +7442,8 @@ public:
         if (composite_value(plain)) return composite_type(plain);
         if (boolean_value(expr)) return {'b', 1};
         if (isa<CharacterLiteral>(plain)) return {'c', 8};
-        if (!plain->isValueDependent() && plain->getType()->isIntegerType()) {
+        // a constant cast to a type has the essential type of the cast
+        if (!plain->isValueDependent() && plain->getType()->isIntegerType() && !isa<ExplicitCastExpr>(plain)) {
             if (std::optional<llvm::APSInt> value = plain->getIntegerConstantExpr(context_)) {
                 const EnumDecl *ignored = nullptr;
                 if (isa<DeclRefExpr>(plain) && essential_category(plain, &ignored) == 'e') return {'e', context_.getTypeSize(plain->getType())};
@@ -7452,6 +7453,9 @@ public:
                 unsigned bits = category == 'u' ? value->getActiveBits() : value->getSignificantBits();
                 if (negative) bits = value->getSignificantBits();
                 uint64_t width = bits <= 8 ? 8 : bits <= 16 ? 16 : bits <= 32 ? 32 : 64;
+                // a constant written with a long suffix (60LL) asks for that width
+                uint64_t written = context_.getTypeSize(plain->getType());
+                if (isa<IntegerLiteral>(plain) && written > context_.getTypeSize(context_.IntTy)) width = std::max(width, written);
                 return {category, width};
             }
         }
@@ -7482,6 +7486,12 @@ public:
         }
         if (left == nullptr || right == nullptr) return {0, 0};
         std::pair<char, uint64_t> first = operand_type(left, 0);
+        // a constant shifted by a value has the width of its written type (1UL << n)
+        if (shift && constant_operand(left) && !constant_operand(right)) {
+            const EnumDecl *ignored = nullptr;
+            QualType written = left->IgnoreParenImpCasts()->getType();
+            first = {type_category(written, &ignored), context_.getTypeSize(written)};
+        }
         if (shift) {
             if (first.first == 'u') return first;
             return {0, 0};
@@ -7522,6 +7532,91 @@ public:
         SourceLocation at = used_at(cast->getLParenLoc());
         if (at.isInvalid() || !user_location(sm_, at)) return;
         add_ast_mark("widening_composite_cast", at);
+    }
+
+    // The category of a target type as written: a Boolean typedef name counts
+    // as Boolean.
+    char target_category(QualType written) const {
+        const EnumDecl *ignored = nullptr;
+        char to = type_category(written, &ignored);
+        for (QualType step = written; !step.isNull();) {
+            const auto *alias = step->getAs<TypedefType>();
+            if (alias == nullptr) break;
+            if (boolean_name(alias->getDecl()->getName())) to = 'b';
+            step = alias->getDecl()->getUnderlyingType();
+        }
+        return to;
+    }
+
+    // OC-0075: a composite value assigned, initialised, passed or returned to
+    // an object of a wider essential type or another category (C).
+    void check_composite_store(const Expr *value, QualType target, SourceLocation where) {
+        if (value == nullptr || target.isNull() || context_.getLangOpts().CPlusPlus) return;
+        const Expr *plain = value->IgnoreParenImpCasts();
+        if (plain->isTypeDependent() || !composite_value(plain)) return;
+        std::pair<char, uint64_t> from = composite_type(plain);
+        char to = target_category(target);
+        if (from.first == 0 || to == 0) return;
+        if (to == from.first && context_.getTypeSize(target) <= from.second) return;
+        SourceLocation at = used_at(where.isValid() ? where : value->IgnoreImpCasts()->getBeginLoc());
+        if (at.isInvalid() || !user_location(sm_, at)) return;
+        add_ast_mark("widening_composite_store", at);
+    }
+
+    void note_batch76(const Stmt *stmt) {
+        if (context_.getLangOpts().CPlusPlus) return;
+        if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            if (binary->getOpcode() == BO_Assign) check_composite_store(binary->getRHS(), binary->getLHS()->getType(), binary->getOperatorLoc());
+        } else if (const auto *ret = dyn_cast<ReturnStmt>(stmt)) {
+            if (ret->getRetValue() != nullptr) check_composite_store(ret->getRetValue(), ret->getRetValue()->getType(), SourceLocation());
+        } else if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+            QualType callee = call->getCallee()->getType();
+            if (const auto *pointer = callee->getAs<PointerType>()) callee = pointer->getPointeeType();
+            const auto *proto = callee->getAs<FunctionProtoType>();
+            if (proto == nullptr) return;
+            unsigned count = std::min<unsigned>(proto->getNumParams(), call->getNumArgs());
+            for (unsigned index = 0; index < count; ++index) check_composite_store(call->getArg(index), proto->getParamType(index), SourceLocation());
+        } else if (const auto *group = dyn_cast<DeclStmt>(stmt)) {
+            for (const Decl *decl : group->decls()) {
+                const auto *var = dyn_cast<VarDecl>(decl);
+                if (var != nullptr && var->getInit() != nullptr) check_composite_store(var->getInit(), var->getType(), var->getLocation());
+            }
+        }
+    }
+
+    // OC-0076: a composite operand of an operator with the usual arithmetic
+    // conversions whose partner has the same category and a wider type (C).
+    // Integer constant partners are not judged.
+    void check_composite_partner(const Expr *composite, const Expr *partner, SourceLocation where) {
+        const Expr *plain = composite->IgnoreParenImpCasts();
+        if (plain->isTypeDependent() || !composite_value(plain) || constant_operand(partner)) return;
+        std::pair<char, uint64_t> from = composite_type(plain);
+        if (from.first == 0) return;
+        std::pair<char, uint64_t> other = operand_type(partner, 0);
+        if (other.first != from.first || other.second <= from.second) return;
+        (void)where;
+        SourceLocation at = used_at(composite->IgnoreImpCasts()->getBeginLoc());
+        if (at.isInvalid() || !user_location(sm_, at)) return;
+        add_ast_mark("wider_composite_partner", at);
+    }
+
+    void note_batch77(const Stmt *stmt) {
+        if (context_.getLangOpts().CPlusPlus) return;
+        if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            BinaryOperatorKind kind = binary->getOpcode();
+            if (kind == BO_Shl || kind == BO_Shr || kind == BO_ShlAssign || kind == BO_ShrAssign || kind == BO_Assign) return;
+            if (binary->isLogicalOp() || kind == BO_Comma || binary->getType()->isPointerType()) return;
+            if (binary->getLHS()->getType()->isPointerType() || binary->getRHS()->getType()->isPointerType()) return;
+            if (binary->isCompoundAssignmentOp()) {
+                check_composite_partner(binary->getRHS(), binary->getLHS(), binary->getOperatorLoc());
+                return;
+            }
+            check_composite_partner(binary->getLHS(), binary->getRHS(), binary->getOperatorLoc());
+            check_composite_partner(binary->getRHS(), binary->getLHS(), binary->getOperatorLoc());
+        } else if (const auto *choice = dyn_cast<ConditionalOperator>(stmt)) {
+            check_composite_partner(choice->getTrueExpr(), choice->getFalseExpr(), choice->getColonLoc());
+            check_composite_partner(choice->getFalseExpr(), choice->getTrueExpr(), choice->getColonLoc());
+        }
     }
 
     char type_category(QualType type, const EnumDecl **which) const {
@@ -9896,6 +9991,8 @@ public:
         note_batch72(stmt);
         note_batch74(stmt);
         note_batch75(stmt);
+        note_batch76(stmt);
+        note_batch77(stmt);
         if (rec.function_uid < 0 || rec.function_uid >= static_cast<int>(decls.size()) || !decls[rec.function_uid].origin.instantiated) note_batch73(stmt);
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
