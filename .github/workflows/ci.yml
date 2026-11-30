@@ -23,7 +23,8 @@ concurrency:
 env:
   # The aiml v2 line (Pymann/aiml masterv2) that Oculus is built with.  Its CI puts
   # every build into Kontor as generic/aiml/<commit>/aiml-x86_64-linux.tar.gz.
-  AIML_PINNED_REF: 9658e822278e32cb407029729907f24ff4b758db
+  # b674f35 is the release v2.0.0.3.
+  AIML_PINNED_REF: b674f359291dc7bd057dac1e164798621f72c201
 
 jobs:
   build:
