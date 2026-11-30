@@ -1,5 +1,6 @@
-# OC-0072 no_narrowing_assignment (catalogue in Pymann/coding-rules).  Reads the
-# mark narrowing_store (doc/ir.md).
+# OC-0072 no_narrowing_assignment, OC-0071 char_arithmetic and OC-0070
+# operand_essential_type (catalogue in Pymann/coding-rules).  Reads the marks
+# narrowing_store, character_arithmetic and unfitting_operand (doc/ir.md).
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -23,3 +24,37 @@
           return: void
           body:
             - call: [mark_findings, unit, "narrowing_store", 72, "this value is stored into a narrower type or another category (Boolean, character, signed, unsigned, enum, floating); convert it explicitly", out]
+
+- class:
+    name: CharacterArithmeticRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 71, "safety.c90-.8.1.char_arithmetic", "Character values take part only in the additions and subtractions that make sense for characters", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "character_arithmetic", 71, "this character value takes part in arithmetic that does not make sense for characters; use a numeric type", out]
+
+- class:
+    name: OperandEssentialTypeRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 70, "safety.c90-.8.1.operand_essential_type", "Operators get operands of a fitting essential type", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "unfitting_operand", 70, "this operand's kind of value does not fit the operator (Boolean or enum in arithmetic, a non-unsigned value in bit operations or shifts, unary minus on unsigned)", out]

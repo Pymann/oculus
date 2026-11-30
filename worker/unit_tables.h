@@ -7769,6 +7769,95 @@ public:
         add_ast_mark("mixed_category_operands", at);
     }
 
+    void mark_operand(const char *mark, const Expr *operand) {
+        SourceLocation at = used_at(operand->IgnoreImpCasts()->getBeginLoc());
+        if (at.isInvalid() || !user_location(sm_, at)) return;
+        add_ast_mark(mark, at);
+    }
+
+    bool fixed_operands(const Expr *left, const Expr *right) const {
+        if (left->isTypeDependent() || left->isValueDependent()) return false;
+        return right == nullptr || !(right->isTypeDependent() || right->isValueDependent());
+    }
+
+    // OC-0071: character values only in char + int, int + char, char - char
+    // and char - int.
+    void note_batch80(const Stmt *stmt) {
+        const EnumDecl *ignored = nullptr;
+        if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
+            if ((unary->getOpcode() == UO_Minus || unary->getOpcode() == UO_Plus) && fixed_operands(unary->getSubExpr(), nullptr) &&
+                operand_category(unary->getSubExpr(), &ignored) == 'c')
+                mark_operand("character_arithmetic", unary);
+            return;
+        }
+        const auto *binary = dyn_cast<BinaryOperator>(stmt);
+        if (binary == nullptr) return;
+        BinaryOperatorKind kind = binary->getOpcode();
+        if (binary->isCompoundAssignmentOp()) kind = BinaryOperator::getOpForCompoundAssignment(kind);
+        bool arithmetic = kind == BO_Add || kind == BO_Sub || kind == BO_Mul || kind == BO_Div || kind == BO_Rem;
+        if (!arithmetic || !fixed_operands(binary->getLHS(), binary->getRHS())) return;
+        if (binary->getLHS()->getType()->isPointerType() || binary->getRHS()->getType()->isPointerType()) return;
+        char first = operand_category(binary->getLHS(), &ignored);
+        char second = operand_category(binary->getRHS(), &ignored);
+        if (first != 'c' && second != 'c') return;
+        bool number_first = first == 's' || first == 'u';
+        bool number_second = second == 's' || second == 'u';
+        bool allowed = false;
+        if (kind == BO_Add) allowed = (first == 'c' && number_second) || (number_first && second == 'c');
+        if (kind == BO_Sub) allowed = first == 'c' && (second == 'c' || number_second);
+        if (allowed || first == 0 || second == 0) return;
+        mark_operand("character_arithmetic", first == 'c' ? binary->getLHS() : binary->getRHS());
+    }
+
+    // OC-0070: operands whose essential type category does not fit the
+    // operator (the logical operators and conditions are OC-0103).
+    bool signed_constant_fits(const Expr *operand) const {
+        if (!constant_operand(operand)) return false;
+        std::optional<llvm::APSInt> value = operand->IgnoreParenImpCasts()->getIntegerConstantExpr(context_);
+        return value.has_value() && !(value->isSigned() && value->isNegative());
+    }
+
+    void check_operand_fit(const Expr *operand, BinaryOperatorKind kind, bool right) {
+        const EnumDecl *ignored = nullptr;
+        char category = operand_category(operand, &ignored);
+        if (category == 0) return;
+        bool shift = kind == BO_Shl || kind == BO_Shr;
+        bool bitwise = kind == BO_And || kind == BO_Or || kind == BO_Xor;
+        bool bad = false;
+        if (shift || bitwise) {
+            bad = category != 'u';
+            if (bad && category == 's' && bitwise && signed_constant_fits(operand)) bad = false;
+            if (bad && category == 's' && shift && right && signed_constant_fits(operand)) bad = false;
+        } else {
+            bad = category == 'b' || category == 'e';
+        }
+        if (bad) mark_operand("unfitting_operand", operand);
+    }
+
+    void note_batch81(const Stmt *stmt) {
+        const EnumDecl *ignored = nullptr;
+        if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
+            UnaryOperatorKind kind = unary->getOpcode();
+            if ((kind != UO_Minus && kind != UO_Not) || !fixed_operands(unary->getSubExpr(), nullptr)) return;
+            if (unary->getSubExpr()->getType()->isPointerType()) return;
+            char category = operand_category(unary->getSubExpr(), &ignored);
+            bool bad = kind == UO_Minus ? (category == 'b' || category == 'e' || category == 'u') : (category != 0 && category != 'u');
+            if (bad) mark_operand("unfitting_operand", unary);
+            return;
+        }
+        const auto *binary = dyn_cast<BinaryOperator>(stmt);
+        if (binary == nullptr || !fixed_operands(binary->getLHS(), binary->getRHS())) return;
+        BinaryOperatorKind kind = binary->getOpcode();
+        if (binary->isCompoundAssignmentOp()) kind = BinaryOperator::getOpForCompoundAssignment(kind);
+        bool fitted = kind == BO_Add || kind == BO_Sub || kind == BO_Mul || kind == BO_Div || kind == BO_Rem ||
+                      kind == BO_And || kind == BO_Or || kind == BO_Xor || kind == BO_Shl || kind == BO_Shr;
+        if (!fitted) return;
+        if (binary->getLHS()->getType()->isPointerType() || binary->getRHS()->getType()->isPointerType()) return;
+        if (!binary->getLHS()->getType()->isArithmeticType() || !binary->getRHS()->getType()->isArithmeticType()) return;
+        check_operand_fit(binary->getLHS(), kind, false);
+        check_operand_fit(binary->getRHS(), kind, true);
+    }
+
     char type_category(QualType type, const EnumDecl **which) const {
         if (type.isNull()) return 0;
         QualType canonical = type.getCanonicalType();
@@ -10144,7 +10233,11 @@ public:
         note_batch76(stmt);
         note_batch77(stmt);
         note_batch78(stmt);
-        if (rec.function_uid < 0 || rec.function_uid >= static_cast<int>(decls.size()) || !decls[rec.function_uid].origin.instantiated) note_batch73(stmt);
+        if (rec.function_uid < 0 || rec.function_uid >= static_cast<int>(decls.size()) || !decls[rec.function_uid].origin.instantiated) {
+            note_batch73(stmt);
+            note_batch80(stmt);
+            note_batch81(stmt);
+        }
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
             if (std_class(make->getType(), "thread") || std_class(make->getType(), "jthread")) creates_threads_ = true;

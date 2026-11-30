@@ -580,6 +580,16 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   a Boolean spelled by a macro on the receiving object counts as Boolean. Not yet:
   elements of braced initialisers and compound assignments. Findings: sqlite 2126,
   yyjson 366, Zephyr 261.
+- **OC-0071** (C and C++): `*`, `/`, `%`, unary `-`/`+` with a plain `char`
+  operand, `char + char`, `int - char` and characters mixed with Boolean, enum or
+  floating operands. Whether the result of `char + int` is used as a character is
+  not checked (never reported). Findings: yyjson 9, sqlite 6, fmt 4.
+- **OC-0070** (C and C++): Boolean or named-enum operands of `+ - * / %` (also
+  compound), unary minus on unsigned, operands of `& | ^ ~ << >>` that are not
+  unsigned (non-negative signed constants allowed for `& | ^` and as the right
+  operand of a shift, not as the left one: `1 << n`, `15 << 8` are reported). The
+  logical operators and conditions are OC-0103. Findings: imgui 5937 (int flag
+  typedefs with enum constants), sqlite 1148, yyjson 549, fmt 200, Zephyr 109.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes
