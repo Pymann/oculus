@@ -147,6 +147,7 @@
 - import: "src/rules/copy_and_lookup.aiml"
 - import: "src/rules/numeric_types.aiml"
 - import: "src/rules/macro_arguments.aiml"
+- import: "src/rules/function_effects.aiml"
 
 - class:
     name: RuleRegistry
@@ -856,6 +857,8 @@
             - call: [<.rules.push, r0048]
             - decl: [r0467, ptr<Rule>, { new: UnsafeMacroArgumentRule }]
             - call: [<.rules.push, r0467]
+            - decl: [r0236, ptr<Rule>, { new: VoidFunctionEffectRule }]
+            - call: [<.rules.push, r0236]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

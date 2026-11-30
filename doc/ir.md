@@ -978,6 +978,8 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   Batch 66 mark: `unsafe_macro_argument` (a side effect written in the
   argument of a function-like macro that evaluates it more than once or not
   at all).
+  Batch 67 mark: `void_without_effect` (C++: a void function whose non-empty
+  body is known to change nothing outside itself).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

@@ -469,6 +469,12 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   only stringified or pasted do not count as dropped. Findings in the real
   projects: yyjson 2 (`repeat16`), fmt 20 (`EXPECT_PRINTF`), sqlite 44
   (`VVA_ONLY`, `TESTONLY`, `assert` without NDEBUG checks), imgui 0, Zephyr 4.
+- **OC-0236** (C++): reported only when the body is known to do nothing; a
+  call through a pointer, a member or operator call, a function without a
+  visible body that is not known to be pure, statics, lambdas and `try` count
+  as effects. Empty bodies, virtual functions, operator functions and bodies
+  with code the preprocessor skips are not reported. Findings in the real
+  projects: none.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

@@ -865,6 +865,7 @@ public:
         note_batch63_decl(decl);
         note_batch64_decl(decl);
         note_batch65_decl(decl);
+        note_batch67_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -7260,6 +7261,97 @@ public:
             effect_copies_[{where.getRawEncoding(), sm_.getExpansionLoc(stmt->getBeginLoc()).getRawEncoding()}].insert(stmt);
             return;
         }
+    }
+
+    // Batch 67: void functions without an effect visible to the caller
+    // (OC-0236). Unlike body_effect, everything that cannot be judged
+    // counts as an effect here, so that only bodies known to do nothing are
+    // reported.
+    std::map<const FunctionDecl *, bool> effect_memo_;
+
+    bool callee_effect(const FunctionDecl *callee, int depth) {
+        if (callee == nullptr) return true;
+        callee = callee->getCanonicalDecl();
+        if (callee->hasAttr<PureAttr>() || callee->hasAttr<ConstAttr>()) return false;
+        if (callee->isNoReturn()) return true;
+        if (unsigned builtin = callee->getBuiltinID()) return !(context_.BuiltinInfo.isPure(builtin) || context_.BuiltinInfo.isConst(builtin));
+        const FunctionDecl *definition = nullptr;
+        if (!callee->hasBody(definition) || definition == nullptr) {
+            return !(callee->getIdentifier() != nullptr && library_pure(callee->getName()) &&
+                     (callee->isExternC() || callee->isInStdNamespace() || !context_.getLangOpts().CPlusPlus));
+        }
+        if (depth > 6) return true;
+        auto memo = effect_memo_.find(callee);
+        if (memo != effect_memo_.end()) return memo->second;
+        effect_memo_[callee] = true;  // a recursive call: assume an effect
+        bool effect = any_effect(definition->getBody(), definition, depth + 1);
+        effect_memo_[callee] = effect;
+        return effect;
+    }
+
+    bool any_effect(const Stmt *stmt, const FunctionDecl *owner, int depth) {
+        if (stmt == nullptr) return false;
+        if (isa<AsmStmt>(stmt) || isa<CXXDeleteExpr>(stmt) || isa<CXXThrowExpr>(stmt) || isa<CXXNewExpr>(stmt) || isa<GotoStmt>(stmt) ||
+            isa<IndirectGotoStmt>(stmt) || isa<CXXTryStmt>(stmt) || isa<LambdaExpr>(stmt) || isa<StmtExpr>(stmt)) return true;
+        if (const auto *expr = dyn_cast<Expr>(stmt)) {
+            if (expr->isValueDependent() || expr->isTypeDependent()) return true;
+        }
+        if (const auto *decl_stmt = dyn_cast<DeclStmt>(stmt)) {
+            for (const Decl *decl : decl_stmt->decls()) {
+                const auto *var = dyn_cast<VarDecl>(decl);
+                if (var == nullptr || !var->hasLocalStorage() || var->getType()->isReferenceType()) return true;  // statics, local types
+            }
+        }
+        if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            if (binary->isAssignmentOp() && !own_object(binary->getLHS(), owner)) return true;
+        }
+        if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
+            if (unary->isIncrementDecrementOp() && !own_object(unary->getSubExpr(), owner)) return true;
+        }
+        if (const auto *cast = dyn_cast<ImplicitCastExpr>(stmt)) {
+            if (cast->getCastKind() == CK_LValueToRValue && cast->getSubExpr()->getType().isVolatileQualified()) return true;
+        }
+        if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+            if (isa<CXXMemberCallExpr>(call) || isa<CXXOperatorCallExpr>(call)) return true;  // objects: not judged
+            if (callee_effect(call->getDirectCallee(), depth)) return true;
+        }
+        if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
+            if (!make->getConstructor()->isTrivial()) return true;
+        }
+        for (const Stmt *child : stmt->children()) {
+            if (any_effect(child, owner, depth)) return true;
+        }
+        return false;
+    }
+
+    void note_batch67_decl(const Decl *decl) {
+        const auto *function = dyn_cast<FunctionDecl>(decl);
+        if (function == nullptr || !function->doesThisDeclarationHaveABody() || !function->getReturnType()->isVoidType()) return;
+        if (isa<CXXConstructorDecl>(function) || isa<CXXDestructorDecl>(function) || function->isDefaulted() || function->isDeleted() ||
+            function->isTemplated() || function->isTemplateInstantiation() || inside_instantiation(function) || function->isImplicit()) return;
+        if (const auto *method = dyn_cast<CXXMethodDecl>(function)) {
+            if (method->isVirtual() || method->getParent()->isLambda()) return;  // default implementations of an interface
+        }
+        if (function->getLocation().isMacroID() || !user_location(sm_, function->getLocation())) return;
+        if (function->isOverloadedOperator()) return;  // placement delete and the like are required by the language
+        // an empty body (perhaps only `(void)x`) is a default implementation
+        // or a stub on purpose, also without virtual (handlers called through
+        // templates, default callbacks)
+        bool empty = true;
+        if (const auto *block = dyn_cast<CompoundStmt>(function->getBody())) {
+            for (const Stmt *item : block->body()) {
+                const Stmt *plain = item;
+                if (const auto *expr = dyn_cast<Expr>(item)) plain = expr->IgnoreParens();
+                const auto *cast = dyn_cast<ExplicitCastExpr>(plain);
+                bool discard = cast != nullptr && cast->getType()->isVoidType();
+                if (!isa<NullStmt>(item) && !discard) empty = false;
+            }
+        }
+        if (empty) return;
+        // code the preprocessor skips in the body may be the effect of
+        // another configuration
+        if (skips_inside(function->getBody()->getSourceRange())) return;
+        if (!any_effect(function->getBody(), function, 0)) add_ast_mark("void_without_effect", function->getLocation());
     }
 
     void note_batch56_decl(const Decl *decl) {
