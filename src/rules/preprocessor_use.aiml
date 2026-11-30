@@ -1,0 +1,66 @@
+# OC-0318 minimal_preprocessor (catalogue in Pymann/coding-rules), C++.  Read
+# from RuleInformation: the #define records of the user's files with their body
+# as tokens separated by one space.  Reported are object-like macros whose body
+# is code (statement keywords, braces or semicolons) or a type made of type
+# keywords.  Bodies with string or character literals are not looked at.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+
+# The body holds statements: a statement keyword, a brace or a semicolon.
+- def:
+    name: body_is_code
+    args: [[body, string]]
+    return: bool
+    body:
+      - return: { gte: [{ call: [regex.search, "[ ](;|[{]|[}]|for|while|do|if|else|switch|case|default|return|break|continue|goto|try|catch)[ ]", " ${body} "] }, 0] }
+
+# The body is a type: only type keywords, names, `::`, `*` and `&`, with at
+# least one built-in type keyword.
+- def:
+    name: body_is_type
+    args: [[body, string]]
+    return: bool
+    body:
+      - decl: [shape, bool, { eq: [{ call: [regex.search, "^([A-Za-z_][A-Za-z0-9_]*|::|\\*|&)( ([A-Za-z_][A-Za-z0-9_]*|::|\\*|&))*$", body] }, 0] }]
+      - decl: [keyword, bool, { gte: [{ call: [regex.search, "[ ](void|char|short|int|long|float|double|signed|unsigned|bool|wchar_t|char8_t|char16_t|char32_t)[ ]", " ${body} "] }, 0] }]
+      - return: { "&&": [shape, keyword] }
+
+- class:
+    name: MinimalPreprocessorRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 318, "style.cpp98-.12.2.minimal_preprocessor", "The preprocessor is used only for inclusion, include guards and a few permitted macro kinds", "warn", "c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - decl: [info, RuleInformation, unit.info]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, info.macros.len] }
+                body:
+                  - decl: [rec, ref<IrMacro>, { at: [info.macros, idx] }]
+                  - decl: [plain, bool, { "&&": [{ eq: [{ call: [regex.search, "^define$", rec.kind] }, 0] }, { eq: [rec.function_like, false] }] }]
+                  - decl: [literal_free, bool, { "&&": [{ gt: [rec.name_pos.line, 0] }, { lt: [{ call: [regex.search, "[\"']", rec.body] }, 0] }] }]
+                  - if:
+                      condition: { "&&": [plain, literal_free] }
+                      then:
+                        - if:
+                            condition: { call: [body_is_code, rec.body] }
+                            then:
+                              - call: [out.push, { call: [pos_finding, unit, rec.name_pos, 318, "this macro stands for code; write the code out or use a function"] }]
+                            else:
+                              - if:
+                                  condition: { call: [body_is_type, rec.body] }
+                                  then:
+                                    - call: [out.push, { call: [pos_finding, unit, rec.name_pos, 318, "this macro stands for a type; use a type alias instead"] }]
+                  - set: [idx, { "+": [idx, 1] }]

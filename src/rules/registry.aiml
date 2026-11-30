@@ -149,6 +149,7 @@
 - import: "src/rules/macro_arguments.aiml"
 - import: "src/rules/function_effects.aiml"
 - import: "src/rules/emergent_features.aiml"
+- import: "src/rules/preprocessor_use.aiml"
 
 - class:
     name: RuleRegistry
@@ -870,6 +871,8 @@
             - call: [<.rules.push, r0356]
             - decl: [r0449, ptr<Rule>, { new: SufficientAllocationRule }]
             - call: [<.rules.push, r0449]
+            - decl: [r0318, ptr<Rule>, { new: MinimalPreprocessorRule }]
+            - call: [<.rules.push, r0318]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

@@ -506,6 +506,15 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   smaller than the complete type of the pointer the result is converted to (not
   void or character pointers). Open: sizes that are not constant, and the
   wrapping `count * size` multiplication, which needs value ranges.
+- **OC-0318** (C++): object-like macros whose body is code (a statement
+  keyword, a brace or a semicolon) or a type made only of type keywords, names,
+  `::`, `*` and `&` with at least one built-in type keyword. Not reported yet,
+  to be decided at the review of levels: macros that stand for a qualifier or
+  specifier only (`const`, `inline`, `constexpr`, attributes), which the rule
+  text names but which are the usual portability switches; constants that could
+  be `constexpr`; bodies with string or character literals. Function-like macros
+  are left to OC-0316. Findings in the real projects: fmt 4 (`try`, namespace
+  openers and closers, a `switch` blocker), imgui 4 (type macros).
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes
