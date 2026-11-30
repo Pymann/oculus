@@ -980,6 +980,8 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   at all).
   Batch 67 mark: `void_without_effect` (C++: a void function whose non-empty
   body is known to change nothing outside itself).
+  Batch 68 mark: `external_without_header` (C++: a definition of the main
+  file with external linkage that no other file declares).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

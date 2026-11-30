@@ -859,6 +859,8 @@
             - call: [<.rules.push, r0467]
             - decl: [r0236, ptr<Rule>, { new: VoidFunctionEffectRule }]
             - call: [<.rules.push, r0236]
+            - decl: [r0247, ptr<Rule>, { new: ExternalInHeaderRule }]
+            - call: [<.rules.push, r0247]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

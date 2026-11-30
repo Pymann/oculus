@@ -475,6 +475,13 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   as effects. Empty bodies, virtual functions, operator functions and bodies
   with code the preprocessor skips are not reported. Findings in the real
   projects: none.
+- **OC-0247** (C++): definitions in the main file at namespace scope with
+  external linkage whose declarations are all in the main file. Not reported:
+  `main`, inline and `constexpr` functions, methods, operators, templates, and
+  entities reached by the linker or the runtime (`used`, `constructor`,
+  `destructor`, `weak`, `alias`, `section`). ADL hooks such as `format_as` for
+  a type of the same file are reported. Findings in the real projects: fmt 74
+  (test files), imgui 2.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

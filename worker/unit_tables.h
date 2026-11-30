@@ -866,6 +866,7 @@ public:
         note_batch64_decl(decl);
         note_batch65_decl(decl);
         note_batch67_decl(decl);
+        note_batch68_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -7352,6 +7353,33 @@ public:
         // another configuration
         if (skips_inside(function->getBody()->getSourceRange())) return;
         if (!any_effect(function->getBody(), function, 0)) add_ast_mark("void_without_effect", function->getLocation());
+    }
+
+    // Batch 68: external definitions of the main file that no header
+    // declares (OC-0247).
+    void note_batch68_decl(const Decl *decl) {
+        const auto *named = dyn_cast<DeclaratorDecl>(decl);
+        if (named == nullptr || decl->isImplicit() || !named->isExternallyVisible() || inside_instantiation(decl) || decl->isTemplated()) return;
+        if (!decl->getDeclContext()->getRedeclContext()->isFileContext()) return;
+        SourceLocation at = sm_.getExpansionLoc(named->getLocation());
+        if (!sm_.isInMainFile(at) || !user_location(sm_, at)) return;
+        if (decl->hasAttr<UsedAttr>() || decl->hasAttr<ConstructorAttr>() || decl->hasAttr<DestructorAttr>() || decl->hasAttr<WeakAttr>() ||
+            decl->hasAttr<SectionAttr>() || decl->hasAttr<AliasAttr>()) return;  // reached by the linker or the runtime, not by callers
+        if (const auto *function = dyn_cast<FunctionDecl>(decl)) {
+            if (!function->isThisDeclarationADefinition() || function->isMain() || function->isInlined() || function->isInlineSpecified() ||
+                function->isOverloadedOperator() || function->isTemplateInstantiation() || isa<CXXMethodDecl>(function) ||
+                function->getTemplateSpecializationKind() != TSK_Undeclared || function->isConstexpr()) return;
+        } else if (const auto *variable = dyn_cast<VarDecl>(decl)) {
+            if (variable->isThisDeclarationADefinition() == VarDecl::DeclarationOnly || !variable->hasGlobalStorage() || variable->isStaticLocal() ||
+                variable->isInline() || variable->isConstexpr() || isa<VarTemplateSpecializationDecl>(variable)) return;
+            if (variable->getDefinition() != variable) return;
+        } else {
+            return;
+        }
+        for (const Decl *other : decl->redecls()) {
+            if (!sm_.isInMainFile(sm_.getExpansionLoc(other->getLocation()))) return;  // a header declares it
+        }
+        add_ast_mark("external_without_header", named->getLocation());
     }
 
     void note_batch56_decl(const Decl *decl) {
