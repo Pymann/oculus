@@ -515,6 +515,14 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   be `constexpr`; bodies with string or character literals. Function-like macros
   are left to OC-0316. Findings in the real projects: fmt 4 (`try`, namespace
   openers and closers, a `switch` blocker), imgui 4 (type macros).
+- **OC-0327** (C++): names starting with `_` and an upper-case letter or
+  holding `__`, names with characters outside the basic source set, and
+  functions and methods named in upper case only (not `extern "C"`), at every
+  declaration. Open: upper-case variables and members that are not constants
+  (the IR does not carry constness yet), and configurable naming patterns per
+  kind of entity. Findings in the real projects: imgui 181 (165 reserved forms
+  such as `_TexData` and `stbtt__edge`, 16 upper-case functions), fmt 2 (gtest
+  `RUN_ALL_TESTS`).
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

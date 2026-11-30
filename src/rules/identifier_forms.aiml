@@ -1,0 +1,57 @@
+# OC-0327 identifier_form (catalogue in Pymann/coding-rules), C++.  Read from
+# RuleInformation: the names of the user's declarations.  Reported: names that
+# start with `_` and an upper-case letter or hold `__`, names with characters
+# outside the basic source set, and functions named in upper case only (not
+# `extern "C"`).  Upper-case variables need their constness, which the IR does
+# not carry yet; per-kind naming patterns are not configurable yet.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+
+# The message for a name of a form that is not permitted, empty when it is.
+- def:
+    name: identifier_problem
+    args: [[rec, ref<IrDecl>]]
+    return: string
+    body:
+      - if: { condition: { neq: [{ call: [regex.search, "^(Var|Function|CXXMethod|Field|Record|CXXRecord|Enum|EnumConstant|Typedef|TypeAlias|Label|ParmVar|Namespace)$", rec.kind] }, 0] }, then: [{ return: "" }] }
+      - if: { condition: { "||": [{ eq: [rec.name.len, 0] }, { gte: [{ call: [regex.search, "(^|,)(pasted|macro_body)_name(,|$)", rec.shape] }, 0] }] }, then: [{ return: "" }] }
+      - if: { condition: { "||": [{ eq: [{ call: [regex.search, "^_[A-Z]", rec.name] }, 0] }, { gte: [{ call: [regex.search, "__", rec.name] }, 0] }] }, then: [{ return: "has a reserved form (a leading underscore and an upper-case letter, or a double underscore)" }] }
+      - if: { condition: { gte: [{ call: [regex.search, "[^ -~]", rec.name] }, 0] }, then: [{ return: "uses characters outside the basic source character set" }] }
+      - decl: [function, bool, { eq: [{ call: [regex.search, "^(Function|CXXMethod)$", rec.kind] }, 0] }]
+      - decl: [upper, bool, { eq: [{ call: [regex.search, "^[A-Z][A-Z0-9_]+$", rec.name] }, 0] }]
+      - if: { condition: { "&&": [function, upper, { eq: [rec.in_extern_c, false] }] }, then: [{ return: "is written in upper case only, which is kept for macros and constants" }] }
+      - return: ""
+
+- class:
+    name: IdentifierFormRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 327, "style.cpp17-.5.1.identifier_form", "User-defined identifiers have a permitted form", "warn", "c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - decl: [info, RuleInformation, unit.info]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, info.decls.len] }
+                body:
+                  - decl: [rec, ref<IrDecl>, { at: [info.decls, idx] }]
+                  - if:
+                      condition: { call: [user_decl, rec] }
+                      then:
+                        - decl: [problem, string, { call: [identifier_problem, rec] }]
+                        - if:
+                            condition: { gt: [problem.len, 0] }
+                            then:
+                              - call: [out.push, { call: [pos_finding, unit, rec.name_pos, 327, "'${rec.name}' ${problem}"] }]
+                  - set: [idx, { "+": [idx, 1] }]
