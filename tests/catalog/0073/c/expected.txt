@@ -1,0 +1,6 @@
+bad.c:3:12
+bad_mixed.c:10:5
+bad_mixed.c:11:16
+bad_mixed.c:12:16
+bad_mixed.c:13:16
+bad_mixed.c:14:12

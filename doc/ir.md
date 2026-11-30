@@ -1002,6 +1002,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   Batch 77 mark: `wider_composite_partner` (C: a composite operand whose partner
   under the usual arithmetic conversions has the same category and a wider type,
   OC-0076).
+  Batch 78 mark: `mixed_category_operands` (C: the operands of an operator with
+  the usual arithmetic conversions, a compound assignment or `?:` belong to
+  different essential type categories, OC-0073).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

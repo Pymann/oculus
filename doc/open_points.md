@@ -564,6 +564,14 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   has the same category and a wider type. Integer constant partners are not
   judged. A constant cast to a type counts with that type, and a constant shifted
   by a value (`1UL << n`) with its written type. Findings: sqlite 100, Zephyr 7, yyjson 3.
+- **OC-0073** (C only so far): operands of `+ - * / %`, `& | ^`, the comparisons,
+  the compound assignments of these and the second and third operands of `?:` with
+  different essential type categories (two enums count as different unless they
+  are the same enum). Not reported: a non-negative integer constant with an
+  unsigned operand, `char + int`, `int + char`, `char - int`, pointer operands and
+  composite operands without an essential type. `n * sizeof(T)` with a signed `n`
+  is reported. `__builtin_expect` counts with its type `long` here. Findings: sqlite 1347,
+  yyjson 361, Zephyr 123, fmt and imgui 0 (C++).
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes
