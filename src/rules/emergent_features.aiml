@@ -1,0 +1,37 @@
+# OC-0178 no_emergent_features (catalogue in Pymann/coding-rules).  Marks
+# (doc/ir.md): emergent_feature (thread storage, and for C23 constexpr objects,
+# typeof and _BitInt); the #include records give threads.h and stdatomic.h.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: EmergentFeatureRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 178, "safety.c90-.1.3.no_emergent_features", "Language features too new to be well understood are not used", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "emergent_feature", 178, "this language feature is too new to be well supported by compilers and tools; do without it", out]
+            - decl: [info, RuleInformation, unit.info]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, info.macros.len] }
+                body:
+                  - decl: [rec, ref<IrMacro>, { at: [info.macros, idx] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^include$", rec.kind] }, 0] }, { eq: [{ call: [regex.search, "^(threads\\.h|stdatomic\\.h)$", rec.name] }, 0] }] }
+                      then:
+                        - call: [out.push, { call: [pos_finding, unit, rec.pos, 178, "this header is too new to be well supported by compilers and tools; do without it"] }]
+                  - set: [idx, { "+": [idx, 1] }]

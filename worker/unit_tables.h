@@ -868,6 +868,8 @@ public:
         note_batch67_decl(decl);
         note_batch68_decl(decl);
         note_batch69_decl(decl);
+        note_batch70_decl(decl);
+        note_batch71_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -7451,6 +7453,107 @@ public:
         }
     }
 
+    // OC-0178: thread storage (not GNU __thread) and, for C23, constexpr
+    // objects, typeof and _BitInt in C.
+    void note_batch70_decl(const Decl *decl) {
+        const auto *var = dyn_cast<VarDecl>(decl);
+        if (var == nullptr || context_.getLangOpts().CPlusPlus || var->isImplicit()) return;
+        SourceLocation at = sm_.getExpansionLoc(var->getBeginLoc());
+        if (!user_location(sm_, at)) return;
+        bool thread = var->getTSCSpec() == TSCS__Thread_local || var->getTSCSpec() == TSCS_thread_local;
+        if (thread || (context_.getLangOpts().C23 && var->isConstexpr())) add_ast_mark("emergent_feature", at);
+    }
+
+    void note_batch70_type(TypeLoc loc) {
+        if (context_.getLangOpts().CPlusPlus || !context_.getLangOpts().C23 || loc.isNull()) return;
+        SourceLocation begin = loc.getBeginLoc();
+        if (begin.isInvalid() || sm_.isInSystemHeader(sm_.getSpellingLoc(begin))) return;
+        SourceLocation at = sm_.getExpansionLoc(begin);
+        if (!user_location(sm_, at)) return;
+        if (loc.getAs<TypeOfExprTypeLoc>() || loc.getAs<TypeOfTypeLoc>()) {
+            bool bad = false;
+            llvm::SmallString<16> buffer;
+            std::string word = Lexer::getSpelling(sm_.getSpellingLoc(begin), buffer, sm_, context_.getLangOpts(), &bad).str();
+            // __typeof__ and __typeof are the GNU spellings, an extension
+            if (bad || (word != "typeof" && word != "typeof_unqual")) return;
+        }
+        add_ast_mark("emergent_feature", at);
+    }
+
+    // OC-0356: a member that has no default value of its own (a scalar, an
+    // array of scalars, or a trivial aggregate).
+    static bool needs_value(QualType type) {
+        if (type.isNull() || type->isDependentType() || type->isReferenceType()) return false;
+        QualType base = type.getCanonicalType();
+        while (const ArrayType *array = base->getAsArrayTypeUnsafe()) base = array->getElementType().getCanonicalType();
+        if (base->isScalarType()) return true;
+        const CXXRecordDecl *record = base->getAsCXXRecordDecl();
+        return record != nullptr && record->hasDefinition() && record->hasTrivialDefaultConstructor() && !record->isEmpty() &&
+               !record->isUnion();
+    }
+
+    // Walks a constructor body or initialiser: members it names count as set;
+    // `this` used in any other way, member function calls and calls that are
+    // not resolved yet make every member count as set.
+    void touched_members(const Stmt *stmt, std::set<const FieldDecl *> &touched, bool &all) const {
+        if (stmt == nullptr || all) return;
+        if (const auto *member = dyn_cast<MemberExpr>(stmt)) {
+            const Expr *base = member->getBase()->IgnoreParenImpCasts();
+            if (isa<CXXThisExpr>(base)) {
+                if (const auto *field = dyn_cast<FieldDecl>(member->getMemberDecl())) {
+                    touched.insert(field->getCanonicalDecl());
+                    return;
+                }
+                if (!isa<VarDecl>(member->getMemberDecl()) && !isa<EnumConstantDecl>(member->getMemberDecl())) {
+                    all = true;
+                    return;
+                }
+            }
+        }
+        if (isa<CXXThisExpr>(stmt) || isa<CXXDependentScopeMemberExpr>(stmt) || isa<UnresolvedMemberExpr>(stmt) ||
+            isa<UnresolvedLookupExpr>(stmt) || isa<CXXUnresolvedConstructExpr>(stmt)) {
+            all = true;
+            return;
+        }
+        if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+            if (call->getDirectCallee() == nullptr && call->getCallee() != nullptr && call->getCallee()->isTypeDependent()) {
+                all = true;
+                return;
+            }
+        }
+        for (const Stmt *child : stmt->children()) touched_members(child, touched, all);
+    }
+
+    void note_batch71_decl(const Decl *decl) {
+        const auto *ctor = dyn_cast<CXXConstructorDecl>(decl);
+        if (ctor == nullptr || !ctor->doesThisDeclarationHaveABody() || ctor->isImplicit() || ctor->isDefaulted() || ctor->isDeleted() ||
+            ctor->isDelegatingConstructor() || ctor->isTemplateInstantiation() || inside_instantiation(ctor) || ctor->getBody() == nullptr) return;
+        const CXXRecordDecl *owner = ctor->getParent();
+        if (owner == nullptr || owner->isUnion() || owner->isLambda()) return;
+        SourceLocation at = sm_.getExpansionLoc(ctor->getLocation());
+        if (!user_location(sm_, at) || skips_inside(ctor->getSourceRange())) return;
+        std::set<const FieldDecl *> touched;
+        bool all = false;
+        for (const CXXCtorInitializer *init : ctor->inits()) {
+            if (init->isAnyMemberInitializer() && init->isWritten() && init->getAnyMember() != nullptr)
+                touched.insert(init->getAnyMember()->getCanonicalDecl());
+            if (init->isWritten()) touched_members(init->getInit(), touched, all);
+        }
+        touched_members(ctor->getBody(), touched, all);
+        if (all) return;
+        for (const FieldDecl *field : owner->fields()) {
+#if CLANG_VERSION_MAJOR >= 19
+            bool unnamed = field->isUnnamedBitField();
+#else
+            bool unnamed = field->isUnnamedBitfield();
+#endif
+            if (unnamed || field->isAnonymousStructOrUnion() || field->hasInClassInitializer() ||
+                touched.count(field->getCanonicalDecl()) != 0 || !needs_value(field->getType())) continue;
+            add_ast_mark("member_without_value", at);
+            return;
+        }
+    }
+
     void note_batch56_decl(const Decl *decl) {
         const auto *method = dyn_cast<CXXMethodDecl>(decl);
         if (method == nullptr || !method->doesThisDeclarationHaveABody() || method->isConst() || method->isStatic() || method->isVirtual() ||
@@ -10457,6 +10560,21 @@ public:
 
     bool VisitTemplateSpecializationTypeLoc(TemplateSpecializationTypeLoc loc) {
         tables_.note_vector_bool(loc);
+        return true;
+    }
+
+    bool VisitTypeOfExprTypeLoc(TypeOfExprTypeLoc loc) {
+        tables_.note_batch70_type(loc);
+        return true;
+    }
+
+    bool VisitTypeOfTypeLoc(TypeOfTypeLoc loc) {
+        tables_.note_batch70_type(loc);
+        return true;
+    }
+
+    bool VisitBitIntTypeLoc(BitIntTypeLoc loc) {
+        tables_.note_batch70_type(loc);
         return true;
     }
 

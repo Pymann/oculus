@@ -487,6 +487,20 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   declarations with simple initialisers, `(void)` casts and a return of a
   variable or literal. Not reported: `asm` statements with an empty template
   (compiler barriers), and bodies that come entirely from one macro use.
+- **OC-0178** (C): `_Thread_local`/`thread_local` objects and `#include` of
+  `<threads.h>` or `<stdatomic.h>`; for C23 also `constexpr` objects, `typeof`
+  and `typeof_unqual`, and `_BitInt`. The GNU spellings `__thread` and
+  `__typeof__` are extensions and left to OC-0002. Not covered yet: `#embed`
+  (the shim records no such directive) and a configurable feature list.
+- **OC-0356** (C++): a written constructor that leaves a member of scalar type,
+  an array of scalars or a trivial aggregate without a value. A member counts as
+  set when the initialiser list or the body names it at all (no path analysis
+  yet, so a member set on one path only is not reported). Not reported: members
+  with default member initialisers, class-type members with their own
+  constructor, references, anonymous unions and structs, delegating and
+  defaulted constructors, unions, and constructors that use `this` otherwise,
+  call a member function, make a call not resolved in a template, or hold
+  skipped preprocessor code. Findings in the real projects: fmt 3, the others 0.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

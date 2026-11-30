@@ -1,5 +1,7 @@
-# OC-0287 explicit_single_arg_constructor and OC-0357
-# sole_initializer_list_constructor (catalogue in Pymann/coding-rules), C++.
+# OC-0287 explicit_single_arg_constructor, OC-0357
+# sole_initializer_list_constructor and OC-0356 members_initialized_in_ctor
+# (catalogue in Pymann/coding-rules), C++.  OC-0356 reads the mark
+# member_without_value (doc/ir.md).
 # Read from RuleInformation: constructors with explicit, deleted and the number of
 # arguments a call needs, and the type of their first parameter.
 
@@ -7,6 +9,7 @@
 - import: "src/report/finding.aiml"
 - import: "src/rules/rule.aiml"
 - import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
 
 # The type of the first parameter of each function, by the function's uid.
 - def:
@@ -138,3 +141,20 @@
                       then:
                         - call: [out.push, { call: [pos_finding, unit, rec.name_pos, 357, "this class also has an initializer-list constructor, which brace initialisation prefers over this one; keep only the initializer-list constructor or make construction unambiguous"] }]
                   - set: [idx, { "+": [idx, 1] }]
+
+- class:
+    name: MemberValueRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 356, "safety.cpp98-.15.3.members_initialized_in_ctor", "All direct data members are initialised before the object can be used", "error", "c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "member_without_value", 356, "this constructor leaves a data member without a value; initialise it in the initialiser list or give it a default", out]

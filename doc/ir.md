@@ -984,6 +984,10 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   file with external linkage that no other file declares).
   Batch 69 mark: `mixed_assembler` (a function body that mixes non-empty
   assembler statements with other code, at the first `asm` keyword).
+  Batch 70 mark: `emergent_feature` (C: thread storage at the declaration;
+  for C23 also `constexpr` objects, `typeof` written as such and `_BitInt`).
+  Batch 71 mark: `member_without_value` (C++: a written constructor that
+  never names a member that needs a value, at the constructor's name).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

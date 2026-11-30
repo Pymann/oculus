@@ -148,6 +148,7 @@
 - import: "src/rules/numeric_types.aiml"
 - import: "src/rules/macro_arguments.aiml"
 - import: "src/rules/function_effects.aiml"
+- import: "src/rules/emergent_features.aiml"
 
 - class:
     name: RuleRegistry
@@ -863,6 +864,10 @@
             - call: [<.rules.push, r0247]
             - decl: [r0268, ptr<Rule>, { new: IsolatedAssemblerRule }]
             - call: [<.rules.push, r0268]
+            - decl: [r0178, ptr<Rule>, { new: EmergentFeatureRule }]
+            - call: [<.rules.push, r0178]
+            - decl: [r0356, ptr<Rule>, { new: MemberValueRule }]
+            - call: [<.rules.push, r0356]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

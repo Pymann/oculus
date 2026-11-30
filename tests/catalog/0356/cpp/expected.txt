@@ -1,0 +1,2 @@
+bad.cpp:3:14
+bad_array.cpp:3:5
