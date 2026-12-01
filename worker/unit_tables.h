@@ -377,8 +377,14 @@ inline tooling::ArgumentsAdjuster rule_warning_adjuster() {
 // GNU, Microsoft and language-version extension groups (OC-0002).
 inline bool constraint_diagnostic(unsigned id) {
     bool by_default = false;
+#if CLANG_VERSION_MAJOR >= 20
+    static DiagnosticIDs table;
+    if (!table.isExtensionDiag(id, by_default) || !by_default) return false;
+    llvm::StringRef group = table.getWarningOptionForDiag(id);
+#else
     if (!DiagnosticIDs::isBuiltinExtensionDiag(id, by_default) || !by_default) return false;
     llvm::StringRef group = DiagnosticIDs::getWarningOptionForDiag(id);
+#endif
     if (group.starts_with("gnu") || group.starts_with("microsoft") || group.contains("extension") ||
         group == "zero-length-array" || group == "language-extension-token" || group == "variadic-macros")
         return false;
@@ -8359,7 +8365,7 @@ public:
         if (body == nullptr || body->getNumParams() != arity || body->isVariadic()) return false;
         // no way to drop out of the set (defaults, constraints, dependent return types)
         const TemplateParameterList *list = pattern->getTemplateParameters();
-        if (list->getRequiresClause() != nullptr || body->getTrailingRequiresClause() != nullptr) return false;
+        if (list->getRequiresClause() != nullptr || static_cast<bool>(body->getTrailingRequiresClause())) return false;
         for (const NamedDecl *one : *list) {
             const auto *kind = dyn_cast<TemplateTypeParmDecl>(one);
             if (kind == nullptr || kind->hasDefaultArgument() || kind->hasTypeConstraint() || kind->isParameterPack()) return false;
