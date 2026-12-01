@@ -885,6 +885,7 @@ public:
         note_batch89_function(dyn_cast<FunctionDecl>(decl));
         note_batch92_function(dyn_cast<FunctionDecl>(decl));
         note_batch98_function(dyn_cast<FunctionDecl>(decl));
+        note_batch100_function(dyn_cast<FunctionDecl>(decl));
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -5134,6 +5135,74 @@ public:
             LockSet state;
             if (!exits[block->getBlockID()].has_value() || !entry_state(block, state)) continue;
             run_block(block, state, true);
+        }
+    }
+
+    // OC-0430: the format argument of a printf or scanf family call is an
+    // object that holds outside input in the same function: main's argv
+    // (argv[k]), the result of getenv, or a buffer filled by fgets, gets, fread,
+    // read, recv or recvfrom. The object must not be written otherwise.
+    void note_batch100_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        std::set<const VarDecl *> outside;
+        std::map<const VarDecl *, int> writes;
+        const VarDecl *argv = nullptr;
+        if (fn->isMain() && fn->getNumParams() >= 2) argv = fn->getParamDecl(1);
+        std::vector<std::pair<const CallExpr *, unsigned>> formats;
+        auto from_environment = [&](const Expr *expr) {
+            return library_callee(dyn_cast_or_null<CallExpr>(expr != nullptr ? expr->IgnoreParenCasts() : nullptr), {"getenv", "secure_getenv"}) != nullptr;
+        };
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (const auto *group = dyn_cast<DeclStmt>(stmt)) {
+                for (const Decl *decl : group->decls()) {
+                    const auto *var = dyn_cast<VarDecl>(decl);
+                    if (var == nullptr || var->getInit() == nullptr) continue;
+                    ++writes[var];
+                    if (from_environment(var->getInit())) outside.insert(var);
+                }
+            } else if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+                if (binary->isAssignmentOp()) {
+                    if (const VarDecl *var = pointer_var(binary->getLHS())) {
+                        ++writes[var];
+                        if (from_environment(binary->getRHS())) outside.insert(var);
+                    }
+                }
+            } else if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+                int buffer = -1;
+                if (library_callee(call, {"fgets", "gets", "fread"}) != nullptr) buffer = 0;
+                else if (library_callee(call, {"read", "recv", "recvfrom"}) != nullptr) buffer = 1;
+                if (buffer >= 0 && call->getNumArgs() > static_cast<unsigned>(buffer)) {
+                    if (const VarDecl *var = pointer_var(call->getArg(buffer))) outside.insert(var);
+                }
+                int format = -1;
+                if (library_callee(call, {"printf", "scanf", "vprintf", "vscanf"}) != nullptr) format = 0;
+                else if (library_callee(call, {"fprintf", "sprintf", "fscanf", "sscanf", "vfprintf", "vsprintf", "vfscanf", "vsscanf",
+                                               "dprintf", "syslog"}) != nullptr)
+                    format = 1;
+                else if (library_callee(call, {"snprintf", "vsnprintf"}) != nullptr) format = 2;
+                if (format >= 0 && call->getNumArgs() > static_cast<unsigned>(format)) formats.push_back({call, static_cast<unsigned>(format)});
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        for (const auto &[call, index] : formats) {
+            const Expr *arg = call->getArg(index)->IgnoreParenImpCasts();
+            bool external = false;
+            if (const auto *element = dyn_cast<ArraySubscriptExpr>(arg)) {
+                const VarDecl *base = pointer_var(element->getBase());
+                external = argv != nullptr && base == argv && writes.count(argv) == 0;
+            } else if (const VarDecl *var = pointer_var(arg)) {
+                bool environment = writes.count(var) > 0 && writes[var] == 1;
+                bool buffer = var->getType()->isArrayType() && writes.count(var) == 0;
+                external = outside.count(var) > 0 && (environment || buffer);
+            }
+            if (!external) continue;
+            SourceLocation at = sm_.getExpansionLoc(arg->getBeginLoc());
+            if (at.isValid() && user_location(sm_, at)) add_ast_mark("external_format", at);
         }
     }
 

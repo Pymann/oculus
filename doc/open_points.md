@@ -664,6 +664,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0443**: only values of unchanged locals with a constant initialiser;
   value ranges from conditions and arithmetic are not followed. No finding in
   the real projects.
+- **OC-0430**: sources and formats in the same function only; input passed in
+  through parameters or globals is not followed. No finding in the real
+  projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

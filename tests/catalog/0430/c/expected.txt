@@ -1,0 +1,3 @@
+bad.c:7:22
+bad_sources.c:8:31
+bad_sources.c:11:22

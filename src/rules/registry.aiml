@@ -942,6 +942,8 @@
             - call: [<.rules.push, r0095]
             - decl: [r0473, ptr<Rule>, { new: StringBufferSizeRule }]
             - call: [<.rules.push, r0473]
+            - decl: [r0430, ptr<Rule>, { new: ExternalFormatStringRule }]
+            - call: [<.rules.push, r0430]
             - decl: [r0124, ptr<Rule>, { new: ArrayArgumentSizeRule }]
             - call: [<.rules.push, r0124]
             - decl: [r0204, ptr<Rule>, { new: StringSizeArgumentRule }]
