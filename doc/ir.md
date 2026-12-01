@@ -1151,6 +1151,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   or asin when it is a constant outside the domain, or neither known in range by
   sign reasoning nor checked by a comparison, clamp, errno or fetestexcept in the
   function, OC-0438).
+  Batch 107 mark: `signed_overflow` (a signed + - * / % or unary minus whose
+  operands are constants or unchanged locals with constant initialisers and whose
+  result does not fit the type, OC-0444).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

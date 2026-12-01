@@ -10263,6 +10263,66 @@ public:
     std::map<const VarDecl *, SourceLocation> tss_without_destructor_;
     std::set<const VarDecl *> tss_allocated_;
 
+    // OC-0444: a signed + - * / % or unary minus whose operands are known
+    // (constants, unchanged locals with constant initialisers) and whose result
+    // does not fit the type (mark signed_overflow at the operation).
+    bool known_signed(const Expr *expr, llvm::APSInt &value) {
+        const Expr *plain = expr->IgnoreParenImpCasts();
+        if (plain->isValueDependent() || plain->isTypeDependent()) return false;
+        Expr::EvalResult result;
+        if (plain->EvaluateAsInt(result, context_)) {
+            if (result.HasUndefinedBehavior) return false;
+            value = result.Val.getInt();
+            return true;
+        }
+        const auto *ref = dyn_cast<DeclRefExpr>(plain);
+        const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        if (var == nullptr || !var->hasLocalStorage() || isa<ParmVarDecl>(var) || var->getInit() == nullptr) return false;
+        if (var->getType().isVolatileQualified() || !var->getType()->isIntegerType() || mutated_in_function(var)) return false;
+        const Expr *init = var->getInit();
+        if (init->isValueDependent() || !init->EvaluateAsInt(result, context_) || result.HasUndefinedBehavior) return false;
+        value = result.Val.getInt();
+        value = value.extOrTrunc(context_.getTypeSize(var->getType()));
+        value.setIsSigned(var->getType()->isSignedIntegerType());
+        return true;
+    }
+    void note_batch107(const Stmt *stmt) {
+        const auto *expr = dyn_cast<Expr>(stmt);
+        if (expr == nullptr || expr->isValueDependent() || expr->isTypeDependent()) return;
+        QualType type = expr->getType();
+        if (type.isNull() || !type->isSignedIntegerType() || type->isDependentType()) return;
+        unsigned width = static_cast<unsigned>(context_.getTypeSize(type));
+        bool overflow = false;
+        if (const auto *binary = dyn_cast<BinaryOperator>(expr)) {
+            BinaryOperatorKind code = binary->getOpcode();
+            if (code != BO_Add && code != BO_Sub && code != BO_Mul && code != BO_Div && code != BO_Rem) return;
+            if (!binary->getLHS()->getType()->isIntegerType() || !binary->getRHS()->getType()->isIntegerType()) return;
+            llvm::APSInt left;
+            llvm::APSInt right;
+            if (!known_signed(binary->getLHS(), left) || !known_signed(binary->getRHS(), right)) return;
+            llvm::APInt one = llvm::APInt(left.isSigned() ? left.sextOrTrunc(width) : left.zextOrTrunc(width));
+            llvm::APInt two = llvm::APInt(right.isSigned() ? right.sextOrTrunc(width) : right.zextOrTrunc(width));
+            if ((code == BO_Div || code == BO_Rem) && two.isZero()) return;
+            if (code == BO_Add) (void)one.sadd_ov(two, overflow);
+            if (code == BO_Sub) (void)one.ssub_ov(two, overflow);
+            if (code == BO_Mul) (void)one.smul_ov(two, overflow);
+            if (code == BO_Div || code == BO_Rem) overflow = one.isMinSignedValue() && two.isAllOnes();
+        } else if (const auto *unary = dyn_cast<UnaryOperator>(expr)) {
+            if (unary->getOpcode() != UO_Minus) return;
+            llvm::APSInt operand;
+            if (!known_signed(unary->getSubExpr(), operand)) return;
+            llvm::APInt one = llvm::APInt(operand.isSigned() ? operand.sextOrTrunc(width) : operand.zextOrTrunc(width));
+            overflow = one.isMinSignedValue();
+        } else {
+            return;
+        }
+        if (!overflow) return;
+        SourceLocation place = sm_.getExpansionLoc(expr->getBeginLoc());
+        if (!place.isValid() || !user_location(sm_, place)) return;
+        if (expr->getExprLoc().isMacroID() && sm_.isInSystemHeader(sm_.getSpellingLoc(expr->getExprLoc()))) return;
+        add_ast_mark("signed_overflow", place);
+    }
+
     void note_batch103(const Stmt *stmt) {
         const auto *call = dyn_cast<CallExpr>(stmt);
         if (library_callee(call, {"tss_create"}) != nullptr && call->getNumArgs() == 2) {
@@ -13062,6 +13122,7 @@ public:
             note_batch101(stmt);
             note_batch102(stmt);
             note_batch103(stmt);
+            note_batch107(stmt);
         }
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {

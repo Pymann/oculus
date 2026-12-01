@@ -1,0 +1,3 @@
+bad.c:6:12
+bad_known.c:6:12
+bad_known.c:12:12

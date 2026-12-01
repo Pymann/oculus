@@ -684,6 +684,8 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0438**: only sqrt, log, log10, log2, acos and asin; a comparison anywhere
   in the function counts as a check. Findings in the real projects: imgui 3
   (ImLog and ImRsqrt wrappers), the other projects 0.
+- **OC-0444**: known values only, no value ranges from data flow yet. No
+  finding in the real projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes
