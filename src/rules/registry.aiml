@@ -916,6 +916,8 @@
             - call: [<.rules.push, r0218]
             - decl: [r0219, ptr<Rule>, { new: ThreadObjectStorageRule }]
             - call: [<.rules.push, r0219]
+            - decl: [r0223, ptr<Rule>, { new: UnlockOnlyLockedRule }]
+            - call: [<.rules.push, r0223]
             - decl: [r0241, ptr<Rule>, { new: CommentedOutCodeRule }]
             - call: [<.rules.push, r0241]
             - decl: [r0299, ptr<Rule>, { new: UniformViableSetRule }]

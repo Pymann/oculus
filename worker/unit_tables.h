@@ -884,6 +884,7 @@ public:
         note_batch88_function(dyn_cast<FunctionDecl>(decl));
         note_batch89_function(dyn_cast<FunctionDecl>(decl));
         note_batch92_function(dyn_cast<FunctionDecl>(decl));
+        note_batch98_function(dyn_cast<FunctionDecl>(decl));
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -5017,6 +5018,123 @@ public:
         SourceLocation at = sm_.getExpansionLoc(loc);
         if (at.isInvalid() || !user_location(sm_, at)) return;
         add_ast_mark("short_string_buffer", at);
+    }
+
+    // OC-0223: mtx_unlock, cnd_wait and cnd_timedwait with a mutex that is not
+    // locked on every path from the function's start (a must-analysis over
+    // the CFG). mtx_lock, mtx_trylock and mtx_timedlock lock; a call of the
+    // program's own function or through a pointer may lock anything. The mark
+    // names the function, so functions configured as called with the lock held
+    // give no finding.
+    using LockSet = std::set<std::string>;
+    static constexpr const char *any_lock = "*";
+
+    std::string mutex_key(const Expr *arg) const {
+        const Expr *plain = arg->IgnoreParenImpCasts();
+        if (const auto *unary = dyn_cast<UnaryOperator>(plain)) {
+            if (unary->getOpcode() == UO_AddrOf) return object_key(unary->getSubExpr());
+        }
+        std::string inner = object_key(plain);
+        return inner.empty() ? "" : "*(" + inner + ")";
+    }
+
+    void lock_step(const Stmt *stmt, LockSet &held, const FunctionDecl *fn, bool report) {
+        const auto *call = dyn_cast<CallExpr>(stmt);
+        if (call == nullptr) return;
+        const FunctionDecl *callee = call->getDirectCallee();
+        if (callee == nullptr || !sm_.isInSystemHeader(sm_.getExpansionLoc(callee->getLocation()))) {
+            if (callee == nullptr || !callee->isInlineBuiltinDeclaration()) held = {any_lock};
+            return;
+        }
+        if (library_callee(call, {"mtx_lock", "mtx_trylock", "mtx_timedlock"}) != nullptr && call->getNumArgs() >= 1) {
+            std::string key = mutex_key(call->getArg(0));
+            if (!key.empty()) held.insert(key);
+            return;
+        }
+        bool unlock = library_callee(call, {"mtx_unlock"}) != nullptr && call->getNumArgs() == 1;
+        bool wait = library_callee(call, {"cnd_wait", "cnd_timedwait"}) != nullptr && call->getNumArgs() >= 2;
+        if (!unlock && !wait) return;
+        const Expr *arg = call->getArg(unlock ? 0 : 1);
+        std::string key = mutex_key(arg);
+        if (key.empty()) return;
+        if (report && held.count(key) == 0 && held.count(any_lock) == 0 && fn->getIdentifier() != nullptr) {
+            SourceLocation at = sm_.getExpansionLoc(arg->IgnoreParenImpCasts()->getBeginLoc());
+            if (at.isValid() && user_location(sm_, at)) add_named_mark("unheld_mutex", at, fn->getName());
+        }
+        if (unlock) held.erase(key);
+    }
+
+    void note_batch98_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        bool relevant = false;
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty() && !relevant) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (library_callee(dyn_cast<CallExpr>(stmt), {"mtx_unlock", "cnd_wait", "cnd_timedwait"}) != nullptr) relevant = true;
+            if (isa<LambdaExpr>(stmt) || isa<BlockExpr>(stmt)) return;
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        if (!relevant) return;
+        CFG::BuildOptions options;
+        options.setAllAlwaysAdd();
+        options.PruneTriviallyFalseEdges = false;
+        std::unique_ptr<CFG> cfg = CFG::buildCFG(fn, fn->getBody(), &context_, options);
+        if (cfg == nullptr) return;
+        std::vector<std::optional<LockSet>> exits(cfg->getNumBlockIDs());
+        auto entry_state = [&](const CFGBlock *block, LockSet &state) {
+            if (block == &cfg->getEntry()) return true;
+            bool seen = false;
+            for (const CFGBlock::AdjacentBlock &pred : block->preds()) {
+                const CFGBlock *from = pred.getReachableBlock();
+                if (from == nullptr || !exits[from->getBlockID()].has_value()) continue;
+                const LockSet &other = *exits[from->getBlockID()];
+                if (!seen) {
+                    state = other;
+                    seen = true;
+                    continue;
+                }
+                if (other.count(any_lock) > 0) continue;
+                if (state.count(any_lock) > 0) {
+                    state = other;
+                    continue;
+                }
+                LockSet both;
+                for (const std::string &key : state) {
+                    if (other.count(key) > 0) both.insert(key);
+                }
+                state.swap(both);
+            }
+            return seen;
+        };
+        auto run_block = [&](const CFGBlock *block, LockSet &state, bool report) {
+            for (const CFGElement &element : *block) {
+                if (std::optional<CFGStmt> item = element.getAs<CFGStmt>()) lock_step(item->getStmt(), state, fn, report);
+            }
+        };
+        std::deque<const CFGBlock *> queue{&cfg->getEntry()};
+        size_t budget = 64 * cfg->getNumBlockIDs() + 64;
+        while (!queue.empty() && budget-- > 0) {
+            const CFGBlock *block = queue.front();
+            queue.pop_front();
+            LockSet state;
+            if (!entry_state(block, state)) continue;
+            run_block(block, state, false);
+            std::optional<LockSet> &slot = exits[block->getBlockID()];
+            if (slot.has_value() && *slot == state) continue;
+            slot = std::move(state);
+            for (const CFGBlock::AdjacentBlock &succ : block->succs()) {
+                if (const CFGBlock *next = succ.getReachableBlock()) queue.push_back(next);
+            }
+        }
+        if (!queue.empty()) return;
+        for (const CFGBlock *block : *cfg) {
+            LockSet state;
+            if (!exits[block->getBlockID()].has_value() || !entry_state(block, state)) continue;
+            run_block(block, state, true);
+        }
     }
 
     void note_batch87_function(const FunctionDecl *fn) {

@@ -657,6 +657,10 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0439**: only constant values; range guards on variable values are not
   needed because variables of unknown value are not reported. No finding in the
   real projects.
+- **OC-0223**: C11 functions only (no pthread); a function that unlocks a
+  mutex its callers lock is reported unless listed in the rule's `names` in
+  oculus.json (`{ "rule": 223, "names": ["release"] }`). No finding in the real
+  projects (none uses C11 threads).
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

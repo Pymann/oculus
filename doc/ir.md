@@ -1108,6 +1108,12 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   directly or through an unchanged local initialised with one, converted to an
   integer type that cannot hold it, or to a narrower floating type in which it
   overflows, OC-0439).
+  Batch 98 named mark: `unheld_mutex` with the function's name (C11: mtx_unlock,
+  cnd_wait, cnd_timedwait with a mutex that a must-analysis over the CFG does not
+  find locked on every path from the function's start; mtx_lock, mtx_trylock
+  and mtx_timedlock lock, a call of the program's own function or through a
+  pointer may lock anything; functions in the rule's `names` are taken as
+  called with the lock held, OC-0223).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

@@ -1,6 +1,6 @@
-# OC-0218 thread_objects_via_library and OC-0219 thread_object_storage (catalogue
-# in Pymann/coding-rules), C11.  Read the marks thread_object_misuse and
-# thread_object_storage (doc/ir.md).
+# OC-0218 thread_objects_via_library, OC-0219 thread_object_storage and OC-0223
+# unlock_only_locked (catalogue in Pymann/coding-rules), C11.  Read the marks
+# thread_object_misuse, thread_object_storage and unheld_mutex (doc/ir.md).
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -41,3 +41,24 @@
           return: void
           body:
             - call: [mark_findings, unit, "thread_object_storage", 219, "this mutex, condition variable or TSS key is local to a function or thread but may be used by other threads; give it static storage duration", out]
+
+# OC-0223 unlock_only_locked: reads the named mark unheld_mutex; functions listed
+# in the rule's names are taken as called with the lock held.
+- class:
+    name: UnlockOnlyLockedRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 223, "safety.c11-.18.2.unlock_only_locked", "A thread unlocks or waits only on mutexes it holds", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - decl: [query, RuleSetting, setting]
+            - set: [query.rule, 223]
+            - call: [named_mark_findings, unit, "unheld_mutex", "this mutex is not locked by this function on every path to this point; list the function in the rule's names if its callers hold the lock", query, out]

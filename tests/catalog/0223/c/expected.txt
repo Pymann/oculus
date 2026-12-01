@@ -1,0 +1,3 @@
+bad.c:9:22
+bad_paths.c:12:22
+bad_paths.c:20:22
