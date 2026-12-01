@@ -370,7 +370,20 @@ inline tooling::ArgumentsAdjuster rule_warning_adjuster() {
     };
 }
 
-inline bool kept_diagnostic(unsigned id) {
+// OC-0001: a constraint violation the compiler accepts with a warning: a
+// built-in extension diagnostic that is on by default (ExtWarn), outside the
+// GNU, Microsoft and language-version extension groups (OC-0002).
+inline bool constraint_diagnostic(unsigned id) {
+    bool by_default = false;
+    if (!DiagnosticIDs::isBuiltinExtensionDiag(id, by_default) || !by_default) return false;
+    llvm::StringRef group = DiagnosticIDs::getWarningOptionForDiag(id);
+    if (group.starts_with("gnu") || group.starts_with("microsoft") || group.contains("extension") ||
+        group == "zero-length-array" || group == "language-extension-token" || group == "variadic-macros")
+        return false;
+    return true;
+}
+
+inline bool listed_diagnostic(unsigned id) {
     static const unsigned kept[] = {
         diag::ext_missing_type_specifier, diag::ext_implicit_function_decl_c99,
         diag::warn_implicit_function_decl, diag::ext_implicit_lib_function_decl,
@@ -394,6 +407,10 @@ inline bool kept_diagnostic(unsigned id) {
         if (one == id) return true;
     }
     return format_diagnostic(id);
+}
+
+inline bool kept_diagnostic(unsigned id) {
+    return listed_diagnostic(id) || constraint_diagnostic(id);
 }
 
 // The format string diagnostics that OC-0437 reports.
@@ -4833,6 +4850,7 @@ public:
             if (id == diag::err_atomic_specifier_bad_type && one.atomic_void) add_ast_mark("atomic_void", one.loc);
             if ((id == diag::err_goto_into_protected_scope || id == diag::err_switch_into_protected_scope) && one.try_scope) add_ast_mark("jump_into_try", one.loc);
             if (id == diag::err_early_catch_all) add_ast_mark("early_catch_all", one.loc);
+            if (!one.error && constraint_diagnostic(id) && !listed_diagnostic(id)) add_ast_mark("constraint_violation", one.loc);
             if (id == diag::err_unsupported_string_concat) add_ast_mark("mixed_string_prefix", one.loc);
             if (id == diag::warn_explicit_instantiation_after_specialization) add_ast_mark("instantiation_after_specialization", one.loc);
             if (id == diag::err_cast_pointer_to_non_pointer_int || id == diag::err_cast_pointer_from_non_pointer_int) add_ast_mark("float_pointer_cast", cast_open(one.loc));

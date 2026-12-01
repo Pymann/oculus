@@ -1,5 +1,6 @@
-# OC-0178 no_emergent_features and OC-0002 no_language_extensions (mark
-# language_extension; catalogue in Pymann/coding-rules).  Marks
+# OC-0178 no_emergent_features, OC-0002 no_language_extensions (mark
+# language_extension) and OC-0001 iso_conformance (mark constraint_violation;
+# catalogue in Pymann/coding-rules).  Marks
 # (doc/ir.md): emergent_feature (thread storage, and for C23 constexpr objects,
 # typeof and _BitInt); the #include records give threads.h and stdatomic.h.
 
@@ -53,3 +54,20 @@
           return: void
           body:
             - call: [mark_findings, unit, "language_extension", 2, "this is a compiler-specific extension, not part of the language version in use; use a standard construct", out]
+
+- class:
+    name: IsoConformanceRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 1, "safety.c90-.1.1.iso_conformance", "Code must compile as standard C or C++ without constraint violations and stay within the translation limits", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "constraint_violation", 1, "the compiler accepts this only as an extension; the language standard does not allow it (a constraint violation)", out]

@@ -1034,6 +1034,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   designator ranges, `?:` without middle operand, label addresses and computed
   `goto`, C nested functions, binary literals before C23/C++14; at the spelling,
   so a macro body is reported at its `#define` when the macro is used, OC-0002).
+  Diagnostic mark `constraint_violation` (a built-in extension diagnostic that is
+  a warning by default, outside the GNU, Microsoft and language-version groups and
+  not already read by another rule, OC-0001).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

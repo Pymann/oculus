@@ -913,6 +913,8 @@
             - call: [<.rules.push, r0299]
             - decl: [r0002, ptr<Rule>, { new: LanguageExtensionRule }]
             - call: [<.rules.push, r0002]
+            - decl: [r0001, ptr<Rule>, { new: IsoConformanceRule }]
+            - call: [<.rules.push, r0001]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

@@ -617,6 +617,11 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0002**: the constructs listed in doc/ir.md batch 86. Not yet: `__int128`,
   `__extension__`, `asm` (OC-0350), type attributes such as `vector_size`.
   Findings: Zephyr 41, fmt 11, yyjson 9, sqlite 3, imgui 2.
+- **OC-0001**: what Clang diagnoses as an extension warning on by default
+  (incompatible pointer types, excess initialisers, discarded qualifiers and the
+  like). Errors make the unit fail as a whole (reported as such). Flags of the
+  project that turn such warnings off (`-Wno-...`) hide them. Translation limits
+  are not checked yet. No finding in the real projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes
