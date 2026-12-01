@@ -890,6 +890,7 @@ public:
         note_batch105_function(dyn_cast<FunctionDecl>(decl));
         note_batch106_function(dyn_cast<FunctionDecl>(decl));
         note_batch108_function(dyn_cast<FunctionDecl>(decl));
+        note_batch111_function(dyn_cast<FunctionDecl>(decl));
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -5254,6 +5255,123 @@ public:
         auto run_block = [&](const CFGBlock *block, LockSet &state, bool report) {
             for (const CFGElement &element : *block) {
                 if (std::optional<CFGStmt> item = element.getAs<CFGStmt>()) lock_step(item->getStmt(), state, fn, report);
+            }
+        };
+        std::deque<const CFGBlock *> queue{&cfg->getEntry()};
+        size_t budget = 64 * cfg->getNumBlockIDs() + 64;
+        while (!queue.empty() && budget-- > 0) {
+            const CFGBlock *block = queue.front();
+            queue.pop_front();
+            LockSet state;
+            if (!entry_state(block, state)) continue;
+            run_block(block, state, false);
+            std::optional<LockSet> &slot = exits[block->getBlockID()];
+            if (slot.has_value() && *slot == state) continue;
+            slot = std::move(state);
+            for (const CFGBlock::AdjacentBlock &succ : block->succs()) {
+                if (const CFGBlock *next = succ.getReachableBlock()) queue.push_back(next);
+            }
+        }
+        if (!queue.empty()) return;
+        for (const CFGBlock *block : *cfg) {
+            LockSet state;
+            if (!exits[block->getBlockID()].has_value() || !entry_state(block, state)) continue;
+            run_block(block, state, true);
+        }
+    }
+
+    // OC-0465: a call known to block (read, write, recv, send, accept, connect,
+    // poll, select, sleep, join, waitpid, system, fgets, fread ...) while a
+    // mutex is held on every path from the function's start (a must-analysis;
+    // pthread_mutex_lock and mtx_lock lock, the unlocks release, a call of a
+    // project function or through a pointer may release anything). Functions
+    // that mention O_NONBLOCK and calls with MSG_DONTWAIT are left out
+    // (mark blocking_under_lock at the call).
+    static bool blocking_call(const CallExpr *call) {
+        return library_callee(call, {"read", "write", "pread", "pwrite", "readv", "writev", "recv", "recvfrom", "recvmsg", "send", "sendto",
+                                     "sendmsg", "accept", "accept4", "connect", "select", "pselect", "poll", "ppoll", "epoll_wait", "sleep",
+                                     "usleep", "nanosleep", "clock_nanosleep", "thrd_sleep", "pthread_join", "thrd_join", "wait", "waitpid",
+                                     "system", "fgets", "fread", "getline", "getdelim", "getchar", "fgetc", "getc", "scanf", "fscanf", "flock",
+                                     "fsync", "fdatasync", "sync"}) != nullptr;
+    }
+    void block_step(const Stmt *stmt, LockSet &held, bool report) {
+        const auto *call = dyn_cast<CallExpr>(stmt);
+        if (call == nullptr) return;
+        const FunctionDecl *callee = call->getDirectCallee();
+        if (callee == nullptr || !sm_.isInSystemHeader(sm_.getExpansionLoc(callee->getLocation()))) {
+            if (callee == nullptr || !callee->isInlineBuiltinDeclaration()) held.clear();
+            return;
+        }
+        if (library_callee(call, {"pthread_mutex_lock", "mtx_lock"}) != nullptr && call->getNumArgs() == 1) {
+            std::string key = mutex_key(call->getArg(0));
+            if (!key.empty()) held.insert(key);
+            return;
+        }
+        if (library_callee(call, {"pthread_mutex_unlock", "mtx_unlock"}) != nullptr && call->getNumArgs() == 1) {
+            std::string key = mutex_key(call->getArg(0));
+            if (key.empty()) held.clear();
+            else held.erase(key);
+            return;
+        }
+        if (!report || held.empty() || !blocking_call(call)) return;
+        for (const Expr *arg : call->arguments()) {
+            if (expansion_text(arg).find("MSG_DONTWAIT") != std::string::npos) return;
+        }
+        SourceLocation at = sm_.getExpansionLoc(call->getBeginLoc());
+        if (at.isValid() && user_location(sm_, at)) add_ast_mark("blocking_under_lock", at);
+    }
+    void note_batch111_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        bool locks = false;
+        bool blocks = false;
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (isa<LambdaExpr>(stmt) || isa<BlockExpr>(stmt) || isa<CXXTryStmt>(stmt)) return;
+            const auto *call = dyn_cast<CallExpr>(stmt);
+            if (library_callee(call, {"pthread_mutex_lock", "mtx_lock"}) != nullptr) locks = true;
+            if (call != nullptr && blocking_call(call)) blocks = true;
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        if (!locks || !blocks) return;
+        {
+            bool invalid = false;
+            CharSourceRange range = CharSourceRange::getTokenRange(fn->getSourceRange());
+            llvm::StringRef body = Lexer::getSourceText(range, sm_, context_.getLangOpts(), &invalid);
+            if (invalid || body.contains("O_NONBLOCK")) return;
+        }
+        CFG::BuildOptions options;
+        options.setAllAlwaysAdd();
+        options.PruneTriviallyFalseEdges = false;
+        std::unique_ptr<CFG> cfg = CFG::buildCFG(fn, fn->getBody(), &context_, options);
+        if (cfg == nullptr) return;
+        std::vector<std::optional<LockSet>> exits(cfg->getNumBlockIDs());
+        auto entry_state = [&](const CFGBlock *block, LockSet &state) {
+            if (block == &cfg->getEntry()) return true;
+            bool seen = false;
+            for (const CFGBlock::AdjacentBlock &pred : block->preds()) {
+                const CFGBlock *from = pred.getReachableBlock();
+                if (from == nullptr || !exits[from->getBlockID()].has_value()) continue;
+                const LockSet &other = *exits[from->getBlockID()];
+                if (!seen) {
+                    state = other;
+                    seen = true;
+                    continue;
+                }
+                LockSet both;
+                for (const std::string &key : state) {
+                    if (other.count(key) > 0) both.insert(key);
+                }
+                state.swap(both);
+            }
+            return seen;
+        };
+        auto run_block = [&](const CFGBlock *block, LockSet &state, bool report) {
+            for (const CFGElement &element : *block) {
+                if (std::optional<CFGStmt> item = element.getAs<CFGStmt>()) block_step(item->getStmt(), state, report);
             }
         };
         std::deque<const CFGBlock *> queue{&cfg->getEntry()};

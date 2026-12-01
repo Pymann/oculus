@@ -695,6 +695,8 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0220, OC-0226**: missing initialisation in the unit only; the order of
   init and use, the success check and objects of other units (phase 2) are not
   checked. No finding in the real projects.
+- **OC-0465**: one function; locks held by callers and blocking project
+  functions need phase 2. No finding in the real projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

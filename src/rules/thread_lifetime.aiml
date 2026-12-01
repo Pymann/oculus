@@ -1,5 +1,5 @@
-# OC-0314 (catalogue in Pymann/coding-rules). They read
-# shapes and marks that the frontend sets (doc/ir.md): unjoined_thread.
+# OC-0314 and OC-0465 (catalogue in Pymann/coding-rules). They read marks that
+# the frontend sets (doc/ir.md): unjoined_thread, blocking_under_lock.
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -23,3 +23,20 @@
           return: void
           body:
             - call: [decl_shape_findings, unit, "unjoined_thread", 314, "this std::thread is destroyed while joinable, which calls std::terminate; join or detach it, or use std::jthread", out]
+
+- class:
+    name: BlockingUnderLockRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 465, "safety.c90-.21.1.no_blocking_under_lock", "No blocking operation is performed while a POSIX lock is held", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "blocking_under_lock", 465, "this call can block while a mutex is held; other threads that need the mutex wait as long, release it before the call", out]

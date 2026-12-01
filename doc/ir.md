@@ -1164,6 +1164,8 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   static mutex, condition variable or tss key that other units cannot see and that
   the unit never initialises, gives an initialiser or hands to a project function,
   OC-0220, OC-0226).
+  Batch 111 mark: `blocking_under_lock` (a known blocking call while a mutex is
+  held on every path from the function start, OC-0465).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
