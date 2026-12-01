@@ -872,6 +872,7 @@ public:
         note_batch70_decl(decl);
         note_batch71_decl(decl);
         note_batch84_decl(decl);
+        note_batch86_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -8191,6 +8192,145 @@ public:
         if (report) add_ast_mark("thread_object_storage", var->getLocation());
     }
 
+    // OC-0299 (C++): a call that selects an ordinary function while a function
+    // template of the same name and scope takes every argument as it is (all
+    // parameters T, T&, const T& or T&&), so both are exact matches and the
+    // tie goes to the ordinary function.
+    bool generic_template(const FunctionTemplateDecl *pattern, const CallExpr *call) const {
+        unsigned arity = call->getNumArgs();
+        std::map<const Type *, QualType> deduced;
+        const FunctionDecl *body = pattern->getTemplatedDecl();
+        if (body == nullptr || body->getNumParams() != arity || body->isVariadic()) return false;
+        // no way to drop out of the set (defaults, constraints, dependent return types)
+        const TemplateParameterList *list = pattern->getTemplateParameters();
+        if (list->getRequiresClause() != nullptr || body->getTrailingRequiresClause() != nullptr) return false;
+        for (const NamedDecl *one : *list) {
+            const auto *kind = dyn_cast<TemplateTypeParmDecl>(one);
+            if (kind == nullptr || kind->hasDefaultArgument() || kind->hasTypeConstraint() || kind->isParameterPack()) return false;
+        }
+        QualType result = body->getReturnType();
+        if (result->isDependentType() && result->getAs<TemplateTypeParmType>() == nullptr) return false;
+        for (const ParmVarDecl *param : body->parameters()) {
+            QualType type = param->getType().getNonReferenceType().getUnqualifiedType();
+            if (param->getType()->isRValueReferenceType() || param->getType()->isLValueReferenceType()) {
+                if (param->getType()->isLValueReferenceType() && !param->getType().getNonReferenceType().isConstQualified()) return false;
+            }
+            const auto *parm = type->getAs<TemplateTypeParmType>();
+            if (parm == nullptr || type.hasQualifiers() || param->isParameterPack()) return false;
+            // one template parameter for several arguments needs one argument type
+            const Expr *argument = call->getArg(param->getFunctionScopeIndex());
+            QualType given = context_.getCanonicalType(argument->IgnoreParenImpCasts()->getType().getUnqualifiedType());
+            if (!param->getType()->isReferenceType() && given->isArrayType()) given = context_.getCanonicalType(context_.getArrayDecayedType(given));
+            if (!param->getType()->isReferenceType() && given->isFunctionType()) given = context_.getCanonicalType(context_.getPointerType(given));
+            auto known = deduced.find(context_.getCanonicalType(type).getTypePtr());
+            if (known == deduced.end()) {
+                deduced[context_.getCanonicalType(type).getTypePtr()] = given;
+            } else if (known->second != given) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void note_batch85(const Stmt *stmt) {
+        if (!context_.getLangOpts().CPlusPlus) return;
+        const auto *call = dyn_cast<CallExpr>(stmt);
+        if (call == nullptr || isa<CXXOperatorCallExpr>(call) || isa<CXXMemberCallExpr>(call) || call->isTypeDependent()) return;
+        const FunctionDecl *callee = call->getDirectCallee();
+        if (callee == nullptr || callee->getIdentifier() == nullptr || callee->getPrimaryTemplate() != nullptr) return;
+        if (callee->isTemplateInstantiation() || callee->getTemplatedKind() != FunctionDecl::TK_NonTemplate) return;
+        if (!user_location(sm_, callee->getLocation())) return;
+        bool tie = false;
+        for (const NamedDecl *found : callee->getDeclContext()->getRedeclContext()->lookup(callee->getDeclName())) {
+            const auto *pattern = dyn_cast<FunctionTemplateDecl>(found);
+            if (pattern != nullptr && user_location(sm_, pattern->getLocation()) && generic_template(pattern, call)) tie = true;
+        }
+        if (!tie) return;
+        SourceLocation at = used_at(call->getBeginLoc());
+        if (at.isInvalid() || !user_location(sm_, at)) return;
+        add_ast_mark("mixed_viable_set", at);
+    }
+
+    // OC-0002: compiler-specific language extensions, reported where they are
+    // spelled (in a macro body at the #define, only when the macro is used).
+    void mark_extension(SourceLocation loc) {
+        if (loc.isInvalid()) return;
+        SourceLocation spelled = sm_.getSpellingLoc(loc);
+        if (spelled.isInvalid() || sm_.isInSystemHeader(spelled) || !user_location(sm_, spelled)) return;
+        add_ast_mark("language_extension", spelled);
+    }
+
+    // The __attribute__ or __declspec keyword in front of an attribute name.
+    SourceLocation attribute_keyword(SourceLocation name) const {
+        SourceLocation spelled = sm_.getSpellingLoc(name);
+        if (spelled.isInvalid()) return SourceLocation();
+        std::pair<FileID, unsigned> place = sm_.getDecomposedLoc(spelled);
+        bool invalid = false;
+        llvm::StringRef buffer = sm_.getBufferData(place.first, &invalid);
+        if (invalid || place.second > buffer.size()) return spelled;
+        unsigned from = place.second > 200 ? place.second - 200 : 0;
+        llvm::StringRef before = buffer.slice(from, place.second);
+        size_t gnu = before.rfind("__attribute");
+        size_t ms = before.rfind("__declspec");
+        size_t pick = gnu == llvm::StringRef::npos ? ms : (ms == llvm::StringRef::npos ? gnu : std::max(gnu, ms));
+        if (pick == llvm::StringRef::npos) return spelled;
+        return spelled.getLocWithOffset(static_cast<int>(pick) - static_cast<int>(before.size()));
+    }
+
+    void note_extension_attrs(const AttrVec &attrs) {
+        for (const Attr *attr : attrs) {
+            if (attr->isImplicit() || attr->isInherited()) continue;
+            if (!attr->isGNUAttribute() && !attr->isDeclspecAttribute()) continue;
+            if (attr->getLocation().isInvalid()) continue;
+            mark_extension(attribute_keyword(attr->getLocation()));
+        }
+    }
+
+    void note_batch86_decl(const Decl *decl) {
+        if (decl->hasAttrs()) note_extension_attrs(decl->getAttrs());
+        if (const auto *field = dyn_cast<FieldDecl>(decl)) {
+            if (const auto *array = context_.getAsConstantArrayType(field->getType())) {
+                if (array->getSize() == 0 && field->getTypeSourceInfo() != nullptr) mark_extension(field->getLocation());
+            }
+        }
+        if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
+            // a GNU nested function
+            if (!context_.getLangOpts().CPlusPlus && fn->getDeclContext()->isFunctionOrMethod()) {
+                if (fn->doesThisDeclarationHaveABody()) mark_extension(fn->getLocation());
+            }
+        }
+    }
+
+    void note_batch86(const Stmt *stmt) {
+        const LangOptions &lang = context_.getLangOpts();
+        if (const auto *gnu = dyn_cast<StmtExpr>(stmt)) {
+            mark_extension(gnu->getLParenLoc());
+        } else if (const auto *range = dyn_cast<CaseStmt>(stmt)) {
+            if (range->caseStmtIsGNURange()) mark_extension(range->getEllipsisLoc());
+        } else if (const auto *omitted = dyn_cast<BinaryConditionalOperator>(stmt)) {
+            mark_extension(omitted->getQuestionLoc());
+        } else if (const auto *label = dyn_cast<AddrLabelExpr>(stmt)) {
+            mark_extension(label->getAmpAmpLoc());
+        } else if (const auto *jump = dyn_cast<IndirectGotoStmt>(stmt)) {
+            mark_extension(jump->getGotoLoc());
+        } else if (const auto *attributed = dyn_cast<AttributedStmt>(stmt)) {
+            for (const Attr *attr : attributed->getAttrs()) {
+                if (attr->isGNUAttribute() || attr->isDeclspecAttribute()) mark_extension(attribute_keyword(attr->getLocation()));
+            }
+        } else if (const auto *designated = dyn_cast<DesignatedInitExpr>(stmt)) {
+            for (const DesignatedInitExpr::Designator &part : designated->designators()) {
+                if (part.isArrayRangeDesignator()) mark_extension(part.getEllipsisLoc());
+            }
+        } else if (const auto *literal = dyn_cast<IntegerLiteral>(stmt)) {
+            bool standard = lang.CPlusPlus ? lang.CPlusPlus14 : lang.C23;
+            if (standard || literal->getLocation().isInvalid()) return;
+            SourceLocation spelled = sm_.getSpellingLoc(literal->getLocation());
+            bool invalid = false;
+            const char *text = sm_.getCharacterData(spelled, &invalid);
+            if (!invalid && text != nullptr && text[0] == '0' && (text[1] == 'b' || text[1] == 'B')) mark_extension(literal->getLocation());
+        }
+    }
+
     char type_category(QualType type, const EnumDecl **which) const {
         if (type.isNull()) return 0;
         QualType canonical = type.getCanonicalType();
@@ -8461,6 +8601,9 @@ public:
     }
 
     void note_batch70_type(TypeLoc loc) {
+        // OC-0002: typeof before C23 and in C++
+        bool early = context_.getLangOpts().CPlusPlus || !context_.getLangOpts().C23;
+        if (early && !loc.isNull() && (loc.getAs<TypeOfExprTypeLoc>() || loc.getAs<TypeOfTypeLoc>())) mark_extension(loc.getBeginLoc());
         if (context_.getLangOpts().CPlusPlus || !context_.getLangOpts().C23 || loc.isNull()) return;
         SourceLocation begin = loc.getBeginLoc();
         if (begin.isInvalid() || sm_.isInSystemHeader(sm_.getSpellingLoc(begin))) return;
@@ -10568,6 +10711,8 @@ public:
         note_batch78(stmt);
         note_batch83(stmt);
         note_batch84(stmt);
+        note_batch85(stmt);
+        note_batch86(stmt);
         if (rec.function_uid < 0 || rec.function_uid >= static_cast<int>(decls.size()) || !decls[rec.function_uid].origin.instantiated) {
             note_batch73(stmt);
             note_batch80(stmt);

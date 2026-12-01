@@ -609,6 +609,14 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   reported. Comments with documentation markers (`/**`, `///`, `//!`), `@code`,
   `Example`, `e.g.`, `TODO`, `FIXME`, `NOLINT` or license words are left out.
   Findings: imgui 123, sqlite 41, yyjson 6 (formulas written as code), fmt 2.
+- **OC-0299** (C++): only the case of an ordinary function chosen over an
+  equally good template (both exact matches) is found, and only for templates
+  whose parameters take any argument type as it is. Calls that choose the
+  template while an ordinary function needs a conversion are the rule's exception.
+  Findings: imgui 517 (`ImMin`/`ImMax` overloads next to their templates).
+- **OC-0002**: the constructs listed in doc/ir.md batch 86. Not yet: `__int128`,
+  `__extension__`, `asm` (OC-0006), type attributes such as `vector_size`.
+  Findings: Zephyr 41, fmt 11, yyjson 9, sqlite 3, imgui 2.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

@@ -1,0 +1,2 @@
+bad.cpp:6:20
+bad_reference.cpp:8:37

@@ -1,4 +1,5 @@
-# OC-0178 no_emergent_features (catalogue in Pymann/coding-rules).  Marks
+# OC-0178 no_emergent_features and OC-0002 no_language_extensions (mark
+# language_extension; catalogue in Pymann/coding-rules).  Marks
 # (doc/ir.md): emergent_feature (thread storage, and for C23 constexpr objects,
 # typeof and _BitInt); the #include records give threads.h and stdatomic.h.
 
@@ -35,3 +36,20 @@
                       then:
                         - call: [out.push, { call: [pos_finding, unit, rec.pos, 178, "this header is too new to be well supported by compilers and tools; do without it"] }]
                   - set: [idx, { "+": [idx, 1] }]
+
+- class:
+    name: LanguageExtensionRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 2, "safety.c90-.1.1.no_language_extensions", "Compiler-specific language extensions are not used", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "language_extension", 2, "this is a compiler-specific extension, not part of the language version in use; use a standard construct", out]

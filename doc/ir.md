@@ -1026,6 +1026,14 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   Lexical mark `commented_code` (a comment, or a run of line comments that each
   start their line, whose every line reads as code and that holds a statement,
   OC-0241).
+  Batch 85 mark: `mixed_viable_set` (C++: a call that selects an ordinary function
+  while a function template of the same name and scope, whose parameters are all
+  plain `T`, `T&&` or `const T&` and that cannot drop out, deduces the same argument
+  types, OC-0299). Batch 86 mark: `language_extension` (GNU/Microsoft attributes,
+  statement expressions, `typeof` before C23, zero-length arrays, case and
+  designator ranges, `?:` without middle operand, label addresses and computed
+  `goto`, C nested functions, binary literals before C23/C++14; at the spelling,
+  so a macro body is reported at its `#define` when the macro is used, OC-0002).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

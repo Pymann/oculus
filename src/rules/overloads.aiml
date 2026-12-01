@@ -1,4 +1,5 @@
-# OC-0256 no_overloaded_address_of and OC-0358 no_overloaded_logical_or_comma
+# OC-0256 no_overloaded_address_of, OC-0358 no_overloaded_logical_or_comma and
+# OC-0299 uniform_viable_set (mark mixed_viable_set)
 # (catalogue in Pymann/coding-rules), C++.  Read from RuleInformation.decls: the
 # operator functions by name and parameter count (a member has one less).
 
@@ -6,6 +7,7 @@
 - import: "src/report/finding.aiml"
 - import: "src/rules/rule.aiml"
 - import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
 
 - def:
     name: unary_address_of
@@ -69,3 +71,20 @@
                       then:
                         - call: [out.push, { call: [pos_finding, unit, rec.name_pos, 358, "'${rec.name}' is overloaded; it loses the order of evaluation and the short circuit of the built-in operator"] }]
                   - set: [idx, { "+": [idx, 1] }]
+
+- class:
+    name: UniformViableSetRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 299, "safety.cpp98-.16.2.uniform_viable_set", "A call's viable functions are either all specialisations or none", "error", "c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "mixed_viable_set", 299, "this call picks an ordinary function over an equally good function template of the same name; rename one of them or call the intended one explicitly", out]
