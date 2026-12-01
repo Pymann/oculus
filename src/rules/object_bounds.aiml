@@ -1,6 +1,6 @@
-# OC-0401 no_arith_on_non_array_pointer and OC-0439 float_conversion_in_range
-# (catalogue in Pymann/coding-rules).  Read the marks single_object_arithmetic
-# and float_out_of_range (doc/ir.md).
+# OC-0401 no_arith_on_non_array_pointer, OC-0439 float_conversion_in_range and
+# OC-0443 lossless_integer_conversion (catalogue in Pymann/coding-rules).  Read
+# the marks single_object_arithmetic, float_out_of_range and lossy_known_conversion (doc/ir.md).
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -41,3 +41,20 @@
           return: void
           body:
             - call: [mark_findings, unit, "float_out_of_range", 439, "this floating value lies outside the range of the type it is converted to", out]
+
+- class:
+    name: LosslessConversionRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 443, "security.c90-.8.1.lossless_integer_conversion", "Integer conversions do not lose or change values", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "lossy_known_conversion", 443, "the value of this object is known and does not fit the type it is converted to", out]

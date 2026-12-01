@@ -661,6 +661,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   mutex its callers lock is reported unless listed in the rule's `names` in
   oculus.json (`{ "rule": 223, "names": ["release"] }`). No finding in the real
   projects (none uses C11 threads).
+- **OC-0443**: only values of unchanged locals with a constant initialiser;
+  value ranges from conditions and arithmetic are not followed. No finding in
+  the real projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

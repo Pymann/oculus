@@ -9737,6 +9737,35 @@ public:
         if (at.isValid() && user_location(sm_, at)) add_ast_mark("float_out_of_range", at);
     }
 
+    // OC-0443: an integer conversion (implicit or explicit) of a local object
+    // whose value is known (initialised with a constant, unchanged since) and
+    // does not fit the target type. Constants written in place are left to the
+    // essential type rules.
+    void note_batch99(const CastExpr *cast) {
+        if (cast == nullptr || cast->getCastKind() != CK_IntegralCast) return;
+        if (const auto *implicit = dyn_cast<ImplicitCastExpr>(cast)) {
+            if (implicit->isPartOfExplicitCast()) return;
+        }
+        QualType target = cast->getType();
+        if (!target->isIntegerType() || target->isBooleanType() || target->isDependentType()) return;
+        const Expr *operand = cast->getSubExpr()->IgnoreParenImpCasts();
+        const auto *ref = dyn_cast<DeclRefExpr>(operand);
+        const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        if (var == nullptr || !var->hasLocalStorage() || var->getInit() == nullptr || var->getType().isVolatileQualified()) return;
+        if (!var->getType()->isIntegerType() || var->getInit()->isValueDependent()) return;
+        Expr::EvalResult result;
+        if (!var->getInit()->EvaluateAsInt(result, context_) || mutated_in_function(var)) return;
+        llvm::APSInt value = result.Val.getInt();
+        const unsigned width = context_.getIntWidth(target);
+        const bool unsigned_target = target->isUnsignedIntegerOrEnumerationType();
+        bool fits = false;
+        if (unsigned_target) fits = !value.isNegative() && value.getActiveBits() <= width;
+        else fits = value.isSigned() || value.isNegative() ? value.getSignificantBits() <= width : value.getActiveBits() < width;
+        if (fits) return;
+        SourceLocation at = sm_.getExpansionLoc(isa<ImplicitCastExpr>(cast) ? operand->getBeginLoc() : cast->getBeginLoc());
+        if (at.isValid() && user_location(sm_, at)) add_ast_mark("lossy_known_conversion", at);
+    }
+
     void note_batch86(const Stmt *stmt) {
         const LangOptions &lang = context_.getLangOpts();
         if (const auto *gnu = dyn_cast<StmtExpr>(stmt)) {
@@ -12160,6 +12189,7 @@ public:
             note_batch95(stmt);
             note_batch96(stmt);
             note_batch97(stmt);
+            if (const auto *explicit_cast = dyn_cast<ExplicitCastExpr>(stmt)) note_batch99(explicit_cast);
         }
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
@@ -13205,6 +13235,7 @@ public:
                 tables_.note_batch72(implicit);
                 tables_.note_batch82(implicit);
                 tables_.note_batch97(implicit);
+                tables_.note_batch99(implicit);
             }
         }
         stack_.push_back(skipped ? parent : tables_.node_of(stmt, parent, function_));

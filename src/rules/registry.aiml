@@ -952,6 +952,8 @@
             - call: [<.rules.push, r0401]
             - decl: [r0439, ptr<Rule>, { new: FloatRangeConversionRule }]
             - call: [<.rules.push, r0439]
+            - decl: [r0443, ptr<Rule>, { new: LosslessConversionRule }]
+            - call: [<.rules.push, r0443]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

@@ -1114,6 +1114,10 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   and mtx_timedlock lock, a call of the program's own function or through a
   pointer may lock anything; functions in the rule's `names` are taken as
   called with the lock held, OC-0223).
+  Batch 99 mark (on implicit and explicit casts): `lossy_known_conversion` (an
+  integer conversion of a local object initialised with a constant and not
+  changed in its function, whose value does not fit the target type; constants
+  written in place are left to the essential type rules, OC-0443).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
