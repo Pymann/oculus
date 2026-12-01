@@ -156,6 +156,7 @@
 - import: "src/rules/essential_operands.aiml"
 - import: "src/rules/float_conversions.aiml"
 - import: "src/rules/thread_library_objects.aiml"
+- import: "src/rules/dead_stores.aiml"
 
 - class:
     name: RuleRegistry
@@ -915,6 +916,8 @@
             - call: [<.rules.push, r0002]
             - decl: [r0001, ptr<Rule>, { new: IsoConformanceRule }]
             - call: [<.rules.push, r0001]
+            - decl: [r0326, ptr<Rule>, { new: DeadStoreRule }]
+            - call: [<.rules.push, r0326]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

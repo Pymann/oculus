@@ -622,6 +622,11 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   like). Errors make the unit fail as a whole (reported as such). Flags of the
   project that turn such warnings off (`-Wno-...`) hide them. Translation limits
   are not checked yet. No finding in the real projects.
+- **OC-0326**: intra-procedural only; a callee that reads the object through a
+  pointer makes it escaped and silent. Initialisers with a constant (`int x = 0;`)
+  are not reported, assignments of constants are (`p = 0;` before the end of
+  scope). Findings: yyjson 20 (tests), imgui 8, sqlite 3, Zephyr 1, fmt 0, all
+  checked by hand as real dead stores.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

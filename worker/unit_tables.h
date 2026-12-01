@@ -22,6 +22,8 @@
 #include "clang/AST/TypeLoc.h"
 #include "clang/Analysis/Analyses/ExprMutationAnalyzer.h"
 #include "clang/Analysis/CFG.h"
+#include "clang/Analysis/Analyses/LiveVariables.h"
+#include "clang/Analysis/AnalysisDeclContext.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/DiagnosticLex.h"
 #include "clang/Basic/DiagnosticSema.h"
@@ -868,6 +870,7 @@ public:
         note_late_calls(decl);
         note_throwing_bodies(decl);
         note_noreturn_returns(decl);
+        note_batch87_function(dyn_cast<FunctionDecl>(decl));
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -4435,6 +4438,141 @@ public:
             if (other->isReferenced()) return false;
         }
         return user_location(sm_, var->getLocation()) && sm_.isInMainFile(sm_.getExpansionLoc(var->getLocation()));
+    }
+
+    // OC-0326: a value written to a local object that no path reads afterwards
+    // (liveness after the write, like a dead-store check). Left out: constant
+    // initialisers, volatile objects, objects whose address is taken, references,
+    // statics, writes spelled in macros, and functions with inline assembly or
+    // setjmp.
+    class DeadStoreObserver : public LiveVariables::Observer {
+    public:
+        DeadStoreObserver(Tables &tables, const std::set<const VarDecl *> &escaped) : tables_(tables), escaped_(escaped) {}
+
+        void observeStmt(const Stmt *stmt, const CFGBlock *, const LiveVariables::LivenessValues &live) override {
+            if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+                if (!binary->isAssignmentOp()) return;
+                const auto *ref = dyn_cast<DeclRefExpr>(binary->getLHS()->IgnoreParenCasts());
+                const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+                if (var != nullptr && candidate(var) && !live.isLive(var)) tables_.mark_dead_store(binary->getLHS()->getBeginLoc());
+            } else if (const auto *group = dyn_cast<DeclStmt>(stmt)) {
+                for (const Decl *decl : group->decls()) {
+                    const auto *var = dyn_cast<VarDecl>(decl);
+                    if (var == nullptr || var->getInit() == nullptr || !candidate(var) || live.isLive(var)) continue;
+                    const Expr *init = var->getInit()->IgnoreParenImpCasts();
+                    if (init->isEvaluatable(tables_.context_) || isa<InitListExpr>(init) || init->getType()->isRecordType()) continue;
+                    if (!init->isNullPointerConstant(tables_.context_, Expr::NPC_ValueDependentIsNotNull) && tables_.read_somewhere(var))
+                        tables_.mark_dead_store(var->getLocation());
+                }
+            }
+        }
+
+    private:
+        bool candidate(const VarDecl *var) const {
+            return var->hasLocalStorage() && !var->getType()->isReferenceType() &&
+                   !var->getType().isVolatileQualified() && !var->getType()->isRecordType() && !var->getType()->isArrayType() &&
+                   escaped_.count(var) == 0 && !var->hasAttr<UnusedAttr>() && !var->hasAttr<CleanupAttr>();
+        }
+
+        Tables &tables_;
+        const std::set<const VarDecl *> &escaped_;
+    };
+
+    std::set<const VarDecl *> dead_store_reads_;
+
+    bool read_somewhere(const VarDecl *var) const { return dead_store_reads_.count(var) > 0; }
+
+    void mark_dead_store(SourceLocation loc) {
+        if (loc.isInvalid() || loc.isMacroID() || !user_location(sm_, loc)) return;
+        add_ast_mark("dead_store", loc);
+    }
+
+    void note_batch87_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->isTemplateInstantiation()) return;
+        if (!user_location(sm_, fn->getLocation()) || fn->getBody() == nullptr) return;
+        // objects whose address is taken or that are captured, and plain reads
+        std::set<const VarDecl *> escaped;
+        std::map<const VarDecl *, int> named;
+        dead_store_reads_.clear();
+        bool opaque = false;
+        std::vector<std::pair<const Stmt *, const Stmt *>> work{{fn->getBody(), nullptr}};
+        while (!work.empty()) {
+            auto [stmt, parent] = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (isa<GCCAsmStmt>(stmt) || isa<MSAsmStmt>(stmt)) opaque = true;
+            if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+                const FunctionDecl *callee = call->getDirectCallee();
+                if (callee != nullptr && callee->getIdentifier() != nullptr && callee->getName().contains("setjmp")) opaque = true;
+            }
+            if (isa<LambdaExpr>(stmt) || isa<BlockExpr>(stmt)) opaque = true;
+            if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
+                if (const auto *var = dyn_cast<VarDecl>(ref->getDecl())) {
+                    const auto *unary = dyn_cast_or_null<UnaryOperator>(parent);
+                    if (unary != nullptr && unary->getOpcode() == UO_AddrOf) escaped.insert(var);
+                    if (ref->refersToEnclosingVariableOrCapture()) escaped.insert(var);
+                    const auto *binary = dyn_cast_or_null<BinaryOperator>(parent);
+                    bool written = binary != nullptr && binary->getOpcode() == BO_Assign && binary->getLHS()->IgnoreParenCasts() == ref;
+                    if (!written) dead_store_reads_.insert(var);
+                    if (var->getType()->isArrayType()) escaped.insert(var);
+                    SourceLocation spelled = sm_.getSpellingLoc(ref->getLocation());
+                    if (spelled.isValid() && sm_.isWrittenInMainFile(spelled) == sm_.isWrittenInMainFile(fn->getLocation())) ++named[var];
+                }
+            }
+            if (const auto *group = dyn_cast<DeclStmt>(stmt)) {
+                for (const Decl *decl : group->decls()) {
+                    if (const auto *var = dyn_cast<VarDecl>(decl)) ++named[var];
+                }
+            }
+            if (const auto *member = dyn_cast<CXXMemberCallExpr>(stmt)) (void)member;
+            for (const Stmt *child : stmt->children()) {
+                const Stmt *up = stmt;
+                if (isa<ParenExpr>(stmt) || isa<ImplicitCastExpr>(stmt)) up = parent;
+                work.push_back({child, up});
+            }
+        }
+        if (opaque) return;
+        // a name written more often in the body than the AST uses it is also used
+        // in code the preprocessor dropped (#if, macros that discard their
+        // arguments): such objects are left out
+        std::map<std::string, int> written;
+        SourceRange range = fn->getBody()->getSourceRange();
+        SourceLocation from = sm_.getExpansionLoc(range.getBegin());
+        SourceLocation upto = sm_.getExpansionLoc(range.getEnd());
+        if (from.isValid() && upto.isValid() && sm_.getFileID(from) == sm_.getFileID(upto)) {
+            bool invalid = false;
+            llvm::StringRef buffer = sm_.getBufferData(sm_.getFileID(from), &invalid);
+            unsigned begin = sm_.getFileOffset(from);
+            unsigned end = sm_.getFileOffset(upto);
+            if (!invalid && begin < end && end <= buffer.size()) {
+                Lexer lexer(sm_.getLocForStartOfFile(sm_.getFileID(from)), context_.getLangOpts(), buffer.begin(), buffer.begin() + begin, buffer.end());
+                Token tok;
+                while (!lexer.LexFromRawLexer(tok) && sm_.getFileOffset(tok.getLocation()) <= end) {
+                    if (tok.is(tok::raw_identifier)) ++written[tok.getRawIdentifier().str()];
+                }
+            }
+        }
+        for (const ParmVarDecl *param : fn->parameters()) {
+            if (param->getIdentifier() == nullptr) continue;
+            auto text = written.find(param->getName().str());
+            if (text != written.end() && text->second > named[param]) escaped.insert(param);
+        }
+        for (const auto &entry : named) {
+            if (entry.first->getIdentifier() == nullptr || isa<ParmVarDecl>(entry.first)) continue;
+            auto text = written.find(entry.first->getName().str());
+            if (text != written.end() && text->second > entry.second) escaped.insert(entry.first);
+        }
+        AnalysisDeclContextManager manager(context_);
+        AnalysisDeclContext *analysis = manager.getContext(fn);
+        if (analysis == nullptr) return;
+        analysis->getCFGBuildOptions().setAllAlwaysAdd();
+        // keep branches that a configuration macro made constant (`IS_ENABLED(X) && flag`)
+        analysis->getCFGBuildOptions().PruneTriviallyFalseEdges = false;
+        if (analysis->getCFG() == nullptr) return;
+        LiveVariables *live = analysis->getAnalysis<LiveVariables>();
+        if (live == nullptr) return;
+        DeadStoreObserver observer(*this, escaped);
+        live->runOnAllBlocks(observer);
     }
 
     // A function declared noreturn whose end or a return is reachable (mark

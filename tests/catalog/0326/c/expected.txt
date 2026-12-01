@@ -1,0 +1,5 @@
+bad.c:4:5
+bad_forms.c:5:9
+bad_forms.c:6:9
+bad_forms.c:8:5
+bad_forms.c:10:5

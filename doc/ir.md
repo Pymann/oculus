@@ -1037,6 +1037,14 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   Diagnostic mark `constraint_violation` (a built-in extension diagnostic that is
   a warning by default, outside the GNU, Microsoft and language-version groups and
   not already read by another rule, OC-0001).
+  Batch 87 mark: `dead_store` (a write to a local object, parameter included, whose
+  value Clang's liveness analysis finds dead on every path: assignments and
+  non-constant initialisers; not for volatile, reference, record or array objects,
+  objects whose address is taken or that a lambda or block captures, objects with
+  `unused` or `cleanup` attributes, functions with `asm`, `setjmp`, lambdas or
+  blocks, and objects whose name the function body spells more often than the AST
+  refers to it, i.e. objects also used in code the preprocessor dropped; branches
+  made constant by configuration macros are kept in the CFG, OC-0326).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

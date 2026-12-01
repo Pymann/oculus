@@ -1,0 +1,25 @@
+# OC-0326 no_dead_store (catalogue in Pymann/coding-rules).  Reads the mark
+# dead_store (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: DeadStoreRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 326, "style.c90-.2.1.no_dead_store", "A value is not written to a local object when it is never read afterwards", "warn", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "dead_store", 326, "the value written here is never read: it is overwritten or goes out of scope first", out]
