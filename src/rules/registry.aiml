@@ -159,6 +159,7 @@
 - import: "src/rules/dead_stores.aiml"
 - import: "src/rules/freed_memory.aiml"
 - import: "src/rules/errno_flow.aiml"
+- import: "src/rules/invariant_conditions.aiml"
 
 - class:
     name: RuleRegistry
@@ -928,6 +929,8 @@
             - call: [<.rules.push, r0215]
             - decl: [r0216, ptr<Rule>, { new: ErrnoStaleTestRule }]
             - call: [<.rules.push, r0216]
+            - decl: [r0102, ptr<Rule>, { new: InvariantConditionRule }]
+            - call: [<.rules.push, r0102]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

@@ -8901,6 +8901,214 @@ public:
         }
     }
 
+    // OC-0102: a controlling expression that always has the same value:
+    // by the language (an unsigned value against zero, a small type against a
+    // constant beyond its range) or because an enclosing condition on the same
+    // unchanged object already decides it. Left out: macros anywhere in the
+    // condition, plain char and enum operands, volatile objects, objects that
+    // the function changes, and template instantiations.
+    struct ValueRange {
+        __int128 low;
+        __int128 high;
+    };
+
+    std::map<const VarDecl *, bool> unchanged_cache_;
+
+    bool unchanged_object(const VarDecl *var) {
+        auto found = unchanged_cache_.find(var);
+        if (found != unchanged_cache_.end()) return found->second;
+        bool fixed = !var->getType().isVolatileQualified() && var->hasLocalStorage() && !var->getType()->isReferenceType() &&
+                     !mutated_in_function(var);
+        unchanged_cache_[var] = fixed;
+        return fixed;
+    }
+
+    static bool spelled_plainly(const Stmt *stmt) {
+        if (stmt->getBeginLoc().isMacroID() || stmt->getEndLoc().isMacroID()) return false;
+        for (const Stmt *child : stmt->children()) {
+            if (child != nullptr && !spelled_plainly(child)) return false;
+        }
+        return true;
+    }
+
+    // the integer constant on one side of a comparison, from a literal only
+    static bool literal_value(const Expr *expr, __int128 &value) {
+        const Expr *plain = expr->IgnoreParenImpCasts();
+        bool negative = false;
+        if (const auto *unary = dyn_cast<UnaryOperator>(plain)) {
+            if (unary->getOpcode() != UO_Minus) return false;
+            negative = true;
+            plain = unary->getSubExpr()->IgnoreParenImpCasts();
+        }
+        const auto *literal = dyn_cast<IntegerLiteral>(plain);
+        if (literal == nullptr || literal->getValue().getActiveBits() > 63) return false;
+        value = static_cast<__int128>(literal->getValue().getZExtValue());
+        if (negative) value = -value;
+        return true;
+    }
+
+    // `var OP literal` (either order) as the set of values that make it true
+    bool compare_range(const Expr *cond, const VarDecl *&var, ValueRange &range) const {
+        const auto *binary = dyn_cast<BinaryOperator>(cond->IgnoreParenImpCasts());
+        if (binary == nullptr || !binary->isRelationalOp()) return false;
+        BinaryOperatorKind kind = binary->getOpcode();
+        __int128 value = 0;
+        const Expr *side = binary->getLHS();
+        if (!literal_value(binary->getRHS(), value)) {
+            if (!literal_value(binary->getLHS(), value)) return false;
+            side = binary->getRHS();
+            kind = BinaryOperator::reverseComparisonOp(kind);
+        }
+        const auto *ref = dyn_cast<DeclRefExpr>(side->IgnoreParenImpCasts());
+        var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        if (var == nullptr || !var->getType()->isIntegerType() || var->getType()->isEnumeralType()) return false;
+        const __int128 lowest = -(static_cast<__int128>(1) << 100);
+        const __int128 highest = static_cast<__int128>(1) << 100;
+        switch (kind) {
+        case BO_LT: range = {lowest, value - 1}; break;
+        case BO_LE: range = {lowest, value}; break;
+        case BO_GT: range = {value + 1, highest}; break;
+        case BO_GE: range = {value, highest}; break;
+        default: return false;
+        }
+        return true;
+    }
+
+    // 1: always true, 0: always false, -1: open
+    static int decided(const ValueRange &known, const ValueRange &asked) {
+        if (known.low >= asked.low && known.high <= asked.high) return 1;
+        if (known.high < asked.low || known.low > asked.high) return 0;
+        return -1;
+    }
+
+    // the controlling expressions of the enclosing branches that hold here
+    void enclosing_ranges(const Stmt *stmt, const VarDecl *var, std::vector<ValueRange> &found) {
+        const Stmt *child = stmt;
+        for (int depth = 0; depth < 256; ++depth) {
+            auto parents = context_.getParents(*child);
+            if (parents.empty()) return;
+            const Stmt *up = parents[0].get<Stmt>();
+            if (up == nullptr) return;
+            const Expr *holds = nullptr;
+            bool negated = false;
+            if (const auto *branch = dyn_cast<IfStmt>(up)) {
+                if (branch->getThen() == child) holds = branch->getCond();
+                else if (branch->getElse() == child) {
+                    holds = branch->getCond();
+                    negated = true;
+                }
+                if (branch->getInit() != nullptr || branch->getConditionVariable() != nullptr) holds = nullptr;
+            } else if (const auto *both = dyn_cast<BinaryOperator>(up)) {
+                if (both->getRHS() == child && both->getOpcode() == BO_LAnd) holds = both->getLHS();
+            }
+            const VarDecl *other = nullptr;
+            ValueRange range{};
+            if (holds != nullptr && spelled_plainly(holds) && compare_range(holds, other, range) && other == var) {
+                if (!negated) found.push_back(range);
+                else {
+                    const __int128 lowest = -(static_cast<__int128>(1) << 100);
+                    const __int128 highest = static_cast<__int128>(1) << 100;
+                    if (range.low == lowest) found.push_back({range.high + 1, highest});
+                    else if (range.high == highest) found.push_back({lowest, range.low - 1});
+                }
+            }
+            if (isa<LambdaExpr>(up) || isa<BlockExpr>(up)) return;
+            child = up;
+        }
+    }
+
+    // a system typedef whose signedness the platform chooses (time_t, off_t...)
+    // is configuration; the standard's fixed ones and the program's own are not
+    bool fixed_signedness(QualType type) const {
+        static const std::set<std::string> fixed = {
+            "size_t", "ptrdiff_t", "intptr_t", "uintptr_t", "intmax_t", "uintmax_t", "int8_t", "int16_t", "int32_t", "int64_t",
+            "uint8_t", "uint16_t", "uint32_t", "uint64_t", "ssize_t"};
+        for (QualType step = type; !step.isNull();) {
+            const auto *alias = step->getAs<TypedefType>();
+            if (alias == nullptr) return true;
+            const TypedefNameDecl *decl = alias->getDecl();
+            if (fixed.count(decl->getName().str()) > 0) return true;
+            if (sm_.isInSystemHeader(sm_.getExpansionLoc(decl->getLocation()))) return false;
+            step = decl->getUnderlyingType();
+        }
+        return true;
+    }
+
+    // a comparison constant by the operand's type
+    bool constant_by_type(const Expr *cond) const {
+        const auto *binary = dyn_cast<BinaryOperator>(cond->IgnoreParenImpCasts());
+        if (binary == nullptr || !binary->isComparisonOp()) return false;
+        BinaryOperatorKind kind = binary->getOpcode();
+        __int128 value = 0;
+        const Expr *side = binary->getLHS();
+        if (!literal_value(binary->getRHS(), value)) {
+            if (!literal_value(binary->getLHS(), value)) return false;
+            side = binary->getRHS();
+            kind = BinaryOperator::reverseComparisonOp(kind);
+        }
+        QualType type = side->IgnoreParenImpCasts()->getType();
+        if (type.isNull() || !type->isIntegerType() || type->isEnumeralType() || type->isBooleanType()) return false;
+        if (value < 0 && type->isUnsignedIntegerType() && context_.getTypeSize(type) >= context_.getTypeSize(context_.IntTy)) return false;
+        if (!fixed_signedness(type)) return false;
+        const auto *builtin = type.getCanonicalType()->getAs<BuiltinType>();
+        if (builtin == nullptr || builtin->getKind() == BuiltinType::Char_S || builtin->getKind() == BuiltinType::Char_U) return false;
+        const uint64_t width = context_.getTypeSize(type);
+        if (width == 0 || width > 64) return false;
+        __int128 low = 0;
+        __int128 high = 0;
+        if (type->isUnsignedIntegerType()) {
+            high = (static_cast<__int128>(1) << width) - 1;
+        } else {
+            low = -(static_cast<__int128>(1) << (width - 1));
+            high = (static_cast<__int128>(1) << (width - 1)) - 1;
+        }
+        ValueRange all{low, high};
+        ValueRange asked{};
+        switch (kind) {
+        case BO_LT: asked = {low - 1 - (static_cast<__int128>(1) << 100), value - 1}; break;
+        case BO_LE: asked = {low - 1 - (static_cast<__int128>(1) << 100), value}; break;
+        case BO_GT: asked = {value + 1, high + 1 + (static_cast<__int128>(1) << 100)}; break;
+        case BO_GE: asked = {value, high + 1 + (static_cast<__int128>(1) << 100)}; break;
+        case BO_EQ:
+        case BO_NE: return value < low || value > high;
+        default: return false;
+        }
+        return decided(all, asked) >= 0;
+    }
+
+    void note_batch90(const Stmt *stmt) {
+        const Expr *cond = nullptr;
+        if (const auto *branch = dyn_cast<IfStmt>(stmt)) {
+            if (branch->isConstexpr() || branch->getConditionVariable() != nullptr) return;
+            cond = branch->getCond();
+        } else if (const auto *loop = dyn_cast<WhileStmt>(stmt)) {
+            if (loop->getConditionVariable() != nullptr) return;
+            cond = loop->getCond();
+        } else if (const auto *loop = dyn_cast<DoStmt>(stmt)) cond = loop->getCond();
+        else if (const auto *loop = dyn_cast<ForStmt>(stmt)) {
+            if (loop->getConditionVariable() != nullptr) return;
+            cond = loop->getCond();
+        } else if (const auto *pick = dyn_cast<ConditionalOperator>(stmt)) cond = pick->getCond();
+        if (cond == nullptr || cond->isInstantiationDependent() || !spelled_plainly(cond)) return;
+        SourceLocation at = cond->IgnoreParenImpCasts()->getBeginLoc();
+        if (!user_location(sm_, at)) return;
+        if (constant_by_type(cond)) {
+            add_ast_mark("invariant_condition", at);
+            return;
+        }
+        const VarDecl *var = nullptr;
+        ValueRange asked{};
+        if (!compare_range(cond, var, asked) || !unchanged_object(var)) return;
+        std::vector<ValueRange> known;
+        enclosing_ranges(stmt, var, known);
+        for (const ValueRange &range : known) {
+            if (decided(range, asked) >= 0) {
+                add_ast_mark("invariant_condition", at);
+                return;
+            }
+        }
+    }
+
     void note_batch86(const Stmt *stmt) {
         const LangOptions &lang = context_.getLangOpts();
         if (const auto *gnu = dyn_cast<StmtExpr>(stmt)) {
@@ -11317,6 +11525,7 @@ public:
             note_batch73(stmt);
             note_batch80(stmt);
             note_batch81(stmt);
+            note_batch90(stmt);
         }
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {

@@ -1,0 +1,25 @@
+# OC-0102 no_invariant_condition (catalogue in Pymann/coding-rules).  Reads the
+# mark invariant_condition (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: InvariantConditionRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 102, "safety.c90-.4.1.no_invariant_condition", "Controlling expressions are not always true or always false", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "invariant_condition", 102, "this controlling expression always has the same value here", out]

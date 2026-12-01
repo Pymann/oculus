@@ -636,6 +636,10 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   documents as setting errno (fopen, fflush...) count as not setting it.
   Findings: fmt 4 (OC-0216 after fopen and fflush in EINTR retry loops, errno
   read at function entry in gtest; OC-0214 strtoull in gtest), others 0.
+- **OC-0102**: only relational comparisons of one object with a literal are
+  combined, and only along enclosing `if` and `&&`; constant conditions of other
+  forms (`if (0)`, conditions from earlier assignments, loops) are not found.
+  No finding in the real projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

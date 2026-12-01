@@ -1069,6 +1069,15 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   library call or the end (OC-0215). `errno_stale_test`: errno compared, negated
   or used as a condition when on some path the last library call was a
   standard function that does not set it, or there was none (OC-0216)).
+  Batch 90 mark: `invariant_condition` (the controlling expression of `if`,
+  `while`, `do`, `for` or `?:` is a comparison that is constant by the operand's
+  type (an unsigned value against zero, a small type against a literal beyond
+  its range; not for plain char, enums, bool, negative literals against
+  unsigned int or wider, and system typedefs with platform-chosen signedness
+  such as time_t), or a comparison of an unchanged local object with a literal
+  that an enclosing `if` (then or else branch) or the left side of `&&` on the
+  same object with a literal already decides; no macro anywhere in either
+  condition, no template instantiations, OC-0102).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
