@@ -9507,6 +9507,118 @@ public:
         }
     }
 
+    // OC-0401: pointer arithmetic on the address of a single object that is not
+    // an array element: `&object` or a local pointer set once to it, with a
+    // literal offset other than 0 and +1, or +1 that is dereferenced. A pointer
+    // cast to a character type first (byte access) is not followed.
+    const Expr *single_object_address(const Expr *expr) {
+        const Expr *plain = expr->IgnoreParenImpCasts();
+        if (const auto *ref = dyn_cast<DeclRefExpr>(plain)) {
+            const auto *var = dyn_cast<VarDecl>(ref->getDecl());
+            if (var == nullptr || !var->hasLocalStorage() || !var->getType()->isPointerType() || var->getInit() == nullptr) return nullptr;
+            if (var->getType().isVolatileQualified() || mutated_in_function(var)) return nullptr;
+            const Expr *init = var->getInit()->IgnoreParenImpCasts();
+            return isa<UnaryOperator>(init) ? single_object_address(init) : nullptr;
+        }
+        const auto *unary = dyn_cast<UnaryOperator>(plain);
+        if (unary == nullptr || unary->getOpcode() != UO_AddrOf) return nullptr;
+        const Expr *object = unary->getSubExpr()->IgnoreParens();
+        if (object->getType()->isArrayType() || object->getType()->isIncompleteType()) return nullptr;
+        if (const auto *ref = dyn_cast<DeclRefExpr>(object)) {
+            const auto *var = dyn_cast<VarDecl>(ref->getDecl());
+            return var != nullptr ? unary : nullptr;
+        }
+        if (const auto *member = dyn_cast<MemberExpr>(object)) return isa<FieldDecl>(member->getMemberDecl()) ? unary : nullptr;
+        return nullptr;
+    }
+
+    void note_batch96(const Stmt *stmt) {
+        const Expr *pointer = nullptr;
+        __int128 offset = 0;
+        bool accessed = false;
+        if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            if (binary->getOpcode() != BO_Add && binary->getOpcode() != BO_Sub) return;
+            if (!binary->getLHS()->getType()->isPointerType()) return;
+            if (!literal_value(binary->getRHS(), offset)) return;
+            if (binary->getOpcode() == BO_Sub) offset = -offset;
+            pointer = binary->getLHS();
+            const Stmt *user = plain_parent(binary);
+            if (const auto *deref = dyn_cast_or_null<UnaryOperator>(user)) accessed = deref->getOpcode() == UO_Deref;
+            if (const auto *member = dyn_cast_or_null<MemberExpr>(user)) accessed = member->isArrow();
+        } else if (const auto *index = dyn_cast<ArraySubscriptExpr>(stmt)) {
+            if (!index->getBase()->getType()->isPointerType() || !literal_value(index->getIdx(), offset)) return;
+            pointer = index->getBase();
+            accessed = true;
+        } else {
+            return;
+        }
+        if (offset == 0 || (offset == 1 && !accessed)) return;
+        const auto *pointee = pointer->getType()->getPointeeType().getTypePtrOrNull();
+        if (pointee == nullptr || pointer->getType()->getPointeeType()->isCharType() || pointer->getType()->getPointeeType()->isVoidType()) return;
+        if (stmt->getBeginLoc().isMacroID() || single_object_address(pointer) == nullptr) return;
+        SourceLocation at = pointer->IgnoreParenImpCasts()->getBeginLoc();
+        if (isa<BinaryOperator>(stmt)) {
+            const Stmt *outer = stmt;
+            for (int depth = 0; depth < 16; ++depth) {
+                auto parents = context_.getParents(*outer);
+                const Stmt *up = parents.empty() ? nullptr : parents[0].get<Stmt>();
+                if (up == nullptr || !isa<ParenExpr>(up)) break;
+                outer = up;
+            }
+            at = outer->getBeginLoc();
+        }
+        if (user_location(sm_, at)) add_ast_mark("single_object_arithmetic", at);
+    }
+
+    // OC-0439: a floating constant converted to an integer type or a narrower
+    // floating type whose range does not hold it; the value comes from the
+    // operand itself or from a local object initialised with a constant and
+    // not changed in its function.
+    bool float_value(const Expr *expr, llvm::APFloat &value) {
+        const Expr *plain = expr->IgnoreParenImpCasts();
+        Expr::EvalResult result;
+        if (!plain->isValueDependent() && plain->EvaluateAsFloat(value, context_)) return true;
+        const auto *ref = dyn_cast<DeclRefExpr>(plain);
+        const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        if (var == nullptr || !var->hasLocalStorage() || var->getInit() == nullptr || var->getType().isVolatileQualified()) return false;
+        if (!var->getType()->isRealFloatingType() || mutated_in_function(var)) return false;
+        const Expr *init = var->getInit();
+        return !init->isValueDependent() && init->EvaluateAsFloat(value, context_);
+    }
+
+    void note_batch97(const Stmt *stmt) {
+        const auto *cast = dyn_cast<CastExpr>(stmt);
+        if (cast == nullptr) return;
+        if (const auto *implicit = dyn_cast<ImplicitCastExpr>(cast)) {
+            if (implicit->isPartOfExplicitCast()) return;
+        }
+        const CastKind kind = cast->getCastKind();
+        if (kind != CK_FloatingToIntegral && kind != CK_FloatingCast) return;
+        QualType target = cast->getType();
+        if (target->isBooleanType() || target->isDependentType()) return;
+        llvm::APFloat value(0.0);
+        if (!float_value(cast->getSubExpr(), value)) return;
+        bool outside = false;
+        if (kind == CK_FloatingToIntegral) {
+            if (value.isNaN() || value.isInfinity()) outside = true;
+            else {
+                llvm::APSInt whole(static_cast<uint32_t>(context_.getIntWidth(target)), target->isUnsignedIntegerType());
+                bool exact = false;
+                outside = value.convertToInteger(whole, llvm::APFloat::rmTowardZero, &exact) & llvm::APFloat::opInvalidOp;
+            }
+        } else {
+            if (context_.getTypeSize(target) >= context_.getTypeSize(cast->getSubExpr()->getType())) return;
+            if (value.isNaN() || value.isInfinity()) return;
+            bool lost = false;
+            llvm::APFloat narrowed = value;
+            auto status = narrowed.convert(context_.getFloatTypeSemantics(target), llvm::APFloat::rmNearestTiesToEven, &lost);
+            outside = (status & llvm::APFloat::opOverflow) != 0;
+        }
+        if (!outside) return;
+        SourceLocation at = sm_.getExpansionLoc(isa<ImplicitCastExpr>(cast) ? cast->getSubExpr()->IgnoreParenImpCasts()->getBeginLoc() : cast->getBeginLoc());
+        if (at.isValid() && user_location(sm_, at)) add_ast_mark("float_out_of_range", at);
+    }
+
     void note_batch86(const Stmt *stmt) {
         const LangOptions &lang = context_.getLangOpts();
         if (const auto *gnu = dyn_cast<StmtExpr>(stmt)) {
@@ -11928,6 +12040,8 @@ public:
             note_batch93(stmt);
             note_batch94(stmt);
             note_batch95(stmt);
+            note_batch96(stmt);
+            note_batch97(stmt);
         }
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
@@ -12972,6 +13086,7 @@ public:
                 tables_.note_batch40(implicit);
                 tables_.note_batch72(implicit);
                 tables_.note_batch82(implicit);
+                tables_.note_batch97(implicit);
             }
         }
         stack_.push_back(skipped ? parent : tables_.node_of(stmt, parent, function_));

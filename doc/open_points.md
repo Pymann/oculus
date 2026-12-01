@@ -652,6 +652,11 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0474**: only arrays filled by their initialiser; `strncpy` without a
   terminator and printf `%s` arguments are not followed. No finding in the real
   projects.
+- **OC-0401**: only addresses visible in the function; pointers received as
+  arguments are taken to point into arrays. No finding in the real projects.
+- **OC-0439**: only constant values; range guards on variable values are not
+  needed because variables of unknown value are not reported. No finding in the
+  real projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

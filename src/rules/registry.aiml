@@ -164,6 +164,7 @@
 - import: "src/rules/string_buffers.aiml"
 - import: "src/rules/array_arguments.aiml"
 - import: "src/rules/string_lengths.aiml"
+- import: "src/rules/object_bounds.aiml"
 
 - class:
     name: RuleRegistry
@@ -945,6 +946,10 @@
             - call: [<.rules.push, r0204]
             - decl: [r0474, ptr<Rule>, { new: TerminatedStringArgumentRule }]
             - call: [<.rules.push, r0474]
+            - decl: [r0401, ptr<Rule>, { new: SingleObjectArithmeticRule }]
+            - call: [<.rules.push, r0401]
+            - decl: [r0439, ptr<Rule>, { new: FloatRangeConversionRule }]
+            - call: [<.rules.push, r0439]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

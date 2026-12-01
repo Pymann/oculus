@@ -1,0 +1,43 @@
+# OC-0401 no_arith_on_non_array_pointer and OC-0439 float_conversion_in_range
+# (catalogue in Pymann/coding-rules).  Read the marks single_object_arithmetic
+# and float_out_of_range (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: SingleObjectArithmeticRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 401, "security.c90-.10.1.no_arith_on_non_array_pointer", "Integers are not added to or subtracted from a pointer to a single object", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "single_object_arithmetic", 401, "this pointer points to a single object, not into an array; the offset leaves the object", out]
+
+- class:
+    name: FloatRangeConversionRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 439, "safety.c90-.8.1.float_conversion_in_range", "A floating-point value converted to another type fits into it", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "float_out_of_range", 439, "this floating value lies outside the range of the type it is converted to", out]

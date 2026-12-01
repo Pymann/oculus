@@ -1100,6 +1100,14 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   char array whose string literal initialiser fills it without the terminator,
   const or unchanged in its function, passed where strlen, strcpy, strcmp and
   the like read a string, OC-0474).
+  Batch 96 mark: `single_object_arithmetic` (a literal offset other than 0 and
+  +1, or +1 that is dereferenced or subscripted, on `&object` that is no array
+  element or on a local pointer initialised to it and not changed; pointers to
+  character types or void are not followed, OC-0401). Batch 97 mark (also on
+  implicit casts): `float_out_of_range` (a floating value known as a constant,
+  directly or through an unchanged local initialised with one, converted to an
+  integer type that cannot hold it, or to a narrower floating type in which it
+  overflows, OC-0439).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
