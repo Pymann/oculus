@@ -1,0 +1,26 @@
+# OC-0447 no_use_after_free (catalogue in Pymann/coding-rules).  Reads the
+# marks use_after_free and double_free (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: UseAfterFreeRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 447, "security.c90-.14.1.no_use_after_free", "Memory is not accessed after it has been freed", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "use_after_free", 447, "the memory behind this pointer was freed on every path that reaches this access", out]
+            - call: [mark_findings, unit, "double_free", 447, "this pointer was already freed on every path that reaches this point; it is freed a second time", out]

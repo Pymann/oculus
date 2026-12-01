@@ -1045,6 +1045,13 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   blocks, and objects whose name the function body spells more often than the AST
   refers to it, i.e. objects also used in code the preprocessor dropped; branches
   made constant by configuration macros are kept in the CFG, OC-0326).
+  Batch 88 marks: `use_after_free` and `double_free` (a local pointer that `free`
+  or `delete` released on every CFG path reaching a dereference, `->`, `[]`, a
+  call argument or a second release, with no write in between; must-analysis,
+  so one path without the release keeps it silent; not for volatile pointers,
+  pointers whose address is taken, captured or bound to a reference, and
+  functions with asm, setjmp, lambdas or blocks; realloc is not followed,
+  OC-0447).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

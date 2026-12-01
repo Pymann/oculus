@@ -3,6 +3,6 @@ void send(int *data);
 
 void run(void)
 {
-    long value = 3;
-    send(&value);   /* incompatible pointer type: a constraint violation */
+    unsigned int value = 3;
+    send(&value);   /* pointer to a type of other signedness: a constraint violation */
 }

@@ -12,6 +12,8 @@
 
 #include <cctype>
 #include <cstring>
+#include <deque>
+#include <optional>
 
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ParentMapContext.h"
@@ -877,6 +879,7 @@ public:
         note_throwing_bodies(decl);
         note_noreturn_returns(decl);
         note_batch87_function(dyn_cast<FunctionDecl>(decl));
+        note_batch88_function(dyn_cast<FunctionDecl>(decl));
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -4491,6 +4494,190 @@ public:
     void mark_dead_store(SourceLocation loc) {
         if (loc.isInvalid() || loc.isMacroID() || !user_location(sm_, loc)) return;
         add_ast_mark("dead_store", loc);
+    }
+
+    // OC-0447: a local pointer that is freed (free, delete) on every path that
+    // reaches a dereference, a call argument or a second free, with no write to
+    // the pointer in between (a must-analysis over the CFG: one path without the
+    // free keeps it silent). Left out: pointers whose address is taken, captured
+    // or passed by reference, volatile pointers, and functions with asm, setjmp,
+    // lambdas or blocks; realloc is not followed.
+    using FreedSet = std::set<const VarDecl *>;
+
+    const Stmt *plain_parent(const Stmt *stmt) const {
+        const Stmt *here = stmt;
+        for (int guard = 0; guard < 64; ++guard) {
+            auto parents = context_.getParents(*here);
+            if (parents.empty()) return nullptr;
+            const Stmt *up = parents[0].get<Stmt>();
+            if (up == nullptr) return nullptr;
+            if (!isa<ParenExpr>(up) && !isa<ImplicitCastExpr>(up)) return up;
+            here = up;
+        }
+        return nullptr;
+    }
+
+    const Expr *freed_operand(const Stmt *stmt) const {
+        if (const auto *gone = dyn_cast<CXXDeleteExpr>(stmt)) return gone->getArgument();
+        const auto *call = dyn_cast<CallExpr>(stmt);
+        if (call == nullptr || call->getNumArgs() != 1) return nullptr;
+        const FunctionDecl *callee = call->getDirectCallee();
+        if (callee == nullptr || callee->getIdentifier() == nullptr || callee->getName() != "free") return nullptr;
+        const DeclContext *scope = callee->getDeclContext()->getRedeclContext();
+        if (!scope->isTranslationUnit() && !scope->isStdNamespace()) return nullptr;
+        return call->getArg(0);
+    }
+
+    static const VarDecl *pointer_var(const Expr *expr) {
+        const auto *ref = expr != nullptr ? dyn_cast<DeclRefExpr>(expr->IgnoreParenImpCasts()) : nullptr;
+        return ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+    }
+
+    // one CFG element; reports only when `report` is set
+    void freed_step(const Stmt *stmt, FreedSet &freed, const FreedSet &tracked, bool report) {
+        if (const Expr *operand = freed_operand(stmt)) {
+            const VarDecl *var = pointer_var(operand);
+            if (var == nullptr || tracked.count(var) == 0) return;
+            if (report && freed.count(var) > 0) mark_freed_use("double_free", operand->IgnoreParenImpCasts()->getBeginLoc());
+            freed.insert(var);
+            return;
+        }
+        if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            if (binary->isAssignmentOp()) {
+                if (const VarDecl *var = pointer_var(binary->getLHS())) freed.erase(var);
+            }
+            return;
+        }
+        if (const auto *group = dyn_cast<DeclStmt>(stmt)) {
+            for (const Decl *decl : group->decls()) {
+                if (const auto *var = dyn_cast<VarDecl>(decl)) freed.erase(var);
+            }
+            return;
+        }
+        const auto *ref = dyn_cast<DeclRefExpr>(stmt);
+        const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        if (var == nullptr || freed.count(var) == 0) return;
+        auto parents = context_.getParents(*ref);
+        const Stmt *direct = parents.empty() ? nullptr : parents[0].get<Stmt>();
+        while (direct != nullptr && isa<ParenExpr>(direct)) {
+            auto above = context_.getParents(*direct);
+            direct = above.empty() ? nullptr : above[0].get<Stmt>();
+        }
+        const auto *read = dyn_cast_or_null<ImplicitCastExpr>(direct);
+        if (read == nullptr || read->getCastKind() != CK_LValueToRValue) {
+            // written, incremented or bound to a reference: no longer known
+            const auto *binary = dyn_cast_or_null<BinaryOperator>(direct);
+            if (binary == nullptr || !binary->isAssignmentOp() || binary->getLHS()->IgnoreParens() != ref) freed.erase(var);
+            return;
+        }
+        const Stmt *user = plain_parent(ref);
+        bool access = false;
+        if (const auto *unary = dyn_cast_or_null<UnaryOperator>(user)) access = unary->getOpcode() == UO_Deref;
+        else if (const auto *index = dyn_cast_or_null<ArraySubscriptExpr>(user)) access = index->getBase()->IgnoreParenImpCasts() == ref;
+        else if (const auto *member = dyn_cast_or_null<MemberExpr>(user)) access = member->isArrow();
+        else if (const auto *call = dyn_cast_or_null<CallExpr>(user)) {
+            access = freed_operand(call) == nullptr && call->getCallee()->IgnoreParenImpCasts() != ref;
+        }
+        if (access && report) mark_freed_use("use_after_free", ref->getLocation());
+    }
+
+    void mark_freed_use(const char *mark, SourceLocation loc) {
+        SourceLocation at = sm_.getExpansionLoc(loc);
+        if (at.isInvalid() || !user_location(sm_, at)) return;
+        add_ast_mark(mark, at);
+    }
+
+    void note_batch88_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        FreedSet tracked;
+        FreedSet escaped;
+        bool frees = false;
+        bool opaque = false;
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (isa<GCCAsmStmt>(stmt) || isa<MSAsmStmt>(stmt) || isa<LambdaExpr>(stmt) || isa<BlockExpr>(stmt)) opaque = true;
+            if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+                const FunctionDecl *callee = call->getDirectCallee();
+                if (callee != nullptr && callee->getIdentifier() != nullptr && callee->getName().contains("setjmp")) opaque = true;
+            }
+            if (const Expr *operand = freed_operand(stmt)) {
+                const VarDecl *var = pointer_var(operand);
+                if (var != nullptr && var->hasLocalStorage() && var->getType()->isPointerType() && !var->getType().isVolatileQualified()) {
+                    tracked.insert(var);
+                    frees = true;
+                }
+            }
+            if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
+                if (unary->getOpcode() == UO_AddrOf) {
+                    if (const VarDecl *var = pointer_var(unary->getSubExpr())) escaped.insert(var);
+                }
+            }
+            if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
+                if (ref->refersToEnclosingVariableOrCapture()) {
+                    if (const auto *var = dyn_cast<VarDecl>(ref->getDecl())) escaped.insert(var);
+                }
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        if (!frees || opaque) return;
+        for (const VarDecl *var : escaped) tracked.erase(var);
+        if (tracked.empty()) return;
+        CFG::BuildOptions options;
+        options.setAllAlwaysAdd();
+        options.PruneTriviallyFalseEdges = false;
+        std::unique_ptr<CFG> cfg = CFG::buildCFG(fn, fn->getBody(), &context_, options);
+        if (cfg == nullptr) return;
+        std::vector<std::optional<FreedSet>> exits(cfg->getNumBlockIDs());
+        auto entry_state = [&](const CFGBlock *block, FreedSet &state) {
+            if (block == &cfg->getEntry()) return true;
+            bool seen = false;
+            for (const CFGBlock::AdjacentBlock &pred : block->preds()) {
+                const CFGBlock *from = pred.getReachableBlock();
+                if (from == nullptr || !exits[from->getBlockID()].has_value()) continue;
+                const FreedSet &other = *exits[from->getBlockID()];
+                if (!seen) {
+                    state = other;
+                    seen = true;
+                    continue;
+                }
+                FreedSet both;
+                for (const VarDecl *var : state) {
+                    if (other.count(var) > 0) both.insert(var);
+                }
+                state.swap(both);
+            }
+            return seen;
+        };
+        auto run_block = [&](const CFGBlock *block, FreedSet &state, bool report) {
+            for (const CFGElement &element : *block) {
+                if (std::optional<CFGStmt> item = element.getAs<CFGStmt>()) freed_step(item->getStmt(), state, tracked, report);
+            }
+        };
+        std::deque<const CFGBlock *> queue{&cfg->getEntry()};
+        size_t budget = 64 * cfg->getNumBlockIDs() + 64;
+        while (!queue.empty() && budget-- > 0) {
+            const CFGBlock *block = queue.front();
+            queue.pop_front();
+            FreedSet state;
+            if (!entry_state(block, state)) continue;
+            run_block(block, state, false);
+            std::optional<FreedSet> &slot = exits[block->getBlockID()];
+            if (slot.has_value() && *slot == state) continue;
+            slot = std::move(state);
+            for (const CFGBlock::AdjacentBlock &succ : block->succs()) {
+                if (const CFGBlock *next = succ.getReachableBlock()) queue.push_back(next);
+            }
+        }
+        if (!queue.empty()) return;
+        for (const CFGBlock *block : *cfg) {
+            FreedSet state;
+            if (!exits[block->getBlockID()].has_value() || !entry_state(block, state)) continue;
+            run_block(block, state, true);
+        }
     }
 
     void note_batch87_function(const FunctionDecl *fn) {

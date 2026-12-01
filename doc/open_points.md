@@ -618,7 +618,7 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   `__extension__`, `asm` (OC-0350), type attributes such as `vector_size`.
   Findings: Zephyr 41, fmt 11, yyjson 9, sqlite 3, imgui 2.
 - **OC-0001**: what Clang diagnoses as an extension warning on by default
-  (incompatible pointer types, excess initialisers, discarded qualifiers and the
+  (pointer types of other signedness, excess initialisers, discarded qualifiers and the
   like). Errors make the unit fail as a whole (reported as such). Flags of the
   project that turn such warnings off (`-Wno-...`) hide them. Translation limits
   are not checked yet. No finding in the real projects.
@@ -627,6 +627,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   are not reported, assignments of constants are (`p = 0;` before the end of
   scope). Findings: yyjson 20 (tests), imgui 8, sqlite 3, Zephyr 1, fmt 0, all
   checked by hand as real dead stores.
+- **OC-0447**: intra-procedural must-analysis on local pointers only; aliases
+  (`q = p; free(p); *q`), struct members, globals, frees inside callees and
+  `realloc` are not followed. No finding in the real projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes
