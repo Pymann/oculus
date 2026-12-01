@@ -1,0 +1,61 @@
+# OC-0214 errno_reset_before_call, OC-0215 errno_checked_after_call and
+# OC-0216 errno_tested_only_after_call (catalogue in Pymann/coding-rules).
+# Read the marks errno_not_reset, errno_not_checked and errno_stale_test
+# (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: ErrnoResetRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 214, "safety.c90-.13.5.errno_reset_before_call", "errno is set to zero before calling a function that sets it", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "errno_not_reset", 214, "errno is tested after this call but is not set to zero before it on every path", out]
+
+- class:
+    name: ErrnoCheckedRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 215, "safety.c90-.13.5.errno_checked_after_call", "errno is tested after calling a function that sets it", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "errno_not_checked", 215, "this call reports failure only through errno, which is not tested on every path before the next library call", out]
+
+- class:
+    name: ErrnoStaleTestRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 216, "safety.c90-.13.5.errno_tested_only_after_call", "errno is tested only right after a function that sets it", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "errno_stale_test", 216, "errno is tested here although the last library call on some path does not set it", out]

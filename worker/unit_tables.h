@@ -13,6 +13,8 @@
 #include <cctype>
 #include <cstring>
 #include <deque>
+#include <functional>
+#include <sstream>
 #include <optional>
 
 #include "clang/AST/ASTContext.h"
@@ -880,6 +882,7 @@ public:
         note_noreturn_returns(decl);
         note_batch87_function(dyn_cast<FunctionDecl>(decl));
         note_batch88_function(dyn_cast<FunctionDecl>(decl));
+        note_batch89_function(dyn_cast<FunctionDecl>(decl));
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -4678,6 +4681,254 @@ public:
             if (!exits[block->getBlockID()].has_value() || !entry_state(block, state)) continue;
             run_block(block, state, true);
         }
+    }
+
+    // OC-0214 / OC-0215 / OC-0216: errno around the library functions that set
+    // it (the standard list: strto*, wcsto*, ftell, fgetpos, fsetpos, fgetwc,
+    // fputwc, wcrtomb, wcsrtombs, mbrtowc, mbrlen, mbsrtowcs). Bool dataflow over
+    // the CFG of one function; only calls of functions declared in system headers
+    // count as library calls.
+    enum class ErrnoEvent { none, zero, write, setter, standard, foreign, unknown, read, test };
+
+    static bool errno_accessor(const CallExpr *call) {
+        const FunctionDecl *callee = call != nullptr ? call->getDirectCallee() : nullptr;
+        if (callee == nullptr || callee->getIdentifier() == nullptr) return false;
+        llvm::StringRef name = callee->getName();
+        return name == "__errno_location" || name == "__error" || name == "_errno" || name == "__errno" ||
+               name == "___errno" || name == "z_errno";
+    }
+
+    static bool errno_object(const Expr *expr) {
+        const auto *unary = expr != nullptr ? dyn_cast<UnaryOperator>(expr->IgnoreParenImpCasts()) : nullptr;
+        if (unary == nullptr || unary->getOpcode() != UO_Deref) return false;
+        return errno_accessor(dyn_cast<CallExpr>(unary->getSubExpr()->IgnoreParenImpCasts()));
+    }
+
+    static bool errno_setter(llvm::StringRef name) {
+        static const std::set<std::string> names = {
+            "ftell", "fgetpos", "fsetpos", "fgetwc", "fputwc", "strtoimax", "strtoumax", "strtol", "strtoul", "strtoll",
+            "strtoull", "strtof", "strtod", "strtold", "wcstoimax", "wcstoumax", "wcstol", "wcstoul", "wcstoll", "wcstoull",
+            "wcstof", "wcstod", "wcstold", "wcrtomb", "wcsrtombs", "mbrtowc", "mbrlen", "mbsrtowcs"};
+        return names.count(name.str()) > 0;
+    }
+
+    // errno is the only sign of failure (OC-0215)
+    static bool errno_only_signal(llvm::StringRef name) {
+        return name.starts_with("strto") || name.starts_with("wcsto");
+    }
+
+    // the functions of the C standard library (C11), other than the setters
+    static bool standard_function(llvm::StringRef name) {
+        static const std::set<std::string> names = [] {
+            std::set<std::string> all;
+            std::istringstream words("abort abs acos acosf acosh acoshf acoshl acosl asctime asin asinf asinh asinhf asinhl asinl atan atan2 atan2f atan2l atanf atanh atanhf atanhl atanl atexit at_quick_exit atof atoi atol atoll bsearch btowc cabs cacos calloc cbrt cbrtf cbrtl ceil ceilf ceill clearerr clock copysign copysignf copysignl cos cosf cosh coshf coshl cosl ctime difftime div erf erfc erfcf erfcl erff erfl exit _Exit exp exp2 exp2f exp2l expf expl expm1 expm1f expm1l fabs fabsf fabsl fclose fdim fdimf fdiml feclearexcept fegetenv fegetexceptflag fegetround feholdexcept feof feraiseexcept ferror fesetenv fesetexceptflag fesetround fetestexcept feupdateenv fflush fgetc fgets fgetws floor floorf floorl fma fmaf fmal fmax fmaxf fmaxl fmin fminf fminl fmod fmodf fmodl fopen fprintf fputc fputs fputws fread free freopen frexp frexpf frexpl fscanf fseek fwide fwprintf fwrite fwscanf getc getchar getenv gets getwc getwchar gmtime hypot hypotf hypotl ilogb ilogbf ilogbl imaxabs imaxdiv isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper iswalnum iswalpha iswblank iswcntrl iswctype iswdigit iswgraph iswlower iswprint iswpunct iswspace iswupper iswxdigit isxdigit labs ldexp ldexpf ldexpl ldiv lgamma lgammaf lgammal llabs lldiv llrint llrintf llrintl llround llroundf llroundl localeconv localtime log log10 log10f log10l log1p log1pf log1pl log2 log2f log2l logb logbf logbl logf logl longjmp lrint lrintf lrintl lround lroundf lroundl malloc mblen mbsinit mbstowcs mbtowc memchr memcmp memcpy memmove memset mktime modf modff modfl nan nanf nanl nearbyint nearbyintf nearbyintl nextafter nextafterf nextafterl nexttoward nexttowardf nexttowardl perror pow powf powl printf putc putchar puts putwc putwchar qsort quick_exit raise rand realloc remainder remainderf remainderl remove remquo remquof remquol rename rewind rint rintf rintl round roundf roundl scalbln scalblnf scalblnl scalbn scalbnf scalbnl scanf setbuf setjmp setlocale setvbuf signal sin sinf sinh sinhf sinhl sinl snprintf sprintf sqrt sqrtf sqrtl srand sscanf strcat strchr strcmp strcoll strcpy strcspn strerror strftime strlen strncat strncmp strncpy strpbrk strrchr strspn strstr strtok strxfrm swprintf swscanf system tan tanf tanh tanhf tanhl tanl tgamma tgammaf tgammal time timespec_get tmpfile tmpnam tolower toupper towctrans towlower towupper trunc truncf truncl ungetc ungetwc vfprintf vfscanf vfwprintf vfwscanf vprintf vscanf vsnprintf vsprintf vsscanf vswprintf vswscanf vwprintf vwscanf wcrtomb wcscat wcschr wcscmp wcscoll wcscpy wcscspn wcsftime wcslen wcsncat wcsncmp wcsncpy wcspbrk wcsrchr wcsrtombs wcsspn wcsstr wcstok wcstombs wcsxfrm wctob wctomb wctrans wctype wmemchr wmemcmp wmemcpy wmemmove wmemset wprintf wscanf aligned_alloc mtx_lock mtx_unlock mtx_init mtx_destroy mtx_trylock mtx_timedlock thrd_create thrd_join thrd_detach thrd_exit thrd_sleep thrd_yield thrd_current thrd_equal cnd_wait cnd_signal cnd_broadcast cnd_init cnd_destroy cnd_timedwait tss_create tss_get tss_set tss_delete call_once");
+            for (std::string word; words >> word;) all.insert(word);
+            return all;
+        }();
+        return names.count(name.str()) > 0;
+    }
+
+    ErrnoEvent errno_event(const Stmt *stmt) const {
+        if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+            if (errno_accessor(call)) return ErrnoEvent::none;
+            const FunctionDecl *callee = call->getDirectCallee();
+            // the program's own functions and calls through pointers may call
+            // a library function that sets errno
+            if (callee == nullptr) return ErrnoEvent::unknown;
+            if (callee->getIdentifier() != nullptr && callee->getName().starts_with("__builtin")) return ErrnoEvent::none;
+            SourceLocation declared = callee->getLocation();
+            if (!sm_.isInSystemHeader(sm_.getExpansionLoc(declared))) return ErrnoEvent::unknown;
+            if (callee->getIdentifier() == nullptr) return ErrnoEvent::foreign;
+            const DeclContext *scope = callee->getDeclContext()->getRedeclContext();
+            bool plain = scope->isTranslationUnit() || scope->isStdNamespace() || scope->isExternCContext();
+            if (plain && errno_setter(callee->getName())) return ErrnoEvent::setter;
+            return plain && standard_function(callee->getName()) ? ErrnoEvent::standard : ErrnoEvent::foreign;
+        }
+        if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            if (!binary->isAssignmentOp() || !errno_object(binary->getLHS())) return ErrnoEvent::none;
+            Expr::EvalResult value;
+            bool zero = binary->getOpcode() == BO_Assign && binary->getRHS()->EvaluateAsInt(value, context_) && value.Val.getInt() == 0;
+            return zero ? ErrnoEvent::zero : ErrnoEvent::write;
+        }
+        const auto *cast = dyn_cast<ImplicitCastExpr>(stmt);
+        if (cast == nullptr || cast->getCastKind() != CK_LValueToRValue || !errno_object(cast->getSubExpr())) return ErrnoEvent::none;
+        const Stmt *user = plain_parent(cast);
+        if (const auto *binary = dyn_cast_or_null<BinaryOperator>(user)) {
+            if (binary->isComparisonOp() || binary->isLogicalOp()) return ErrnoEvent::test;
+        }
+        if (const auto *unary = dyn_cast_or_null<UnaryOperator>(user)) {
+            if (unary->getOpcode() == UO_LNot) return ErrnoEvent::test;
+        }
+        const Expr *operand = cast;
+        const Expr *cond = nullptr;
+        if (const auto *branch = dyn_cast_or_null<IfStmt>(user)) cond = branch->getCond();
+        else if (const auto *loop = dyn_cast_or_null<WhileStmt>(user)) cond = loop->getCond();
+        else if (const auto *loop = dyn_cast_or_null<DoStmt>(user)) cond = loop->getCond();
+        else if (const auto *loop = dyn_cast_or_null<ForStmt>(user)) cond = loop->getCond();
+        else if (const auto *choice = dyn_cast_or_null<SwitchStmt>(user)) cond = choice->getCond();
+        else if (const auto *pick = dyn_cast_or_null<ConditionalOperator>(user)) cond = pick->getCond();
+        if (cond != nullptr && cond->IgnoreParenImpCasts() == operand->IgnoreParenImpCasts()) return ErrnoEvent::test;
+        return ErrnoEvent::read;
+    }
+
+    // forward or backward bool dataflow; `all` selects the meet (and / or);
+    // `step` changes the fact for one event; returns the fact before each
+    // element (forward) or after it (backward), keyed by the statement
+    using ErrnoStep = std::function<void(ErrnoEvent, bool &)>;
+
+    std::map<const Stmt *, bool> errno_flow(const CFG &cfg, const std::map<const Stmt *, ErrnoEvent> &events, bool forward, bool all,
+                                            const ErrnoStep &step) const {
+        std::vector<std::optional<bool>> ends(cfg.getNumBlockIDs());
+        auto event_of = [&](const Stmt *stmt) {
+            auto found = events.find(stmt);
+            return found == events.end() ? ErrnoEvent::none : found->second;
+        };
+        auto start_of = [&](const CFGBlock *block, bool &fact) {
+            if (block == (forward ? &cfg.getEntry() : &cfg.getExit())) {
+                fact = false;
+                return true;
+            }
+            bool seen = false;
+            auto merge = [&](const CFGBlock *other) {
+                if (other == nullptr || !ends[other->getBlockID()].has_value()) return;
+                bool value = *ends[other->getBlockID()];
+                fact = seen ? (all ? (fact && value) : (fact || value)) : value;
+                seen = true;
+            };
+            if (forward) {
+                for (const CFGBlock::AdjacentBlock &pred : block->preds()) merge(pred.getReachableBlock());
+            } else {
+                for (const CFGBlock::AdjacentBlock &succ : block->succs()) merge(succ.getReachableBlock());
+            }
+            return seen;
+        };
+        auto statements = [&](const CFGBlock *block) {
+            std::vector<const Stmt *> list;
+            for (const CFGElement &element : *block) {
+                if (std::optional<CFGStmt> item = element.getAs<CFGStmt>()) list.push_back(item->getStmt());
+            }
+            if (!forward) std::reverse(list.begin(), list.end());
+            return list;
+        };
+        std::deque<const CFGBlock *> queue{forward ? &cfg.getEntry() : &cfg.getExit()};
+        size_t budget = 64 * cfg.getNumBlockIDs() + 64;
+        while (!queue.empty() && budget-- > 0) {
+            const CFGBlock *block = queue.front();
+            queue.pop_front();
+            bool fact = false;
+            if (!start_of(block, fact)) continue;
+            for (const Stmt *stmt : statements(block)) step(event_of(stmt), fact);
+            std::optional<bool> &slot = ends[block->getBlockID()];
+            if (slot.has_value() && *slot == fact) continue;
+            slot = fact;
+            if (forward) {
+                for (const CFGBlock::AdjacentBlock &succ : block->succs()) {
+                    if (const CFGBlock *next = succ.getReachableBlock()) queue.push_back(next);
+                }
+            } else {
+                for (const CFGBlock::AdjacentBlock &pred : block->preds()) {
+                    if (const CFGBlock *next = pred.getReachableBlock()) queue.push_back(next);
+                }
+            }
+        }
+        std::map<const Stmt *, bool> facts;
+        if (!queue.empty()) return facts;
+        for (const CFGBlock *block : cfg) {
+            bool fact = false;
+            if (!ends[block->getBlockID()].has_value() || !start_of(block, fact)) continue;
+            for (const Stmt *stmt : statements(block)) {
+                facts[stmt] = fact;
+                step(event_of(stmt), fact);
+            }
+        }
+        return facts;
+    }
+
+    void note_batch89_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        // only functions that touch errno or call a setter get a CFG
+        bool relevant = false;
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty() && !relevant) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+                const FunctionDecl *callee = call->getDirectCallee();
+                if (errno_accessor(call) || (callee != nullptr && callee->getIdentifier() != nullptr && errno_setter(callee->getName())))
+                    relevant = true;
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        if (!relevant) return;
+        CFG::BuildOptions options;
+        options.setAllAlwaysAdd();
+        options.PruneTriviallyFalseEdges = false;
+        std::unique_ptr<CFG> cfg = CFG::buildCFG(fn, fn->getBody(), &context_, options);
+        if (cfg == nullptr) return;
+        std::map<const Stmt *, ErrnoEvent> events;
+        bool reads = false;
+        bool setters = false;
+        for (const CFGBlock *block : *cfg) {
+            for (const CFGElement &element : *block) {
+                std::optional<CFGStmt> item = element.getAs<CFGStmt>();
+                if (!item) continue;
+                ErrnoEvent event = errno_event(item->getStmt());
+                if (event == ErrnoEvent::none) continue;
+                events[item->getStmt()] = event;
+                if (event == ErrnoEvent::read || event == ErrnoEvent::test) reads = true;
+                if (event == ErrnoEvent::setter) setters = true;
+            }
+        }
+        if (!reads && !setters) return;
+        auto library = [](ErrnoEvent event) {
+            return event == ErrnoEvent::setter || event == ErrnoEvent::standard || event == ErrnoEvent::foreign;
+        };
+        auto looked_at = [](ErrnoEvent event) { return event == ErrnoEvent::read || event == ErrnoEvent::test; };
+        // errno known to be zero: set by `errno = 0`, lost at any library call
+        auto zeroed = errno_flow(*cfg, events, true, true, [&](ErrnoEvent event, bool &fact) {
+            if (event == ErrnoEvent::zero) fact = true;
+            else if (event == ErrnoEvent::write || library(event)) fact = false;
+        });
+        // errno set by the last library call: a setter or a non-standard one
+        auto fresh = errno_flow(*cfg, events, true, true, [&](ErrnoEvent event, bool &fact) {
+            if (event == ErrnoEvent::setter || event == ErrnoEvent::foreign || event == ErrnoEvent::unknown) fact = true;
+            else if (event == ErrnoEvent::standard) fact = false;
+        });
+        // errno read on some path before another setter or write
+        auto read_ahead = errno_flow(*cfg, events, false, false, [&](ErrnoEvent event, bool &fact) {
+            if (looked_at(event)) fact = true;
+            else if (event == ErrnoEvent::setter || event == ErrnoEvent::foreign || event == ErrnoEvent::unknown || event == ErrnoEvent::zero ||
+                     event == ErrnoEvent::write)
+                fact = false;
+        });
+        // errno read on every path before the next library call or the end
+        auto tested_ahead = errno_flow(*cfg, events, false, true, [&](ErrnoEvent event, bool &fact) {
+            if (looked_at(event)) fact = true;
+            else if (library(event)) fact = false;
+        });
+        for (const auto &[stmt, event] : events) {
+            if (event == ErrnoEvent::setter) {
+                const auto *call = cast<CallExpr>(stmt);
+                auto before = zeroed.find(stmt);
+                auto after = read_ahead.find(stmt);
+                auto checked = tested_ahead.find(stmt);
+                if (before == zeroed.end() || after == read_ahead.end() || checked == tested_ahead.end()) continue;
+                if (!before->second && after->second) mark_errno("errno_not_reset", call->getBeginLoc());
+                if (before->second && !checked->second && errno_only_signal(call->getDirectCallee()->getName()))
+                    mark_errno("errno_not_checked", call->getBeginLoc());
+            } else if (event == ErrnoEvent::test) {
+                auto known = fresh.find(stmt);
+                if (known != fresh.end() && !known->second) mark_errno("errno_stale_test", stmt->getBeginLoc());
+            }
+        }
+    }
+
+    void mark_errno(const char *mark, SourceLocation loc) {
+        SourceLocation at = sm_.getExpansionLoc(loc);
+        if (at.isInvalid() || !user_location(sm_, at)) return;
+        add_ast_mark(mark, at);
     }
 
     void note_batch87_function(const FunctionDecl *fn) {

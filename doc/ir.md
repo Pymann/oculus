@@ -1052,6 +1052,23 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   pointers whose address is taken, captured or bound to a reference, and
   functions with asm, setjmp, lambdas or blocks; realloc is not followed,
   OC-0447).
+  Batch 89 marks: `errno_not_reset`, `errno_not_checked`, `errno_stale_test`
+  (errno around the standard functions that set it: strto*, wcsto*, ftell,
+  fgetpos, fsetpos, fgetwc, fputwc, wcrtomb, wcsrtombs, mbrtowc, mbrlen,
+  mbsrtowcs; errno is recognised as a dereferenced call of the C library's
+  accessor (`__errno_location`, `__error`, `_errno`, `__errno`, `z_errno`).
+  Bool dataflow over the CFG of one function (built only when the function
+  touches errno or calls a setter). Calls of functions declared in system
+  headers are library calls, split into the setters, the other functions of
+  the C standard library (by name), and the rest (POSIX and the like, taken as
+  setting errno); calls of the program's own functions and through pointers
+  are taken as possibly setting errno. `errno_not_reset`: a setter call with no `errno = 0`
+  after the last library call on some path, whose errno is read on some path
+  before the next setter or write (OC-0214). `errno_not_checked`: a strto*/wcsto*
+  call after `errno = 0` whose errno is not read on every path before the next
+  library call or the end (OC-0215). `errno_stale_test`: errno compared, negated
+  or used as a condition when on some path the last library call was a
+  standard function that does not set it, or there was none (OC-0216)).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

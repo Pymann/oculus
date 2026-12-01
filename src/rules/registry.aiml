@@ -158,6 +158,7 @@
 - import: "src/rules/thread_library_objects.aiml"
 - import: "src/rules/dead_stores.aiml"
 - import: "src/rules/freed_memory.aiml"
+- import: "src/rules/errno_flow.aiml"
 
 - class:
     name: RuleRegistry
@@ -921,6 +922,12 @@
             - call: [<.rules.push, r0326]
             - decl: [r0447, ptr<Rule>, { new: UseAfterFreeRule }]
             - call: [<.rules.push, r0447]
+            - decl: [r0214, ptr<Rule>, { new: ErrnoResetRule }]
+            - call: [<.rules.push, r0214]
+            - decl: [r0215, ptr<Rule>, { new: ErrnoCheckedRule }]
+            - call: [<.rules.push, r0215]
+            - decl: [r0216, ptr<Rule>, { new: ErrnoStaleTestRule }]
+            - call: [<.rules.push, r0216]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

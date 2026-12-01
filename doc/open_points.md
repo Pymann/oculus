@@ -630,6 +630,12 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0447**: intra-procedural must-analysis on local pointers only; aliases
   (`q = p; free(p); *q`), struct members, globals, frees inside callees and
   `realloc` are not followed. No finding in the real projects.
+- **OC-0214 / OC-0215 / OC-0216**: one function at a time; errno set or read
+  in callees is not followed (the program's own calls are taken as possibly
+  setting errno). Math functions are not setters. Standard functions that POSIX
+  documents as setting errno (fopen, fflush...) count as not setting it.
+  Findings: fmt 4 (OC-0216 after fopen and fflush in EINTR retry loops, errno
+  read at function entry in gtest; OC-0214 strtoull in gtest), others 0.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes
