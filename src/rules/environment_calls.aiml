@@ -1,5 +1,5 @@
-# OC-0457, OC-0460 (catalogue in Pymann/coding-rules). They read
-# marks of IrFile.lexical_marks that the frontend sets (doc/ir.md): putenv_automatic, unchecked_setuid.
+# OC-0457, OC-0460, OC-0461 (catalogue in Pymann/coding-rules). They read
+# marks of IrFile.lexical_marks that the frontend sets (doc/ir.md): putenv_automatic, unchecked_setuid, shared_after_fork.
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -40,3 +40,20 @@
           return: void
           body:
             - call: [mark_findings, unit, "unchecked_setuid", 460, "the result of the privilege change is not checked; the process may go on with its old rights", out]
+
+- class:
+    name: ForkSharedFileRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 461, "security.c90-.21.1.fork_fd_race", "File descriptors are not shared through fork in a way that races", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "shared_after_fork", 461, "this file was opened before fork and both the child and the parent use it; their reads and writes interleave, close it on one side first", out]

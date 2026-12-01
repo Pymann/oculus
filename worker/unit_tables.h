@@ -891,6 +891,7 @@ public:
         note_batch106_function(dyn_cast<FunctionDecl>(decl));
         note_batch108_function(dyn_cast<FunctionDecl>(decl));
         note_batch111_function(dyn_cast<FunctionDecl>(decl));
+        note_batch112_function(dyn_cast<FunctionDecl>(decl));
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -11234,6 +11235,164 @@ public:
                 if (place.isValid() && user_location(sm_, place) && marked.count(place) == 0) {
                     marked.insert(place);
                     add_ast_mark("unreleased_resource", place);
+                }
+            }
+        }
+    }
+
+    // OC-0461: a descriptor or stream opened before fork in the function that
+    // the child branch (`if (pid == 0)` that ends in _exit, exit or exec) and the
+    // parent side (its else branch or the statements after it) both use for
+    // I/O before closing it (mark shared_after_fork at the child's use).
+    static bool opening_call(const Expr *expr) {
+        const auto *call = dyn_cast_or_null<CallExpr>(expr != nullptr ? expr->IgnoreParenCasts() : nullptr);
+        return library_callee(call, {"open", "open64", "openat", "creat", "fopen", "fopen64", "fdopen"}) != nullptr;
+    }
+    static bool io_call(const CallExpr *call) {
+        return library_callee(call, {"read", "write", "pread", "pwrite", "readv", "writev", "lseek", "send", "recv", "fprintf", "vfprintf", "fputs",
+                                     "fputc", "putc", "fwrite", "fread", "fgets", "fgetc", "getc", "fscanf", "fseek", "ftell", "fflush", "rewind",
+                                     "ftruncate", "fsync"}) != nullptr;
+    }
+    static bool closing_call(const CallExpr *call) { return library_callee(call, {"close", "fclose"}) != nullptr; }
+    // the first I/O use of `var` in `region` before a close (nullptr if none)
+    const Expr *first_io_use(const Stmt *region, const VarDecl *var) const {
+        std::vector<const CallExpr *> calls;
+        std::vector<const Stmt *> work{region};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (const auto *call = dyn_cast<CallExpr>(stmt)) calls.push_back(call);
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        std::sort(calls.begin(), calls.end(), [&](const CallExpr *one, const CallExpr *two) {
+            return sm_.isBeforeInTranslationUnit(one->getBeginLoc(), two->getBeginLoc());
+        });
+        for (const CallExpr *call : calls) {
+            bool uses = false;
+            const Expr *at = nullptr;
+            for (const Expr *arg : call->arguments()) {
+                const auto *ref = dyn_cast<DeclRefExpr>(arg->IgnoreParenCasts());
+                if (ref != nullptr && ref->getDecl() == var) {
+                    uses = true;
+                    at = ref;
+                }
+            }
+            if (!uses) continue;
+            if (closing_call(call)) return nullptr;
+            if (io_call(call)) return at;
+        }
+        return nullptr;
+    }
+    // the branch of `test` taken in the child (`pid == 0`, `!pid`, `pid != 0`)
+    static int child_branch(const Expr *cond, const VarDecl *pid) {
+        const Expr *plain = cond->IgnoreParenImpCasts();
+        bool flip = false;
+        while (const auto *negate = dyn_cast<UnaryOperator>(plain)) {
+            if (negate->getOpcode() != UO_LNot) break;
+            flip = !flip;
+            plain = negate->getSubExpr()->IgnoreParenImpCasts();
+        }
+        int when_zero = -1;
+        if (const auto *ref = dyn_cast<DeclRefExpr>(plain)) {
+            if (ref->getDecl() == pid) when_zero = 1;
+        } else if (const auto *compare = dyn_cast<BinaryOperator>(plain)) {
+            __int128 value = -1;
+            const auto *ref = dyn_cast<DeclRefExpr>(compare->getLHS()->IgnoreParenImpCasts());
+            if (compare->isEqualityOp() && ref != nullptr && ref->getDecl() == pid && literal_value(compare->getRHS(), value) && value == 0) {
+                when_zero = compare->getOpcode() == BO_EQ ? 0 : 1;
+            }
+        }
+        if (when_zero < 0) return -1;
+        // 0: then is the child, 1: else is the child
+        return flip ? 1 - when_zero : when_zero;
+    }
+    void note_batch112_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        std::vector<std::pair<const VarDecl *, const Stmt *>> opened;
+        std::vector<std::pair<const VarDecl *, const Stmt *>> forks;
+        std::vector<const IfStmt *> tests;
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (const auto *group = dyn_cast<DeclStmt>(stmt)) {
+                for (const Decl *decl : group->decls()) {
+                    const auto *var = dyn_cast<VarDecl>(decl);
+                    if (var == nullptr || !var->hasLocalStorage()) continue;
+                    if (opening_call(var->getInit())) opened.push_back({var, group});
+                    if (library_callee(dyn_cast_or_null<CallExpr>(var->getInit() != nullptr ? var->getInit()->IgnoreParenCasts() : nullptr), {"fork"}) != nullptr) forks.push_back({var, group});
+                }
+            } else if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+                if (binary->getOpcode() == BO_Assign) {
+                    const auto *ref = dyn_cast<DeclRefExpr>(binary->getLHS()->IgnoreParenImpCasts());
+                    const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+                    if (var != nullptr && var->hasLocalStorage()) {
+                        if (opening_call(binary->getRHS())) opened.push_back({var, binary});
+                        if (library_callee(dyn_cast<CallExpr>(binary->getRHS()->IgnoreParenCasts()), {"fork"}) != nullptr) forks.push_back({var, binary});
+                    }
+                }
+            } else if (const auto *test = dyn_cast<IfStmt>(stmt)) {
+                tests.push_back(test);
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        if (opened.empty() || forks.empty()) return;
+        for (const auto &fork : forks) {
+            for (const IfStmt *test : tests) {
+                int side = child_branch(test->getCond(), fork.first);
+                if (side < 0 || !sequenced_before(statement_anchor(fork.second), test)) continue;
+                const Stmt *child = side == 0 ? test->getThen() : test->getElse();
+                const Stmt *other = side == 0 ? test->getElse() : test->getThen();
+                if (child == nullptr) continue;
+                bool leaves = leaving_branch(child);
+                for (const auto &open : opened) {
+                    if (!sequenced_before(statement_anchor(open.second), statement_anchor(fork.second))) continue;
+                    const Expr *in_child = first_io_use(child, open.first);
+                    if (in_child == nullptr) continue;
+                    const Expr *in_parent = other != nullptr ? first_io_use(other, open.first) : nullptr;
+                    if (in_parent == nullptr && leaves) {
+                        // statements after the test in the same block
+                        auto parents = context_.getParents(*test);
+                        const auto *block = parents.size() == 1 ? parents[0].get<CompoundStmt>() : nullptr;
+                        if (block != nullptr) {
+                            bool after = false;
+                            for (const Stmt *item : block->body()) {
+                                if (item == test) {
+                                    after = true;
+                                    continue;
+                                }
+                                if (!after) continue;
+                                const Expr *use = first_io_use(item, open.first);
+                                if (use != nullptr) {
+                                    in_parent = use;
+                                    break;
+                                }
+                                bool closes = false;
+                                std::vector<const Stmt *> scan{item};
+                                while (!scan.empty() && !closes) {
+                                    const Stmt *here = scan.back();
+                                    scan.pop_back();
+                                    if (here == nullptr) continue;
+                                    if (const auto *call = dyn_cast<CallExpr>(here)) {
+                                        if (closing_call(call)) {
+                                            for (const Expr *arg : call->arguments()) {
+                                                const auto *ref = dyn_cast<DeclRefExpr>(arg->IgnoreParenCasts());
+                                                closes = closes || (ref != nullptr && ref->getDecl() == open.first);
+                                            }
+                                        }
+                                    }
+                                    for (const Stmt *next : here->children()) scan.push_back(next);
+                                }
+                                if (closes) break;
+                            }
+                        }
+                    }
+                    if (in_parent == nullptr) continue;
+                    SourceLocation place = sm_.getExpansionLoc(in_child->getBeginLoc());
+                    if (place.isValid() && user_location(sm_, place)) add_ast_mark("shared_after_fork", place);
                 }
             }
         }

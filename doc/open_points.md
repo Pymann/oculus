@@ -697,6 +697,8 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   checked. No finding in the real projects.
 - **OC-0465**: one function; locks held by callers and blocking project
   functions need phase 2. No finding in the real projects.
+- **OC-0461**: one function and the structured `if (pid == 0)` shape only. No
+  finding in the real projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

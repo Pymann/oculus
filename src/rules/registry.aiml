@@ -986,6 +986,8 @@
             - call: [<.rules.push, r0226]
             - decl: [r0465, ptr<Rule>, { new: BlockingUnderLockRule }]
             - call: [<.rules.push, r0465]
+            - decl: [r0461, ptr<Rule>, { new: ForkSharedFileRule }]
+            - call: [<.rules.push, r0461]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

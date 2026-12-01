@@ -1,0 +1,2 @@
+bad.c:10:21
+bad_stream.c:16:32
