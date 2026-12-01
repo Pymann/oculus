@@ -667,6 +667,8 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0430**: sources and formats in the same function only; input passed in
   through parameters or globals is not followed. No finding in the real
   projects.
+- **OC-0011**: whole statements only; calls of functions without effects are
+  known only through pure/const attributes. No finding in the real projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

@@ -1122,6 +1122,12 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   family call, or syslog, is main's `argv[k]` with argv not written, a pointer
   set once from getenv/secure_getenv, or an array filled by fgets, gets, fread,
   read, recv or recvfrom and not assigned, all in the same function, OC-0430).
+  Batch 101 mark: `dead_operation` (an expression statement in a block, a branch
+  or a loop body without any effect, volatile accesses and calls counting as
+  effects, or a discarded call of a function declared pure or const with
+  arguments without effects; not for casts to void, statements with any macro
+  in them and the value of a statement expression, OC-0011; overwritten
+  assignments are OC-0326).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

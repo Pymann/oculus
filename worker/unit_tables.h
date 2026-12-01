@@ -9835,6 +9835,62 @@ public:
         if (at.isValid() && user_location(sm_, at)) add_ast_mark("lossy_known_conversion", at);
     }
 
+    // OC-0011: an expression statement without any effect (no call, no write,
+    // no volatile access), and a discarded call of a function declared pure or
+    // const. Casts to void, statements written through macros and the value of
+    // a statement expression are left out.
+    void dead_statement(const Stmt *stmt, bool last_value) {
+        const auto *expr = dyn_cast_or_null<Expr>(stmt);
+        if (expr == nullptr || last_value || expr->isValueDependent() || expr->isTypeDependent()) return;
+        if (stmt->getBeginLoc().isMacroID() || stmt->getEndLoc().isMacroID() || !spelled_plainly(stmt)) return;
+        const Expr *plain = expr->IgnoreParens();
+        if (const auto *cast = dyn_cast<CStyleCastExpr>(plain)) {
+            if (cast->getType()->isVoidType()) return;
+        }
+        if (const auto *cast = dyn_cast<CXXStaticCastExpr>(plain)) {
+            if (cast->getType()->isVoidType()) return;
+        }
+        bool dead = !expr->HasSideEffects(context_, true);
+        if (!dead) {
+            const auto *call = dyn_cast<CallExpr>(plain);
+            const FunctionDecl *callee = call != nullptr ? call->getDirectCallee() : nullptr;
+            if (callee != nullptr && (callee->hasAttr<PureAttr>() || callee->hasAttr<ConstAttr>()) && !callee->getReturnType()->isVoidType()) {
+                dead = true;
+                for (const Expr *arg : call->arguments()) {
+                    if (arg->HasSideEffects(context_, true)) dead = false;
+                }
+            }
+        }
+        if (!dead) return;
+        if (user_location(sm_, plain->getBeginLoc())) add_ast_mark("dead_operation", plain->getBeginLoc());
+    }
+
+    void note_batch101(const Stmt *stmt) {
+        auto inner = [](const Stmt *one) {
+            for (int depth = 0; depth < 16 && one != nullptr; ++depth) {
+                if (const auto *label = dyn_cast<LabelStmt>(one)) one = label->getSubStmt();
+                else if (const auto *option = dyn_cast<SwitchCase>(one)) one = option->getSubStmt();
+                else break;
+            }
+            return one;
+        };
+        if (const auto *block = dyn_cast<CompoundStmt>(stmt)) {
+            auto parents = context_.getParents(*block);
+            bool value = !parents.empty() && parents[0].get<StmtExpr>() != nullptr;
+            const Stmt *last = block->body_empty() ? nullptr : block->body_back();
+            for (const Stmt *child : block->body()) dead_statement(inner(child), value && child == last);
+        } else if (const auto *branch = dyn_cast<IfStmt>(stmt)) {
+            dead_statement(inner(branch->getThen()), false);
+            dead_statement(inner(branch->getElse()), false);
+        } else if (const auto *loop = dyn_cast<WhileStmt>(stmt)) {
+            dead_statement(inner(loop->getBody()), false);
+        } else if (const auto *loop = dyn_cast<ForStmt>(stmt)) {
+            dead_statement(inner(loop->getBody()), false);
+        } else if (const auto *loop = dyn_cast<DoStmt>(stmt)) {
+            dead_statement(inner(loop->getBody()), false);
+        }
+    }
+
     void note_batch86(const Stmt *stmt) {
         const LangOptions &lang = context_.getLangOpts();
         if (const auto *gnu = dyn_cast<StmtExpr>(stmt)) {
@@ -12259,6 +12315,7 @@ public:
             note_batch96(stmt);
             note_batch97(stmt);
             if (const auto *explicit_cast = dyn_cast<ExplicitCastExpr>(stmt)) note_batch99(explicit_cast);
+            note_batch101(stmt);
         }
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {

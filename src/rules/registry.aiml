@@ -928,6 +928,8 @@
             - call: [<.rules.push, r0001]
             - decl: [r0326, ptr<Rule>, { new: DeadStoreRule }]
             - call: [<.rules.push, r0326]
+            - decl: [r0011, ptr<Rule>, { new: DeadCodeRule }]
+            - call: [<.rules.push, r0011]
             - decl: [r0447, ptr<Rule>, { new: UseAfterFreeRule }]
             - call: [<.rules.push, r0447]
             - decl: [r0214, ptr<Rule>, { new: ErrnoResetRule }]
