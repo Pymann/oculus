@@ -646,6 +646,12 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   sizes from data flow are not followed. No finding in the real projects.
 - **OC-0124**: only arguments of known extent; a pointer parameter passed on
   is the caller's contract. No finding in the real projects.
+- **OC-0204**: constant lengths and objects of known size only.
+  Findings: none (the four sqlite `memset(&p->member, 0, sizeof(*p) -
+  offsetof(...))` clear the rest of the struct and are not reported).
+- **OC-0474**: only arrays filled by their initialiser; `strncpy` without a
+  terminator and printf `%s` arguments are not followed. No finding in the real
+  projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

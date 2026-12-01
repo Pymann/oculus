@@ -1,0 +1,43 @@
+# OC-0204 string_size_argument and OC-0474 null_terminated_string_args
+# (catalogue in Pymann/coding-rules).  Read the marks oversized_length and
+# unterminated_string_argument (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: StringSizeArgumentRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 204, "security.c90-.13.4.string_size_argument", "size_t arguments of string.h functions fit the objects", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "oversized_length", 204, "this length is larger than an object the function accesses through its pointer arguments", out]
+
+- class:
+    name: TerminatedStringArgumentRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 474, "security.c90-.13.4.null_terminated_string_args", "Functions expecting a string only receive null-terminated arrays", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "unterminated_string_argument", 474, "this array has no terminating null: its initialiser fills every element, but the function reads a string", out]

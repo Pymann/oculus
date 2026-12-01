@@ -9383,6 +9383,130 @@ public:
         }
     }
 
+    // OC-0204: a constant length argument of a <string.h> function larger than
+    // an object of known size that the function reads or writes through a
+    // pointer argument (an array, `&object`, `&a[k]`, `a + k` with a literal k).
+    bool object_bytes(const Expr *arg, uint64_t &bytes) const {
+        const Expr *plain = arg->IgnoreParenImpCasts();
+        uint64_t offset = 0;
+        const Expr *base = plain;
+        if (const auto *unary = dyn_cast<UnaryOperator>(plain)) {
+            if (unary->getOpcode() != UO_AddrOf) return false;
+            const Expr *inner = unary->getSubExpr()->IgnoreParens();
+            if (const auto *index = dyn_cast<ArraySubscriptExpr>(inner)) {
+                __int128 value = 0;
+                if (!literal_value(index->getIdx(), value) || value < 0) return false;
+                const Expr *array = index->getBase()->IgnoreParenImpCasts();
+                const auto *type = context_.getAsConstantArrayType(array->getType());
+                if (type == nullptr || !(isa<DeclRefExpr>(array) || isa<MemberExpr>(array))) return false;
+                if (isa<MemberExpr>(array) && type->getSize().getZExtValue() <= 1) return false;
+                uint64_t total = context_.getTypeSize(array->getType()) / 8;
+                uint64_t skip = static_cast<uint64_t>(value) * (context_.getTypeSize(type->getElementType()) / 8);
+                if (skip > total) return false;
+                bytes = total - skip;
+                return true;
+            }
+            if (!isa<DeclRefExpr>(inner) && !isa<MemberExpr>(inner)) return false;
+            if (inner->getType()->isIncompleteType() || inner->getType()->isDependentType()) return false;
+            // `&object.member`: the rest of the enclosing object from the member on
+            // (clearing a struct from one member to its end) is accessible
+            if (const auto *member = dyn_cast<MemberExpr>(inner)) {
+                const auto *field = dyn_cast<FieldDecl>(member->getMemberDecl());
+                QualType outer = member->getBase()->getType();
+                if (member->isArrow() && !outer.isNull()) outer = outer->getPointeeType();
+                const RecordDecl *record = outer.isNull() ? nullptr : outer->getAsRecordDecl();
+                if (field == nullptr || record == nullptr || record->isInvalidDecl() || !record->isCompleteDefinition() ||
+                    record->hasFlexibleArrayMember() || field->isBitField())
+                    return false;
+                const ASTRecordLayout &layout = context_.getASTRecordLayout(record);
+                uint64_t start = layout.getFieldOffset(field->getFieldIndex()) / 8;
+                uint64_t total = layout.getSize().getQuantity();
+                if (start > total) return false;
+                bytes = total - start;
+                return bytes > 0;
+            }
+            if (const auto *record = inner->getType()->getAsRecordDecl()) {
+                if (record->hasFlexibleArrayMember()) return false;
+            }
+            bytes = context_.getTypeSize(inner->getType()) / 8;
+            return bytes > 0;
+        }
+        if (const auto *binary = dyn_cast<BinaryOperator>(plain)) {
+            __int128 value = 0;
+            if (binary->getOpcode() != BO_Add || !literal_value(binary->getRHS(), value) || value < 0) return false;
+            base = binary->getLHS()->IgnoreParenImpCasts();
+            offset = static_cast<uint64_t>(value);
+        }
+        if (!isa<DeclRefExpr>(base) && !isa<MemberExpr>(base)) return false;
+        const auto *type = context_.getAsConstantArrayType(base->getType());
+        if (type == nullptr || (isa<MemberExpr>(base) && type->getSize().getZExtValue() <= 1)) return false;
+        uint64_t total = context_.getTypeSize(base->getType()) / 8;
+        uint64_t skip = offset * (context_.getTypeSize(type->getElementType()) / 8);
+        if (skip > total) return false;
+        bytes = total - skip;
+        return true;
+    }
+
+    void note_batch94(const Stmt *stmt) {
+        const auto *call = dyn_cast<CallExpr>(stmt);
+        if (call == nullptr) return;
+        // pointer arguments read or written over the full length, and the length
+        std::vector<unsigned> pointers;
+        unsigned length = 2;
+        if (library_callee(call, {"memcpy", "memmove", "memcmp"}) != nullptr) pointers = {0, 1};
+        else if (library_callee(call, {"memset", "memchr", "strncpy"}) != nullptr) pointers = {0};
+        else return;
+        if (call->getNumArgs() != 3) return;
+        const Expr *size = call->getArg(length);
+        Expr::EvalResult result;
+        if (size->isValueDependent() || !size->EvaluateAsInt(result, context_)) return;
+        const llvm::APSInt &value = result.Val.getInt();
+        if (value.isNegative() || value.getActiveBits() > 63) return;
+        const uint64_t wanted = value.getZExtValue();
+        for (unsigned idx : pointers) {
+            uint64_t bytes = 0;
+            if (!object_bytes(call->getArg(idx), bytes) || wanted <= bytes) continue;
+            SourceLocation at = sm_.getExpansionLoc(size->IgnoreParenImpCasts()->getBeginLoc());
+            if (at.isValid() && user_location(sm_, at)) add_ast_mark("oversized_length", at);
+            return;
+        }
+    }
+
+    // OC-0474: a char array that its string literal initialiser fills without
+    // the terminator (`char code[3] = "abc"`), unchanged since, passed where a
+    // <string.h> or <stdlib.h> function reads a string.
+    static bool unterminated_by_init(const VarDecl *var, ASTContext &context) {
+        if (var == nullptr || var->getInit() == nullptr) return false;
+        const auto *array = context.getAsConstantArrayType(var->getType());
+        if (array == nullptr || !array->getElementType()->isCharType()) return false;
+        const auto *literal = dyn_cast<StringLiteral>(var->getInit()->IgnoreParenImpCasts());
+        if (literal == nullptr || literal->getCharByteWidth() != 1) return false;
+        return array->getSize().getZExtValue() == literal->getLength() && literal->getLength() > 0;
+    }
+
+    void note_batch95(const Stmt *stmt) {
+        const auto *call = dyn_cast<CallExpr>(stmt);
+        if (call == nullptr) return;
+        std::vector<unsigned> strings;
+        if (library_callee(call, {"strlen", "strchr", "strrchr", "strdup", "puts", "atoi", "atol", "atoll", "atof", "strtol",
+                                  "strtoul", "strtoll", "strtoull", "strtod", "strtof", "strtold", "fputs"}) != nullptr)
+            strings = {0};
+        else if (library_callee(call, {"strcpy", "strcat"}) != nullptr) strings = {1};
+        else if (library_callee(call, {"strcmp", "strstr", "strspn", "strcspn", "strpbrk", "strcoll"}) != nullptr) strings = {0, 1};
+        else return;
+        for (unsigned idx : strings) {
+            if (idx >= call->getNumArgs()) continue;
+            const Expr *arg = call->getArg(idx)->IgnoreParenImpCasts();
+            const auto *ref = dyn_cast<DeclRefExpr>(arg);
+            const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+            if (!unterminated_by_init(var, context_)) continue;
+            bool fixed = var->getType().isConstQualified() || (var->hasLocalStorage() && !mutated_in_function(var));
+            if (!fixed || var->getType().isVolatileQualified()) continue;
+            SourceLocation at = sm_.getExpansionLoc(arg->getBeginLoc());
+            if (at.isValid() && user_location(sm_, at)) add_ast_mark("unterminated_string_argument", at);
+        }
+    }
+
     void note_batch86(const Stmt *stmt) {
         const LangOptions &lang = context_.getLangOpts();
         if (const auto *gnu = dyn_cast<StmtExpr>(stmt)) {
@@ -11802,6 +11926,8 @@ public:
             note_batch90(stmt);
             note_batch91(stmt);
             note_batch93(stmt);
+            note_batch94(stmt);
+            note_batch95(stmt);
         }
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {

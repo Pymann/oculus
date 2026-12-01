@@ -1092,6 +1092,14 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   declared as an array with a size, whose known extent is smaller: an array, an
   array member of more than one element, `&a[k]` or `a + k` with a literal `k`,
   or a string literal; pointers of unknown extent are not reported, OC-0124).
+  Batch 94 mark: `oversized_length` (memcpy, memmove, memcmp: both pointers;
+  memset, memchr, strncpy: the first; a constant length larger than an object of
+  known size behind the pointer: an array, `&object`, `&a[k]`, `a + k` with a
+  literal k; for `&object.member` the rest of the enclosing struct from the
+  member on counts, OC-0204). Batch 95 mark: `unterminated_string_argument` (a
+  char array whose string literal initialiser fills it without the terminator,
+  const or unchanged in its function, passed where strlen, strcpy, strcmp and
+  the like read a string, OC-0474).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
