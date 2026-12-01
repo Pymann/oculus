@@ -642,6 +642,10 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   No finding in the real projects.
 - **OC-0095**: side effects inside called functions and aliasing through
   different pointers are not followed. No finding in the real projects.
+- **OC-0473**: only the two shapes in doc/ir.md batch 92; sprintf, strcat and
+  sizes from data flow are not followed. No finding in the real projects.
+- **OC-0124**: only arguments of known extent; a pointer parameter passed on
+  is the caller's contract. No finding in the real projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

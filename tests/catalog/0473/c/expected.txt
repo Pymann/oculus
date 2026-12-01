@@ -1,0 +1,2 @@
+bad.c:8:22
+bad_array.c:6:18

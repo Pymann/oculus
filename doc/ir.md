@@ -1085,6 +1085,13 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   call modifies while another operand reads or modifies it; a volatile object
   read in two such operands; C++17 sequencing of `<<`, `>>`, `=` and `[]`
   respected; objects behind different pointer names are not compared, OC-0095).
+  Batch 92 mark: `short_string_buffer` (strcpy/stpcpy into a pointer written once
+  as `malloc(strlen(s))` with the unchanged `s` as source, or of a string literal
+  into a local char array that its characters fill without the terminator,
+  OC-0473). Batch 93 mark: `short_array_argument` (C: an argument for a parameter
+  declared as an array with a size, whose known extent is smaller: an array, an
+  array member of more than one element, `&a[k]` or `a + k` with a literal `k`,
+  or a string literal; pointers of unknown extent are not reported, OC-0124).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

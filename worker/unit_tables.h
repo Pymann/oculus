@@ -883,6 +883,7 @@ public:
         note_batch87_function(dyn_cast<FunctionDecl>(decl));
         note_batch88_function(dyn_cast<FunctionDecl>(decl));
         note_batch89_function(dyn_cast<FunctionDecl>(decl));
+        note_batch92_function(dyn_cast<FunctionDecl>(decl));
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -4929,6 +4930,93 @@ public:
         SourceLocation at = sm_.getExpansionLoc(loc);
         if (at.isInvalid() || !user_location(sm_, at)) return;
         add_ast_mark(mark, at);
+    }
+
+    // OC-0473: a string copied into a buffer one byte short: `p = malloc(strlen(s))`
+    // (p written once, s unchanged) followed by strcpy(p, s), and strcpy of a
+    // string literal into a local char array whose size it fills without room
+    // for the terminator.
+    static const FunctionDecl *library_callee(const CallExpr *call, std::initializer_list<llvm::StringRef> names) {
+        const FunctionDecl *callee = call != nullptr ? call->getDirectCallee() : nullptr;
+        if (callee == nullptr || callee->getIdentifier() == nullptr) return nullptr;
+        const DeclContext *scope = callee->getDeclContext()->getRedeclContext();
+        if (!scope->isTranslationUnit() && !scope->isStdNamespace() && !scope->isExternCContext()) return nullptr;
+        for (llvm::StringRef name : names) {
+            if (callee->getName() == name) return callee;
+        }
+        return nullptr;
+    }
+
+    // `malloc(strlen(s))` -> s
+    static const VarDecl *short_string_allocation(const Expr *expr) {
+        const auto *call = expr != nullptr ? dyn_cast<CallExpr>(expr->IgnoreParenCasts()) : nullptr;
+        if (library_callee(call, {"malloc"}) == nullptr || call->getNumArgs() != 1) return nullptr;
+        const auto *length = dyn_cast<CallExpr>(call->getArg(0)->IgnoreParenImpCasts());
+        if (library_callee(length, {"strlen"}) == nullptr || length->getNumArgs() != 1) return nullptr;
+        return pointer_var(length->getArg(0));
+    }
+
+    void note_batch92_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        std::map<const VarDecl *, const VarDecl *> sized_by;
+        std::map<const VarDecl *, int> writes;
+        std::vector<const CallExpr *> copies;
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (const auto *group = dyn_cast<DeclStmt>(stmt)) {
+                for (const Decl *decl : group->decls()) {
+                    const auto *var = dyn_cast<VarDecl>(decl);
+                    if (var == nullptr || var->getInit() == nullptr) continue;
+                    ++writes[var];
+                    if (const VarDecl *source = short_string_allocation(var->getInit())) sized_by[var] = source;
+                }
+            } else if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+                if (binary->isAssignmentOp()) {
+                    if (const VarDecl *var = pointer_var(binary->getLHS())) {
+                        ++writes[var];
+                        if (const VarDecl *source = short_string_allocation(binary->getRHS())) sized_by[var] = source;
+                    }
+                }
+            } else if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
+                if (unary->isIncrementDecrementOp() || unary->getOpcode() == UO_AddrOf) {
+                    if (const VarDecl *var = pointer_var(unary->getSubExpr())) writes[var] += 2;
+                }
+            } else if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+                if (library_callee(call, {"strcpy", "stpcpy"}) != nullptr && call->getNumArgs() == 2) copies.push_back(call);
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        for (const CallExpr *call : copies) {
+            const Expr *target = call->getArg(0)->IgnoreParenImpCasts();
+            const VarDecl *dest = pointer_var(target);
+            if (dest == nullptr || !dest->hasLocalStorage()) continue;
+            const auto *literal = dyn_cast<StringLiteral>(call->getArg(1)->IgnoreParenImpCasts());
+            if (literal != nullptr && !call->getArg(1)->getBeginLoc().isMacroID()) {
+                const auto *array = context_.getAsConstantArrayType(dest->getType());
+                if (array != nullptr && literal->getCharByteWidth() == 1 && array->getSize().getZExtValue() <= literal->getLength()) {
+                    mark_short_buffer(target->getBeginLoc());
+                }
+                continue;
+            }
+            auto sized = sized_by.find(dest);
+            const VarDecl *source = pointer_var(call->getArg(1));
+            if (sized == sized_by.end() || source == nullptr || sized->second != source || writes[dest] != 1) continue;
+            if (writes.count(source) > 0 && !isa<ParmVarDecl>(source)) {
+                if (writes[source] > 1) continue;
+            } else if (writes.count(source) > 0) continue;
+            if (!source->hasLocalStorage()) continue;
+            mark_short_buffer(target->getBeginLoc());
+        }
+    }
+
+    void mark_short_buffer(SourceLocation loc) {
+        SourceLocation at = sm_.getExpansionLoc(loc);
+        if (at.isInvalid() || !user_location(sm_, at)) return;
+        add_ast_mark("short_string_buffer", at);
     }
 
     void note_batch87_function(const FunctionDecl *fn) {
@@ -9243,6 +9331,58 @@ public:
         }
     }
 
+    // OC-0124: an array argument with fewer elements than the size written in
+    // the array parameter's declaration (`int values[8]`). Only arguments whose
+    // size is known: arrays, `&array[k]` and `array + k` with a literal k, and
+    // string literals.
+    void note_batch93(const Stmt *stmt) {
+        const auto *call = dyn_cast<CallExpr>(stmt);
+        const FunctionDecl *callee = call != nullptr ? call->getDirectCallee() : nullptr;
+        if (callee == nullptr || isa<CXXOperatorCallExpr>(call)) return;
+        unsigned count = std::min<unsigned>(callee->getNumParams(), call->getNumArgs());
+        for (unsigned idx = 0; idx < count; ++idx) {
+            const ParmVarDecl *param = callee->getParamDecl(idx);
+            const auto *wanted = context_.getAsConstantArrayType(param->getOriginalType());
+            if (wanted == nullptr) continue;
+            const uint64_t needed = wanted->getSize().getZExtValue();
+            const Expr *arg = call->getArg(idx)->IgnoreParenImpCasts();
+            if (arg->getBeginLoc().isMacroID()) continue;
+            uint64_t offset = 0;
+            const Expr *base = arg;
+            if (const auto *unary = dyn_cast<UnaryOperator>(arg)) {
+                const auto *index = unary->getOpcode() == UO_AddrOf ? dyn_cast<ArraySubscriptExpr>(unary->getSubExpr()->IgnoreParens()) : nullptr;
+                __int128 value = 0;
+                if (index == nullptr || !literal_value(index->getIdx(), value) || value < 0) continue;
+                offset = static_cast<uint64_t>(value);
+                base = index->getBase()->IgnoreParenImpCasts();
+            } else if (const auto *binary = dyn_cast<BinaryOperator>(arg)) {
+                __int128 value = 0;
+                if (binary->getOpcode() != BO_Add || !literal_value(binary->getRHS(), value) || value < 0) continue;
+                offset = static_cast<uint64_t>(value);
+                base = binary->getLHS()->IgnoreParenImpCasts();
+            }
+            uint64_t have = 0;
+            QualType element;
+            if (const auto *literal = dyn_cast<StringLiteral>(base)) {
+                have = literal->getLength() + 1;
+                element = literal->getType()->getAsArrayTypeUnsafe()->getElementType();
+            } else if (isa<DeclRefExpr>(base) || isa<MemberExpr>(base)) {
+                const auto *given = context_.getAsConstantArrayType(base->getType());
+                if (given == nullptr) continue;
+                have = given->getSize().getZExtValue();
+                element = given->getElementType();
+                // a flexible-like trailing member of size 0 or 1 is not a real bound
+                if (isa<MemberExpr>(base) && have <= 1) continue;
+            } else {
+                continue;
+            }
+            if (context_.getTypeSize(element) != context_.getTypeSize(wanted->getElementType())) continue;
+            if (offset > have || have - offset >= needed) continue;
+            SourceLocation at = call->getArg(idx)->IgnoreParenImpCasts()->getBeginLoc();
+            if (user_location(sm_, at)) add_ast_mark("short_array_argument", at);
+        }
+    }
+
     void note_batch86(const Stmt *stmt) {
         const LangOptions &lang = context_.getLangOpts();
         if (const auto *gnu = dyn_cast<StmtExpr>(stmt)) {
@@ -11661,6 +11801,7 @@ public:
             note_batch81(stmt);
             note_batch90(stmt);
             note_batch91(stmt);
+            note_batch93(stmt);
         }
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {

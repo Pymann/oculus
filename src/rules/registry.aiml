@@ -161,6 +161,8 @@
 - import: "src/rules/errno_flow.aiml"
 - import: "src/rules/invariant_conditions.aiml"
 - import: "src/rules/evaluation_order.aiml"
+- import: "src/rules/string_buffers.aiml"
+- import: "src/rules/array_arguments.aiml"
 
 - class:
     name: RuleRegistry
@@ -934,6 +936,10 @@
             - call: [<.rules.push, r0102]
             - decl: [r0095, ptr<Rule>, { new: OrderIndependentRule }]
             - call: [<.rules.push, r0095]
+            - decl: [r0473, ptr<Rule>, { new: StringBufferSizeRule }]
+            - call: [<.rules.push, r0473]
+            - decl: [r0124, ptr<Rule>, { new: ArrayArgumentSizeRule }]
+            - call: [<.rules.push, r0124]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]
