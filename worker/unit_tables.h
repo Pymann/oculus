@@ -886,6 +886,7 @@ public:
         note_batch92_function(dyn_cast<FunctionDecl>(decl));
         note_batch98_function(dyn_cast<FunctionDecl>(decl));
         note_batch100_function(dyn_cast<FunctionDecl>(decl));
+        note_batch104_function(dyn_cast<FunctionDecl>(decl));
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -5204,6 +5205,288 @@ public:
             if (!external) continue;
             SourceLocation at = sm_.getExpansionLoc(arg->getBeginLoc());
             if (at.isValid() && user_location(sm_, at)) add_ast_mark("external_format", at);
+        }
+    }
+
+    // OC-0422: a local pointer dereferenced (`*`, `->`, `[]`, or passed to a
+    // library function that reads through it) where it may be null: set to
+    // null, or to the result of a library function that returns null on
+    // failure, on some path without a test in between. Branches on `p`, `!p`,
+    // `p == NULL` and `p != NULL` refine the state per edge. Pointers copied to
+    // another object, whose address is taken or that a lambda captures are
+    // left out.
+    using NullSet = std::set<const VarDecl *>;
+
+    bool null_constant(const Expr *expr) const {
+        return expr->IgnoreParenCasts()->isNullPointerConstant(context_, Expr::NPC_ValueDependentIsNotNull);
+    }
+
+    // a second entry for a pointer whose null state comes only from a test
+    // or a null constant
+    // (`if (p == NULL)`); such facts end at the next merge of paths, because
+    // later tests are often correlated with the first one
+    static const VarDecl *tested_tag(const VarDecl *var) {
+        return reinterpret_cast<const VarDecl *>(reinterpret_cast<uintptr_t>(var) | 1U);
+    }
+
+    static bool null_source(const Expr *expr, ASTContext &context) {
+        const Expr *plain = expr->IgnoreParenCasts();
+        if (plain->isNullPointerConstant(context, Expr::NPC_ValueDependentIsNotNull)) return true;
+        return library_callee(dyn_cast<CallExpr>(plain), {"malloc", "calloc", "realloc", "aligned_alloc", "fopen", "freopen", "tmpfile",
+                                                          "getenv", "strchr", "strrchr", "strstr", "strpbrk", "memchr", "strdup",
+                                                          "localtime", "gmtime", "bsearch"}) != nullptr;
+    }
+
+    // the pointer arguments a library function reads or writes through
+    static std::vector<unsigned> dereferenced_args(const CallExpr *call) {
+        if (library_callee(call, {"memcpy", "memmove", "memcmp", "strcpy", "strcat", "strcmp", "strncpy", "strncat", "strncmp"}) != nullptr)
+            return {0, 1};
+        if (library_callee(call, {"memset", "strlen", "fclose", "fflush", "fgetc", "getc", "rewind", "ftell", "feof", "ferror"}) != nullptr)
+            return {0};
+        if (library_callee(call, {"fputs", "fputc", "putc"}) != nullptr) return {1};
+        if (library_callee(call, {"fprintf", "fscanf"}) != nullptr) return {0};
+        if (library_callee(call, {"fgets", "fwrite", "fread"}) != nullptr) return call->getNumArgs() == 4 ? std::vector<unsigned>{0, 3} : std::vector<unsigned>{0, 2};
+        return {};
+    }
+
+    void null_step(const Stmt *stmt, NullSet &maybe, const NullSet &tracked, bool report) {
+        auto mark = [&](const Expr *at) {
+            SourceLocation place = sm_.getExpansionLoc(at->getBeginLoc());
+            if (report && place.isValid() && user_location(sm_, place)) add_ast_mark("null_dereference", place);
+        };
+        if (const auto *group = dyn_cast<DeclStmt>(stmt)) {
+            for (const Decl *decl : group->decls()) {
+                const auto *var = dyn_cast<VarDecl>(decl);
+                if (var == nullptr || tracked.count(var) == 0) continue;
+                maybe.erase(tested_tag(var));
+                if (var->getInit() != nullptr && null_source(var->getInit(), context_)) {
+                    maybe.insert(var);
+                    if (null_constant(var->getInit())) maybe.insert(tested_tag(var));
+                } else {
+                    maybe.erase(var);
+                }
+            }
+            return;
+        }
+        if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            if (!binary->isAssignmentOp()) return;
+            const VarDecl *var = pointer_var(binary->getLHS());
+            if (var == nullptr || tracked.count(var) == 0) return;
+            maybe.erase(tested_tag(var));
+            if (binary->getOpcode() == BO_Assign && null_source(binary->getRHS(), context_)) {
+                maybe.insert(var);
+                if (null_constant(binary->getRHS())) maybe.insert(tested_tag(var));
+            } else {
+                maybe.erase(var);
+            }
+            return;
+        }
+        if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+            for (unsigned idx : dereferenced_args(call)) {
+                if (idx >= call->getNumArgs()) continue;
+                const VarDecl *var = pointer_var(call->getArg(idx));
+                if (var == nullptr || maybe.count(var) == 0) continue;
+                mark(call->getArg(idx)->IgnoreParenImpCasts());
+                maybe.erase(var);
+                maybe.erase(tested_tag(var));
+            }
+            // an own function (or an indirect call) that receives the pointer
+            // may test it and stop on null (`check_oom(p)`), so the fact ends
+            const FunctionDecl *callee = call->getDirectCallee();
+            bool own = callee == nullptr || !sm_.isInSystemHeader(sm_.getSpellingLoc(callee->getLocation()));
+            if (own) {
+                for (const Expr *arg : call->arguments()) {
+                    const VarDecl *var = pointer_var(arg);
+                    if (var == nullptr) continue;
+                    maybe.erase(var);
+                    maybe.erase(tested_tag(var));
+                }
+            }
+            return;
+        }
+        const auto *ref = dyn_cast<DeclRefExpr>(stmt);
+        const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        if (var == nullptr || maybe.count(var) == 0) return;
+        const Stmt *user = plain_parent(ref);
+        bool access = false;
+        if (const auto *unary = dyn_cast_or_null<UnaryOperator>(user)) access = unary->getOpcode() == UO_Deref;
+        else if (const auto *index = dyn_cast_or_null<ArraySubscriptExpr>(user)) access = index->getBase()->IgnoreParenImpCasts() == ref;
+        else if (const auto *member = dyn_cast_or_null<MemberExpr>(user)) access = member->isArrow();
+        if (!access) return;
+        const Stmt *outer = user;
+        for (int depth = 0; depth < 64 && outer != nullptr; ++depth) {
+            if (isa<UnaryExprOrTypeTraitExpr>(outer)) return;
+            auto parents = context_.getParents(*outer);
+            outer = parents.empty() ? nullptr : parents[0].get<Stmt>();
+        }
+        if (const auto *unary = dyn_cast<UnaryOperator>(user)) mark(unary);
+        else mark(ref);
+        maybe.erase(var);
+        maybe.erase(tested_tag(var));
+    }
+
+    // the state along edge `index` of `block`'s terminator
+    void null_edge(const CFGBlock *block, unsigned index, NullSet &maybe, const NullSet &tracked) const {
+        if (block->succ_size() != 2) return;
+        // the condition evaluated last in the block (`c` of `a && c`)
+        const Expr *cond = block->getLastCondition();
+        if (cond == nullptr) return;
+        bool when_true_null = false;
+        const Expr *plain = cond->IgnoreParenImpCasts();
+        bool flip = false;
+        while (const auto *negate = dyn_cast<UnaryOperator>(plain)) {
+            if (negate->getOpcode() != UO_LNot) break;
+            flip = !flip;
+            plain = negate->getSubExpr()->IgnoreParenImpCasts();
+        }
+        const VarDecl *var = nullptr;
+        if (const auto *store = dyn_cast<BinaryOperator>(plain)) {
+            if (store->getOpcode() == BO_Assign) plain = store->getLHS()->IgnoreParenImpCasts();
+        }
+        if (const auto *ref = dyn_cast<DeclRefExpr>(plain)) {
+            var = dyn_cast<VarDecl>(ref->getDecl());
+            when_true_null = false;
+        } else if (const auto *compare = dyn_cast<BinaryOperator>(plain)) {
+            if (!compare->isEqualityOp()) return;
+            const Expr *side = nullptr;
+            if (compare->getRHS()->IgnoreParenCasts()->isNullPointerConstant(context_, Expr::NPC_ValueDependentIsNotNull)) side = compare->getLHS();
+            else if (compare->getLHS()->IgnoreParenCasts()->isNullPointerConstant(context_, Expr::NPC_ValueDependentIsNotNull)) side = compare->getRHS();
+            if (side == nullptr) return;
+            if (const auto *store = dyn_cast<BinaryOperator>(side->IgnoreParenImpCasts())) {
+                if (store->getOpcode() == BO_Assign) side = store->getLHS();
+            }
+            var = pointer_var(side);
+            when_true_null = compare->getOpcode() == BO_EQ;
+        } else {
+            return;
+        }
+        if (var == nullptr || tracked.count(var) == 0) return;
+        if (flip) when_true_null = !when_true_null;
+        bool null_here = index == 0 ? when_true_null : !when_true_null;
+        if (null_here) {
+            if (maybe.count(var) == 0) maybe.insert(tested_tag(var));
+            maybe.insert(var);
+        } else {
+            maybe.erase(var);
+            maybe.erase(tested_tag(var));
+        }
+    }
+
+    void note_batch104_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        NullSet tracked;
+        NullSet escaped;
+        bool sources = false;
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (isa<GCCAsmStmt>(stmt) || isa<MSAsmStmt>(stmt) || isa<LambdaExpr>(stmt) || isa<BlockExpr>(stmt)) return;
+            if (const auto *group = dyn_cast<DeclStmt>(stmt)) {
+                for (const Decl *decl : group->decls()) {
+                    const auto *var = dyn_cast<VarDecl>(decl);
+                    if (var == nullptr) continue;
+                    if (var->getInit() != nullptr) {
+                        if (const VarDecl *copied = pointer_var(var->getInit()->IgnoreParenCasts())) escaped.insert(copied);
+                    }
+                    if (!var->hasLocalStorage() || !var->getType()->isPointerType() || var->getType().isVolatileQualified()) continue;
+                    tracked.insert(var);
+                    if (var->getInit() != nullptr && null_source(var->getInit(), context_)) sources = true;
+                }
+            } else if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+                if (binary->getOpcode() == BO_Assign && null_source(binary->getRHS(), context_)) sources = true;
+                if (binary->isEqualityOp() && (null_source(binary->getRHS(), context_) || null_source(binary->getLHS(), context_))) sources = true;
+            } else if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
+                if (unary->getOpcode() == UO_AddrOf) {
+                    if (const VarDecl *var = pointer_var(unary->getSubExpr())) escaped.insert(var);
+                }
+                if (unary->getOpcode() == UO_LNot && unary->getSubExpr()->IgnoreParenImpCasts()->getType()->isPointerType()) sources = true;
+            } else if (const auto *cast = dyn_cast<ImplicitCastExpr>(stmt)) {
+                // a copy into another object: the copy may be tested instead
+                if (cast->getCastKind() == CK_LValueToRValue) {
+                    if (const VarDecl *var = pointer_var(cast->getSubExpr())) {
+                        const Stmt *user = plain_parent(cast);
+                        if (const auto *store = dyn_cast_or_null<BinaryOperator>(user)) {
+                            if (store->isAssignmentOp() && store->getRHS()->IgnoreParenCasts() == cast->IgnoreParenCasts()) escaped.insert(var);
+                        } else if (user != nullptr && (isa<DeclStmt>(user) || isa<InitListExpr>(user))) {
+                            escaped.insert(var);
+                        }
+                    }
+                }
+            }
+            if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
+                if (ref->refersToEnclosingVariableOrCapture()) {
+                    if (const auto *var = dyn_cast<VarDecl>(ref->getDecl())) escaped.insert(var);
+                }
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        for (const ParmVarDecl *param : fn->parameters()) {
+            if (param->getType()->isPointerType() && !param->getType().isVolatileQualified()) tracked.insert(param);
+        }
+        if (!sources) return;
+        for (const VarDecl *var : escaped) tracked.erase(var);
+        if (tracked.empty()) return;
+        CFG::BuildOptions options;
+        options.setAllAlwaysAdd();
+        options.PruneTriviallyFalseEdges = false;
+        std::unique_ptr<CFG> cfg = CFG::buildCFG(fn, fn->getBody(), &context_, options);
+        if (cfg == nullptr) return;
+        std::vector<std::optional<NullSet>> exits(cfg->getNumBlockIDs());
+        auto entry_state = [&](const CFGBlock *block, NullSet &state) {
+            if (block == &cfg->getEntry()) return true;
+            std::vector<NullSet> edges;
+            for (const CFGBlock::AdjacentBlock &pred : block->preds()) {
+                const CFGBlock *from = pred.getReachableBlock();
+                if (from == nullptr || !exits[from->getBlockID()].has_value()) continue;
+                unsigned index = 0;
+                for (const CFGBlock::AdjacentBlock &succ : from->succs()) {
+                    if (succ.getReachableBlock() == block) {
+                        NullSet edge = *exits[from->getBlockID()];
+                        null_edge(from, index, edge, tracked);
+                        edges.push_back(std::move(edge));
+                    }
+                    ++index;
+                }
+            }
+            if (edges.size() == 1) {
+                state = edges.front();
+            } else {
+                for (const NullSet &edge : edges) {
+                    for (const VarDecl *var : edge) {
+                        if ((reinterpret_cast<uintptr_t>(var) & 1U) == 0 && edge.count(tested_tag(var)) == 0) state.insert(var);
+                    }
+                }
+            }
+            return !edges.empty();
+        };
+        auto run_block = [&](const CFGBlock *block, NullSet &state, bool report) {
+            for (const CFGElement &element : *block) {
+                if (std::optional<CFGStmt> item = element.getAs<CFGStmt>()) null_step(item->getStmt(), state, tracked, report);
+            }
+        };
+        std::deque<const CFGBlock *> queue{&cfg->getEntry()};
+        size_t budget = 64 * cfg->getNumBlockIDs() + 64;
+        while (!queue.empty() && budget-- > 0) {
+            const CFGBlock *block = queue.front();
+            queue.pop_front();
+            NullSet state;
+            if (!entry_state(block, state)) continue;
+            run_block(block, state, false);
+            std::optional<NullSet> &slot = exits[block->getBlockID()];
+            if (slot.has_value() && *slot == state) continue;
+            slot = std::move(state);
+            for (const CFGBlock::AdjacentBlock &succ : block->succs()) {
+                if (const CFGBlock *next = succ.getReachableBlock()) queue.push_back(next);
+            }
+        }
+        if (!queue.empty()) return;
+        for (const CFGBlock *block : *cfg) {
+            NullSet state;
+            if (!exits[block->getBlockID()].has_value() || !entry_state(block, state)) continue;
+            run_block(block, state, true);
         }
     }
 

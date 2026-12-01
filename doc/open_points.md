@@ -673,6 +673,10 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   through pointer variables are not followed. No finding in the real projects.
 - **OC-0403**: only the null-destructor half; `tss_delete` while threads still
   hold values is not checked. No finding in the real projects.
+- **OC-0422**: one function only; fields, globals and pointers that escape are
+  not followed, and a call of an own function with the pointer counts as a test.
+  Findings in the real projects: yyjson 11 (tests using unchecked malloc results),
+  sqlite, imgui, fmt and Zephyr 0.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

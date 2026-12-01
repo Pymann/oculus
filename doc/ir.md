@@ -1135,6 +1135,11 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   arrays are left out, OC-0426). Batch 103 mark: `tss_leak` (tss_create with a
   null destructor for a key that tss_set gives a malloc, calloc, realloc,
   strdup or aligned_alloc result somewhere in the unit, OC-0403).
+  Batch 104 mark: `null_dereference` (per-function CFG dataflow over local
+  pointers and pointer parameters: null constants, comparisons with null and
+  results of library calls that may return null; facts from tests and null
+  constants end at joins, a call of an own function with the pointer ends the
+  fact; escaped pointers are not followed, OC-0422).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

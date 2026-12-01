@@ -1,5 +1,5 @@
-# OC-0447 no_use_after_free (catalogue in Pymann/coding-rules).  Reads the
-# marks use_after_free and double_free (doc/ir.md).
+# OC-0447 no_use_after_free and OC-0422 no_null_dereference (catalogue in
+# Pymann/coding-rules).  Read the marks use_after_free, double_free and null_dereference (doc/ir.md).
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -24,3 +24,20 @@
           body:
             - call: [mark_findings, unit, "use_after_free", 447, "the memory behind this pointer was freed on every path that reaches this access", out]
             - call: [mark_findings, unit, "double_free", 447, "this pointer was already freed on every path that reaches this point; it is freed a second time", out]
+
+- class:
+    name: NullDereferenceRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 422, "security.c90-.10.3.no_null_dereference", "A pointer is not dereferenced while it may be null", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "null_dereference", 422, "this pointer may be null here: it was set to null or to a result that is null on failure, without a test on this path", out]

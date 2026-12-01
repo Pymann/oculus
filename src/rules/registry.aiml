@@ -933,6 +933,8 @@
             - call: [<.rules.push, r0011]
             - decl: [r0447, ptr<Rule>, { new: UseAfterFreeRule }]
             - call: [<.rules.push, r0447]
+            - decl: [r0422, ptr<Rule>, { new: NullDereferenceRule }]
+            - call: [<.rules.push, r0422]
             - decl: [r0214, ptr<Rule>, { new: ErrnoResetRule }]
             - call: [<.rules.push, r0214]
             - decl: [r0215, ptr<Rule>, { new: ErrnoCheckedRule }]
