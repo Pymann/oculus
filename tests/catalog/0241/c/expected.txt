@@ -1,0 +1,4 @@
+bad.c:3:5
+bad_block.c:3:5
+bad_block.c:8:5
+bad_lines.c:3:5

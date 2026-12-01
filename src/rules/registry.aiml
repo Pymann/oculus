@@ -907,6 +907,8 @@
             - call: [<.rules.push, r0218]
             - decl: [r0219, ptr<Rule>, { new: ThreadObjectStorageRule }]
             - call: [<.rules.push, r0219]
+            - decl: [r0241, ptr<Rule>, { new: CommentedOutCodeRule }]
+            - call: [<.rules.push, r0241]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

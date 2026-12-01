@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <cctype>
 #include <cstring>
 
 #include "clang/AST/ASTContext.h"
@@ -2920,6 +2921,7 @@ public:
                 }
             }
             if (tok.is(tok::comment)) {
+                if (!offset_skipped(fid, offset)) note_comment_group(out, fid, buffer, offset, text);
                 if (text.starts_with("/*")) {
                     size_t inner = text.find("/*", 2);
                     if (inner != llvm::StringRef::npos)
@@ -2949,6 +2951,7 @@ public:
                 tok::utf32_char_constant);
             if (literal && !directive_quiet && !offset_skipped(fid, offset)) literal_marks(out, fid, offset, text);
         }
+        flush_comment_group(out);
         return out;
     }
 
@@ -2985,6 +2988,141 @@ public:
     }
 
     // A mark from the AST (FileRec.lexical_marks): at the expansion of `loc`, once.
+    // OC-0241: a comment whose every line reads as C or C++ code and that holds
+    // at least one statement (a line ending in ';' with an operator or a call).
+    static bool code_keyword(llvm::StringRef word) {
+        static const char *const words[] = {"auto", "bool", "break", "case", "char", "const", "continue", "default", "do",
+            "double", "else", "enum", "extern", "float", "for", "goto", "if", "int", "long", "register", "return", "short",
+            "signed", "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned", "void", "volatile", "while",
+            "class", "namespace", "template", "typename", "public", "private", "protected", "virtual", "new", "delete",
+            "const_cast", "static_cast", "dynamic_cast", "reinterpret_cast", "using", "constexpr", "inline", "nullptr",
+            "true", "false", "NULL", "throw", "try", "catch", "operator", "noexcept", "override", "final"};
+        for (const char *one : words) {
+            if (word == one) return true;
+        }
+        return false;
+    }
+
+    // One line of a comment: 0 prose, 1 code without a statement, 2 a statement.
+    static int code_line(llvm::StringRef line) {
+        line = line.trim();
+        if (line.empty()) return 1;
+        char last = line.back();
+        bool ends = last == ';' || last == '{' || last == '}';
+        bool header = last == ')' && (line.starts_with("if") || line.starts_with("for") || line.starts_with("while") || line.starts_with("switch"));
+        if (!ends && !header && line != "else") return 0;
+        int plain_run = 0;
+        bool operation = false;
+        bool named = false;
+        size_t at = 0;
+        while (at < line.size()) {
+            char one = line[at];
+            if (std::isalpha(static_cast<unsigned char>(one)) || one == '_') {
+                size_t end = at;
+                while (end < line.size() && (std::isalnum(static_cast<unsigned char>(line[end])) || line[end] == '_')) ++end;
+                llvm::StringRef word = line.slice(at, end);
+                named = true;
+                if (code_keyword(word)) {
+                    plain_run = 0;
+                    if (word == "return" || word == "break" || word == "continue" || word == "goto") operation = true;
+                } else if (++plain_run >= 3) {
+                    return 0;
+                }
+                at = end;
+                continue;
+            }
+            if (one == ' ' || one == '\t') {
+                ++at;
+                continue;
+            }
+            plain_run = 0;
+            if (std::isdigit(static_cast<unsigned char>(one))) {
+                while (at < line.size() && (std::isalnum(static_cast<unsigned char>(line[at])) || line[at] == '.')) ++at;
+                continue;
+            }
+            if (one == '"' || one == '\'') {
+                size_t close = line.find(one, at + 1);
+                if (close == llvm::StringRef::npos || (one == '\'' && close > at + 3)) return 0;
+                at = close + 1;
+                continue;
+            }
+            if (one == '=' || one == '(' || one == '[' || one == '+' || one == '-' || one == '>' || one == '<') operation = true;
+            // a full stop followed by a space ends a sentence
+            if (one == '.' && at + 1 < line.size() && line[at + 1] == ' ') return 0;
+            if (one == '`' || one == '@' || one == '$') return 0;
+            ++at;
+        }
+        return last == ';' && operation && named ? 2 : 1;
+    }
+
+    // Consecutive line comments that each start their line form one comment;
+    // it is judged as a whole when the group ends.
+    struct CommentGroup {
+        FileID file;
+        unsigned first = 0;
+        unsigned end = 0;
+        std::string text;
+        bool open = false;
+    };
+    mutable CommentGroup comment_group_;
+
+    void flush_comment_group(std::string &out) const {
+        if (comment_group_.open && code_comment(comment_group_.text)) add_mark(out, "commented_code", comment_group_.file, comment_group_.first);
+        comment_group_ = CommentGroup();
+    }
+
+    void note_comment_group(std::string &out, FileID fid, llvm::StringRef buffer, unsigned offset, llvm::StringRef text) const {
+        unsigned line_start = offset;
+        while (line_start > 0 && (buffer[line_start - 1] == ' ' || buffer[line_start - 1] == '\t')) --line_start;
+        bool alone = line_start == 0 || buffer[line_start - 1] == '\n';
+        bool line_comment = text.starts_with("//");
+        if (line_comment && alone && comment_group_.open && comment_group_.file == fid) {
+            llvm::StringRef between = buffer.slice(comment_group_.end, line_start);
+            if (between.trim().empty() && between.count('\n') == 1) {
+                comment_group_.text += "\n" + text.drop_front(2).str();
+                comment_group_.end = offset + static_cast<unsigned>(text.size());
+                return;
+            }
+        }
+        flush_comment_group(out);
+        if (line_comment && alone) {
+            comment_group_.open = true;
+            comment_group_.file = fid;
+            comment_group_.first = offset;
+            comment_group_.end = offset + static_cast<unsigned>(text.size());
+            comment_group_.text = "//" + text.drop_front(2).str();
+            return;
+        }
+        if (code_comment(text)) add_mark(out, "commented_code", fid, offset);
+    }
+
+    static bool code_comment(llvm::StringRef text) {
+        llvm::StringRef body = text;
+        bool block = body.starts_with("/*");
+        if (block) {
+            body = body.drop_front(2);
+            if (body.ends_with("*/")) body = body.drop_back(2);
+        } else {
+            body = body.drop_front(2);
+        }
+        if (body.starts_with("*") || body.starts_with("!") || body.starts_with("/") || body.starts_with("<")) return false;  // documentation
+        if (body.contains("@code") || body.contains("\\code") || body.contains("Example") || body.contains("example") ||
+            body.contains("Copyright") || body.contains("License") || body.contains("e.g.") || body.contains("i.e.") ||
+            body.contains("NOLINT") || body.contains("TODO") || body.contains("FIXME"))
+            return false;
+        bool statement = false;
+        llvm::SmallVector<llvm::StringRef, 8> lines;
+        body.split(lines, '\n');
+        for (llvm::StringRef line : lines) {
+            line = line.trim();
+            if (block && line.starts_with("*")) line = line.drop_front(1).trim();
+            int kind = code_line(line);
+            if (kind == 0) return false;
+            if (kind == 2) statement = true;
+        }
+        return statement;
+    }
+
     void add_ast_mark(const char *code, SourceLocation loc) {
         SourceLocation at = sm_.getExpansionLoc(loc);
         if (at.isInvalid() || sm_.isInSystemHeader(at)) return;

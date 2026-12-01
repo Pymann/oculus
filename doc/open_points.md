@@ -601,6 +601,14 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   `mtx_t`, `cnd_t`, `tss_t`. OC-0219 counts an address as staying in its
   function only when it goes straight to an `mtx_`/`cnd_`/`tss_` function.
   Findings: none in the real projects.
+- **OC-0241**: a heuristic on the comment text, not a parse. Every line must end in
+  `;`, `{` or `}` (or be an `if`/`for`/`while`/`switch` header or `else`), have no
+  three plain words in a row, no sentence full stop, no unclosed quote, and one line
+  must be a statement (`;` with an operator or call and a name). Consecutive line
+  comments are judged together, so a prose comment with a usage example is not
+  reported. Comments with documentation markers (`/**`, `///`, `//!`), `@code`,
+  `Example`, `e.g.`, `TODO`, `FIXME`, `NOLINT` or license words are left out.
+  Findings: imgui 123, sqlite 41, yyjson 6 (formulas written as code), fmt 2.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

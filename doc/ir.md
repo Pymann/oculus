@@ -1023,6 +1023,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   `thread_object_storage` (C: a local mutex, condition or TSS key whose address
   leaves the function or in a function that creates a thread, or one that is
   thread-local, OC-0219).
+  Lexical mark `commented_code` (a comment, or a run of line comments that each
+  start their line, whose every line reads as code and that holds a statement,
+  OC-0241).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
