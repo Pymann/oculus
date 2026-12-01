@@ -1,0 +1,26 @@
+# OC-0095 order_independent (catalogue in Pymann/coding-rules).  Reads the
+# marks unsequenced_access and volatile_reread (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: OrderIndependentRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 95, "safety.c90-.9.3.order_independent", "An expression gives the same result under every permitted evaluation order", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "unsequenced_access", 95, "this object is modified and accessed again without a sequence point between; the result depends on the order of evaluation", out]
+            - call: [mark_findings, unit, "volatile_reread", 95, "this volatile object is read twice in one expression without a sequence point between; the result depends on the order of evaluation", out]

@@ -640,6 +640,8 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   combined, and only along enclosing `if` and `&&`; constant conditions of other
   forms (`if (0)`, conditions from earlier assignments, loops) are not found.
   No finding in the real projects.
+- **OC-0095**: side effects inside called functions and aliasing through
+  different pointers are not followed. No finding in the real projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

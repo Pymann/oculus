@@ -1078,6 +1078,13 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   that an enclosing `if` (then or else branch) or the left side of `&&` on the
   same object with a literal already decides; no macro anywhere in either
   condition, no template instantiations, OC-0102).
+  Diagnostic mark `unsequenced_access` (Clang's -Wunsequenced, kept on whatever
+  the project's flags say, for named objects) and batch 91 marks
+  `unsequenced_access` / `volatile_reread` (an object reached through `*`, `->`,
+  `.` or a literal subscript that one operand of an unsequenced operator or of a
+  call modifies while another operand reads or modifies it; a volatile object
+  read in two such operands; C++17 sequencing of `<<`, `>>`, `=` and `[]`
+  respected; objects behind different pointer names are not compared, OC-0095).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

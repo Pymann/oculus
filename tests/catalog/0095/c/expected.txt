@@ -1,0 +1,5 @@
+bad.c:3:18
+bad_forms.c:12:19
+bad_forms.c:17:13
+bad_forms.c:23:18
+bad_forms.c:29:26

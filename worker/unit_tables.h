@@ -371,7 +371,7 @@ inline tooling::ArgumentsAdjuster rule_warning_adjuster() {
             if (flag == "-w" || flag == "-Werror" || flag.starts_with("-Werror=") || flag == "-pedantic-errors") continue;
             out.push_back(arg);
         }
-        for (const char *flag : {"-Wformat", "-Wshift-count-overflow", "-Wshift-count-negative", "-Wdivision-by-zero", "-Wvarargs", "-Wuninitialized", "-fno-spell-checking"}) out.push_back(flag);
+        for (const char *flag : {"-Wformat", "-Wshift-count-overflow", "-Wshift-count-negative", "-Wdivision-by-zero", "-Wvarargs", "-Wuninitialized", "-Wunsequenced", "-fno-spell-checking"}) out.push_back(flag);
         return out;
     };
 }
@@ -414,7 +414,7 @@ inline bool listed_diagnostic(unsigned id) {
         diag::err_cannot_pass_non_trivial_c_struct_to_vararg, diag::warn_explicit_instantiation_after_specialization,
         diag::warn_shift_gt_typewidth, diag::warn_shift_negative, diag::warn_remainder_division_by_zero,
         diag::err_undeclared_var_use, diag::warn_uninit_var, diag::warn_sometimes_uninit_var,
-        diag::warn_uninit_self_reference_in_init};
+        diag::warn_uninit_self_reference_in_init, diag::warn_unsequenced_mod_mod, diag::warn_unsequenced_mod_use};
     for (unsigned one : kept) {
         if (one == id) return true;
     }
@@ -5432,6 +5432,7 @@ public:
             if (id == diag::err_atomic_specifier_bad_type && one.atomic_void) add_ast_mark("atomic_void", one.loc);
             if ((id == diag::err_goto_into_protected_scope || id == diag::err_switch_into_protected_scope) && one.try_scope) add_ast_mark("jump_into_try", one.loc);
             if (id == diag::err_early_catch_all) add_ast_mark("early_catch_all", one.loc);
+            if (id == diag::warn_unsequenced_mod_mod || id == diag::warn_unsequenced_mod_use) add_ast_mark("unsequenced_access", one.loc);
             if (!one.error && constraint_diagnostic(id) && !listed_diagnostic(id)) add_ast_mark("constraint_violation", one.loc);
             if (id == diag::err_unsupported_string_concat) add_ast_mark("mixed_string_prefix", one.loc);
             if (id == diag::warn_explicit_instantiation_after_specialization) add_ast_mark("instantiation_after_specialization", one.loc);
@@ -9109,6 +9110,139 @@ public:
         }
     }
 
+    // OC-0095 beyond Clang's -Wunsequenced (which follows named objects only):
+    // an object reached through `*`, `->`, `.` or a constant subscript that one
+    // operand of an unsequenced operator or call modifies while another operand
+    // reads or modifies it, and a volatile object read in two such operands.
+    // Objects reached through different pointer names are not compared.
+    struct OrderAccess {
+        std::set<std::string> modified;
+        std::map<std::string, SourceLocation> modified_at;
+        std::set<std::string> read;
+        std::set<std::string> volatile_read;
+    };
+
+    std::string object_key(const Expr *expr) const {
+        const Expr *plain = expr->IgnoreParenImpCasts();
+        if (const auto *ref = dyn_cast<DeclRefExpr>(plain)) {
+            const auto *var = dyn_cast<VarDecl>(ref->getDecl());
+            if (var == nullptr) return "";
+            return "v" + std::to_string(reinterpret_cast<uintptr_t>(var));
+        }
+        if (const auto *unary = dyn_cast<UnaryOperator>(plain)) {
+            if (unary->getOpcode() != UO_Deref) return "";
+            std::string inner = object_key(unary->getSubExpr());
+            return inner.empty() ? "" : "*(" + inner + ")";
+        }
+        if (const auto *member = dyn_cast<MemberExpr>(plain)) {
+            std::string inner = object_key(member->getBase());
+            if (inner.empty()) return "";
+            return inner + (member->isArrow() ? "->" : ".") + std::to_string(reinterpret_cast<uintptr_t>(member->getMemberDecl()));
+        }
+        if (const auto *index = dyn_cast<ArraySubscriptExpr>(plain)) {
+            __int128 value = 0;
+            std::string inner = object_key(index->getBase());
+            if (inner.empty() || !literal_value(index->getIdx(), value)) return "";
+            return inner + "[" + std::to_string(static_cast<long long>(value)) + "]";
+        }
+        return "";
+    }
+
+    static bool plain_name(const std::string &key) { return !key.empty() && key[0] == 'v' && key.find_first_of("*.-[") == std::string::npos; }
+
+    void order_collect(const Stmt *stmt, OrderAccess &access) const {
+        if (stmt == nullptr || isa<LambdaExpr>(stmt) || isa<BlockExpr>(stmt) || isa<StmtExpr>(stmt) || isa<UnaryExprOrTypeTraitExpr>(stmt)) return;
+        if (isa<GenericSelectionExpr>(stmt) || isa<CXXTypeidExpr>(stmt) || isa<CXXNoexceptExpr>(stmt)) return;
+        if (const auto *expr = dyn_cast<Expr>(stmt)) {
+            const Expr *target = nullptr;
+            if (const auto *unary = dyn_cast<UnaryOperator>(expr)) {
+                if (unary->isIncrementDecrementOp()) target = unary->getSubExpr();
+            } else if (const auto *binary = dyn_cast<BinaryOperator>(expr)) {
+                if (binary->isAssignmentOp()) target = binary->getLHS();
+            }
+            if (target != nullptr) {
+                std::string key = object_key(target);
+                if (!key.empty() && access.modified.insert(key).second) access.modified_at[key] = expr->getBeginLoc();
+            }
+            if (const auto *cast = dyn_cast<ImplicitCastExpr>(expr)) {
+                if (cast->getCastKind() == CK_LValueToRValue) {
+                    std::string key = object_key(cast->getSubExpr());
+                    if (!key.empty()) {
+                        access.read.insert(key);
+                        if (cast->getSubExpr()->getType().isVolatileQualified()) access.volatile_read.insert(key);
+                    }
+                }
+            }
+        }
+        for (const Stmt *child : stmt->children()) order_collect(child, access);
+    }
+
+    void order_operands(const std::vector<const Expr *> &operands) {
+        std::vector<OrderAccess> parts(operands.size());
+        for (size_t idx = 0; idx < operands.size(); ++idx) order_collect(operands[idx], parts[idx]);
+        for (size_t one = 0; one < parts.size(); ++one) {
+            for (size_t two = 0; two < parts.size(); ++two) {
+                if (one == two) continue;
+                for (const std::string &key : parts[one].modified) {
+                    if (plain_name(key)) continue;
+                    if (parts[two].read.count(key) > 0 || parts[two].modified.count(key) > 0) {
+                        mark_order(parts[one].modified_at[key]);
+                    }
+                }
+                if (one < two) {
+                    for (const std::string &key : parts[one].volatile_read) {
+                        if (parts[two].volatile_read.count(key) > 0) {
+                            SourceLocation at = sm_.getExpansionLoc(operands[two]->getBeginLoc());
+                            if (at.isValid() && user_location(sm_, at)) add_ast_mark("volatile_reread", at);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    void mark_order(SourceLocation loc) {
+        SourceLocation at = sm_.getExpansionLoc(loc);
+        if (at.isInvalid() || !user_location(sm_, at)) return;
+        add_ast_mark("unsequenced_access", at);
+    }
+
+    void note_batch91(const Stmt *stmt) {
+        const bool cxx17 = context_.getLangOpts().CPlusPlus17;
+        auto sequenced_op = [&](BinaryOperatorKind kind) {
+            if (kind == BO_LAnd || kind == BO_LOr || kind == BO_Comma) return true;
+            if (!cxx17) return false;
+            return kind == BO_Shl || kind == BO_Shr || BinaryOperator::isAssignmentOp(kind) || kind == BO_PtrMemD || kind == BO_PtrMemI;
+        };
+        if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            if (sequenced_op(binary->getOpcode())) return;
+            if (binary->isAssignmentOp()) {
+                // the assignment's own write against a write inside the right side
+                OrderAccess right;
+                order_collect(binary->getRHS(), right);
+                std::string key = object_key(binary->getLHS());
+                if (!key.empty() && !plain_name(key) && right.modified.count(key) > 0) mark_order(right.modified_at[key]);
+                return;
+            }
+            order_operands({binary->getLHS(), binary->getRHS()});
+        } else if (const auto *index = dyn_cast<ArraySubscriptExpr>(stmt)) {
+            if (!cxx17) order_operands({index->getBase(), index->getIdx()});
+        } else if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+            if (const auto *op = dyn_cast<CXXOperatorCallExpr>(call)) {
+                OverloadedOperatorKind kind = op->getOperator();
+                if (kind == OO_AmpAmp || kind == OO_PipePipe || kind == OO_Comma) return;
+                if (cxx17 && (kind == OO_LessLess || kind == OO_GreaterGreater || kind == OO_Subscript || kind == OO_ArrowStar ||
+                              op->isAssignmentOp()))
+                    return;
+            }
+            std::vector<const Expr *> operands;
+            for (const Expr *arg : call->arguments()) {
+                if (!isa<CXXDefaultArgExpr>(arg)) operands.push_back(arg);
+            }
+            if (operands.size() > 1) order_operands(operands);
+        }
+    }
+
     void note_batch86(const Stmt *stmt) {
         const LangOptions &lang = context_.getLangOpts();
         if (const auto *gnu = dyn_cast<StmtExpr>(stmt)) {
@@ -11526,6 +11660,7 @@ public:
             note_batch80(stmt);
             note_batch81(stmt);
             note_batch90(stmt);
+            note_batch91(stmt);
         }
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
