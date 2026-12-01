@@ -677,6 +677,13 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   not followed, and a call of an own function with the pointer counts as a test.
   Findings in the real projects: yyjson 11 (tests using unchecked malloc results),
   sqlite, imgui, fmt and Zephyr 0.
+- **OC-0436**: one function only; stat/lstat checks belong to OC-0458, and
+  paths built in between (snprintf into a buffer) are not followed.
+- **OC-0225**: one unit, static objects named directly only; waits through
+  pointers or parameters and across units (phase 2) are not checked.
+- **OC-0438**: only sqrt, log, log10, log2, acos and asin; a comparison anywhere
+  in the function counts as a check. Findings in the real projects: imgui 3
+  (ImLog and ImRsqrt wrappers), the other projects 0.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

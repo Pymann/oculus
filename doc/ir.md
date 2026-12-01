@@ -1140,6 +1140,17 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   results of library calls that may return null; facts from tests and null
   constants end at joins, a call of an own function with the pointer ends the
   fact; escaped pointers are not followed, OC-0422).
+  Batch 105 mark: `checked_file_open` (fopen/open/creat of a path that an
+  earlier access() or a trial fopen for reading checked, when the test of the
+  check's result holds the open in a branch or leaves before it; same unchanged
+  variable or string literal; fopen "x" and O_EXCL left out, OC-0436).
+  Batch 35 mark: `condition_other_mutex` (cnd_wait, cnd_timedwait and the
+  pthread waits on a condition variable named as a static object, with another
+  static mutex than the first wait in the unit, at the mutex argument, OC-0225).
+  Batch 106 mark: `math_domain` (the argument of sqrt, log, log10, log2, acos
+  or asin when it is a constant outside the domain, or neither known in range by
+  sign reasoning nor checked by a comparison, clamp, errno or fetestexcept in the
+  function, OC-0438).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

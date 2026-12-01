@@ -887,6 +887,8 @@ public:
         note_batch98_function(dyn_cast<FunctionDecl>(decl));
         note_batch100_function(dyn_cast<FunctionDecl>(decl));
         note_batch104_function(dyn_cast<FunctionDecl>(decl));
+        note_batch105_function(dyn_cast<FunctionDecl>(decl));
+        note_batch106_function(dyn_cast<FunctionDecl>(decl));
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -4173,6 +4175,11 @@ public:
                 if ((narrow && made_narrow && held_wide) || (wide && made_wide && held_narrow)) add_ast_mark("wrong_width_string", cast->getSubExpr()->getBeginLoc());
             }
         }
+        if ((name == "cnd_wait" || name == "cnd_timedwait" || name == "pthread_cond_wait" || name == "pthread_cond_timedwait") && call->getNumArgs() >= 2) {
+            std::string cond = static_object_address(call->getArg(0));
+            std::string lock = static_object_address(call->getArg(1));
+            if (!cond.empty() && !lock.empty() && !call->getBeginLoc().isMacroID()) cond_waits_.push_back({cond, lock, call->getArg(1)});
+        }
         if (name == "readlink" && call->getNumArgs() == 3) {
             const auto *ref = dyn_cast<DeclRefExpr>(call->getArg(1)->IgnoreParenImpCasts());
             if (ref != nullptr) readlinks_.push_back({ref->getDecl(), call});
@@ -4309,7 +4316,52 @@ public:
     // readlink results read as strings without a write in between
     // (unterminated_link), opens of a path that stat/lstat looked at first
     // (checked_then_opened).
+    // `&object`, `&object.member`, `&object[2]` of an object with static
+    // storage duration: the same text names the same object everywhere
+    std::string static_object_address(const Expr *arg) const {
+        const auto *unary = dyn_cast<UnaryOperator>(arg->IgnoreParenImpCasts());
+        if (unary == nullptr || unary->getOpcode() != UO_AddrOf) return "";
+        const Expr *step = unary->getSubExpr()->IgnoreParenImpCasts();
+        for (int depth = 0; depth < 16; ++depth) {
+            if (const auto *member = dyn_cast<MemberExpr>(step)) {
+                if (member->isArrow()) return "";
+                step = member->getBase()->IgnoreParenImpCasts();
+                continue;
+            }
+            if (const auto *index = dyn_cast<ArraySubscriptExpr>(step)) {
+                __int128 value = 0;
+                if (!literal_value(index->getIdx(), value)) return "";
+                step = index->getBase()->IgnoreParenImpCasts();
+                continue;
+            }
+            break;
+        }
+        const auto *ref = dyn_cast<DeclRefExpr>(step);
+        const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        if (var == nullptr || !var->hasGlobalStorage() || var->isTemplated()) return "";
+        return object_key(unary->getSubExpr());
+    }
+    // waits on one condition variable with another mutex than its first wait
+    // (mark condition_other_mutex at the mutex argument, OC-0225)
+    void finish_condition_waits() {
+        std::map<std::string, std::string> first;
+        std::set<const Expr *> marked;
+        for (const auto &wait : cond_waits_) {
+            auto known = first.find(std::get<0>(wait));
+            if (known == first.end()) {
+                first[std::get<0>(wait)] = std::get<1>(wait);
+                continue;
+            }
+            if (known->second == std::get<1>(wait) || marked.count(std::get<2>(wait)) > 0) continue;
+            SourceLocation place = sm_.getExpansionLoc(std::get<2>(wait)->getBeginLoc());
+            if (!place.isValid() || !user_location(sm_, place)) continue;
+            marked.insert(std::get<2>(wait));
+            add_ast_mark("condition_other_mutex", place);
+        }
+    }
+
     void finish_batch35() {
+        finish_condition_waits();
         for (const auto &read : string_reads_) {
             for (const auto &link : readlinks_) {
                 if (link.first != read.first || !sequenced_before(link.second, read.second)) continue;
@@ -10227,6 +10279,353 @@ public:
         }
     }
 
+    // OC-0436: a path checked with access() or a trial fopen whose result
+    // decides whether the same path is then opened by name (mark
+    // checked_file_open at the open). Opens with fopen "x" or O_EXCL are left
+    // out; stat and lstat checks are OC-0458.
+    std::string race_path_key(const Expr *arg) {
+        const Expr *plain = arg->IgnoreParenImpCasts();
+        if (const auto *text = dyn_cast<StringLiteral>(plain)) {
+            return text->getCharByteWidth() == 1 ? "s:" + text->getString().str() : std::string();
+        }
+        const auto *ref = dyn_cast<DeclRefExpr>(plain);
+        const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        if (var == nullptr || !var->getType()->isPointerType()) return std::string();
+        if (var->hasLocalStorage() && mutated_in_function(var)) return std::string();
+        if (!var->hasLocalStorage() && !var->getType().isConstQualified()) return std::string();
+        std::ostringstream key;
+        key << "v:" << static_cast<const void *>(var);
+        return key.str();
+    }
+    // the statement whose condition holds `inner` (if, while, ?:)
+    const Stmt *deciding_statement(const Stmt *inner) const {
+        std::vector<const Stmt *> chain = stmt_chain(inner);
+        for (size_t at = 1; at < chain.size(); ++at) {
+            const Stmt *below = chain[at - 1];
+            if (const auto *branch = dyn_cast<IfStmt>(chain[at])) {
+                if (branch->getCond() == below) return branch;
+                return nullptr;
+            }
+            if (const auto *loop = dyn_cast<WhileStmt>(chain[at])) return loop->getCond() == below ? loop : nullptr;
+            if (const auto *pick = dyn_cast<ConditionalOperator>(chain[at])) {
+                if (pick->getCond() == below) return pick;
+            }
+            if (isa<CompoundStmt>(chain[at])) return nullptr;
+        }
+        return nullptr;
+    }
+    // a branch that always leaves (return, goto, noreturn call ...)
+    static bool leaving_branch(const Stmt *branch) {
+        if (branch == nullptr) return false;
+        if (const auto *block = dyn_cast<CompoundStmt>(branch)) return block->body_back() != nullptr && ends_flow(block->body_back());
+        return ends_flow(branch);
+    }
+    bool holds_stmt(const Stmt *outer, const Stmt *inner) const {
+        std::vector<const Stmt *> chain = stmt_chain(inner);
+        return std::find(chain.begin(), chain.end(), outer) != chain.end();
+    }
+    // whether the deciding statement selects the open: it holds the open in a
+    // branch, or it is an if before the open with a branch that leaves
+    bool decides_open(const Stmt *decider, const CallExpr *open) const {
+        if (decider == nullptr) return false;
+        if (holds_stmt(decider, open)) return true;
+        const auto *branch = dyn_cast<IfStmt>(decider);
+        if (branch == nullptr || !sequenced_before(branch, statement_anchor(open))) return false;
+        return leaving_branch(branch->getThen()) || leaving_branch(branch->getElse());
+    }
+    // a FILE * that is only tested and closed (a trial open)
+    bool trial_only(const VarDecl *file, const FunctionDecl *fn) const {
+        std::vector<const Stmt *> scan{fn->getBody()};
+        while (!scan.empty()) {
+            const Stmt *stmt = scan.back();
+            scan.pop_back();
+            if (stmt == nullptr) continue;
+            if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
+                if (ref->getDecl() != file) continue;
+                const Stmt *user = plain_parent(ref);
+                if (user == nullptr) return false;
+                if (const auto *call = dyn_cast<CallExpr>(user)) {
+                    if (library_callee(call, {"fclose"}) == nullptr) return false;
+                    continue;
+                }
+                if (const auto *binary = dyn_cast<BinaryOperator>(user)) {
+                    if (binary->isEqualityOp()) continue;
+                    if (binary->getOpcode() == BO_Assign && binary->getLHS()->IgnoreParenImpCasts() == ref) continue;
+                    return false;
+                }
+                if (const auto *unary = dyn_cast<UnaryOperator>(user)) {
+                    if (unary->getOpcode() == UO_LNot) continue;
+                    return false;
+                }
+                if (isa<IfStmt>(user) || isa<WhileStmt>(user) || isa<ConditionalOperator>(user)) continue;
+                return false;
+            }
+            for (const Stmt *child : stmt->children()) scan.push_back(child);
+        }
+        return true;
+    }
+    // the declaration statement of an initialiser (where stmt_chain stops)
+    const Stmt *statement_anchor(const Stmt *stmt) const {
+        DynTypedNode node = DynTypedNode::create(*stmt);
+        for (int depth = 0; depth < 256; ++depth) {
+            auto parents = context_.getParents(node);
+            if (parents.size() != 1) return stmt;
+            if (parents[0].get<VarDecl>() != nullptr) {
+                auto decls = context_.getParents(parents[0]);
+                const Stmt *group = decls.size() == 1 ? decls[0].get<DeclStmt>() : nullptr;
+                return group != nullptr ? group : stmt;
+            }
+            if (parents[0].get<Stmt>() == nullptr) return stmt;
+            node = parents[0];
+        }
+        return stmt;
+    }
+    void note_batch105_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        std::vector<const CallExpr *> checks;
+        std::vector<const CallExpr *> opens;
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr || isa<LambdaExpr>(stmt) || isa<BlockExpr>(stmt)) continue;
+            if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+                if (library_callee(call, {"access", "eaccess", "euidaccess"}) != nullptr && call->getNumArgs() == 2) checks.push_back(call);
+                if (library_callee(call, {"fopen", "fopen64", "freopen", "open", "open64", "creat", "creat64"}) != nullptr && call->getNumArgs() >= 2) opens.push_back(call);
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        if (opens.size() < (checks.empty() ? 2U : 1U)) return;
+        // trial opens: an fopen for reading whose result is tested
+        for (const CallExpr *open : opens) {
+            if (library_callee(open, {"fopen", "fopen64"}) == nullptr) continue;
+            const auto *mode = dyn_cast<StringLiteral>(open->getArg(1)->IgnoreParenImpCasts());
+            if (mode == nullptr || mode->getCharByteWidth() != 1 || !mode->getString().starts_with("r")) continue;
+            checks.push_back(open);
+        }
+        std::set<const CallExpr *> marked;
+        for (const CallExpr *check : checks) {
+            std::string key = race_path_key(check->getArg(0));
+            if (key.empty()) continue;
+            std::vector<const Stmt *> deciders;
+            if (const Stmt *direct = deciding_statement(check)) deciders.push_back(direct);
+            // the result stored in a local and tested later
+            const VarDecl *result = nullptr;
+            const Stmt *holder = plain_parent(check);
+            if (const auto *store = dyn_cast_or_null<BinaryOperator>(holder)) {
+                if (store->getOpcode() == BO_Assign && store->getRHS()->IgnoreParenCasts() == check) result = pointer_var(store->getLHS());
+                if (result == nullptr && store->getOpcode() == BO_Assign && store->getRHS()->IgnoreParenCasts() == check) {
+                    const auto *ref = dyn_cast<DeclRefExpr>(store->getLHS()->IgnoreParenImpCasts());
+                    result = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+                }
+            }
+            for (const Stmt *at = check; at != nullptr && result == nullptr;) {
+                const Stmt *next = nullptr;
+                for (const DynTypedNode &parent : context_.getParents(*at)) {
+                    if (const auto *var = parent.get<VarDecl>()) result = var;
+                    const Stmt *up = parent.get<Stmt>();
+                    if (up != nullptr && (isa<ParenExpr>(up) || isa<ImplicitCastExpr>(up) || isa<CStyleCastExpr>(up))) next = up;
+                }
+                at = next;
+            }
+            if (result != nullptr && check != nullptr && library_callee(check, {"fopen", "fopen64"}) != nullptr && !trial_only(result, fn)) continue;
+            if (result == nullptr && library_callee(check, {"fopen", "fopen64"}) != nullptr) continue;
+            if (result != nullptr && result->hasLocalStorage()) {
+                std::vector<const Stmt *> scan{fn->getBody()};
+                while (!scan.empty()) {
+                    const Stmt *stmt = scan.back();
+                    scan.pop_back();
+                    if (stmt == nullptr) continue;
+                    if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
+                        if (ref->getDecl() == result && sequenced_before(statement_anchor(check), ref)) {
+                            if (const Stmt *tested = deciding_statement(ref)) deciders.push_back(tested);
+                        }
+                    }
+                    for (const Stmt *child : stmt->children()) scan.push_back(child);
+                }
+            }
+            if (deciders.empty()) continue;
+            for (const CallExpr *open : opens) {
+                if (open == check || marked.count(open) > 0 || race_path_key(open->getArg(0)) != key) continue;
+                if (!sequenced_before(statement_anchor(check), statement_anchor(open))) continue;
+                if (const auto *mode = dyn_cast<StringLiteral>(open->getArg(1)->IgnoreParenImpCasts())) {
+                    if (mode->getCharByteWidth() == 1 && mode->getString().contains('x')) continue;
+                }
+                if (expansion_text(open->getArg(1)).find("O_EXCL") != std::string::npos) continue;
+                bool decided = false;
+                for (const Stmt *decider : deciders) {
+                    if (decides_open(decider, open)) decided = true;
+                }
+                if (!decided) continue;
+                SourceLocation place = sm_.getExpansionLoc(open->getBeginLoc());
+                if (!place.isValid() || !user_location(sm_, place)) continue;
+                marked.insert(open);
+                add_ast_mark("checked_file_open", place);
+            }
+        }
+    }
+
+    // OC-0438: a call of sqrt, log, log10, log2, acos or asin whose argument
+    // may be outside the domain (mark math_domain at the argument). Known in
+    // range: constants in the domain, unsigned values, squares, sums and
+    // products of such values, fabs/hypot/sqrt/exp results, unchanged locals
+    // initialised so. Checked: the function compares an object of the argument,
+    // passes it to a clamp/min/max function, or reads errno or fetestexcept.
+    static int math_domain_kind(const CallExpr *call) {
+        if (library_callee(call, {"sqrt", "sqrtf", "sqrtl"}) != nullptr) return 1;
+        if (library_callee(call, {"log", "logf", "logl", "log10", "log10f", "log10l", "log2", "log2f", "log2l"}) != nullptr) return 2;
+        if (library_callee(call, {"acos", "acosf", "acosl", "asin", "asinf", "asinl"}) != nullptr) return 3;
+        return 0;
+    }
+    // 2 positive, 1 not negative, 0 unknown
+    int sign_level(const Expr *expr, int depth) {
+        if (expr == nullptr || depth > 12) return 0;
+        const Expr *plain = expr->IgnoreParenCasts();
+        if (plain->getType()->isUnsignedIntegerType() || plain->getType()->isBooleanType()) return 1;
+        Expr::EvalResult result;
+        if (!plain->isValueDependent() && plain->EvaluateAsRValue(result, context_) && (result.Val.isFloat() || result.Val.isInt())) {
+            double value = result.Val.isFloat() ? result.Val.getFloat().convertToDouble() : static_cast<double>(result.Val.getInt().getSExtValue());
+            if (value > 0.0) return 2;
+            return value == 0.0 ? 1 : 0;
+        }
+        if (const auto *binary = dyn_cast<BinaryOperator>(plain)) {
+            int left = sign_level(binary->getLHS(), depth + 1);
+            int right = sign_level(binary->getRHS(), depth + 1);
+            if (binary->getOpcode() == BO_Mul) {
+                if (spelled_same(binary->getLHS(), binary->getRHS())) return 1;
+                return std::min(left, right);
+            }
+            if (binary->getOpcode() == BO_Div) return std::min(left, right);
+            if (binary->getOpcode() == BO_Add) return std::min(left, right) == 0 ? 0 : std::max(left, right);
+            if (binary->getOpcode() == BO_Comma) return right;
+            return 0;
+        }
+        if (const auto *pick = dyn_cast<ConditionalOperator>(plain)) return std::min(sign_level(pick->getTrueExpr(), depth + 1), sign_level(pick->getFalseExpr(), depth + 1));
+        if (const auto *call = dyn_cast<CallExpr>(plain)) {
+            if (library_callee(call, {"exp", "expf", "expl", "exp2", "exp2f", "exp2l", "cosh", "coshf", "coshl"}) != nullptr) return 2;
+            if (library_callee(call, {"fabs", "fabsf", "fabsl", "abs", "labs", "llabs", "hypot", "hypotf", "hypotl", "sqrt", "sqrtf", "sqrtl"}) != nullptr) return 1;
+            if (library_callee(call, {"fmax", "fmaxf", "fmaxl"}) != nullptr && call->getNumArgs() == 2)
+                return std::max(sign_level(call->getArg(0), depth + 1), sign_level(call->getArg(1), depth + 1));
+            if (library_callee(call, {"pow", "powf", "powl"}) != nullptr && call->getNumArgs() == 2) {
+                __int128 power = 0;
+                if (literal_value(call->getArg(1), power) && power % 2 == 0) return 1;
+                double real = 0.0;
+                if (const auto *number = dyn_cast<FloatingLiteral>(call->getArg(1)->IgnoreParenImpCasts())) real = number->getValueAsApproximateDouble();
+                if (real != 0.0 && real == 2.0 * static_cast<double>(static_cast<long long>(real / 2.0))) return 1;
+                return sign_level(call->getArg(0), depth + 1) == 2 ? 2 : 0;
+            }
+            return 0;
+        }
+        if (const auto *ref = dyn_cast<DeclRefExpr>(plain)) {
+            const auto *var = dyn_cast<VarDecl>(ref->getDecl());
+            if (var == nullptr || !var->hasLocalStorage() || isa<ParmVarDecl>(var) || var->getInit() == nullptr) return 0;
+            if (var->getType().isVolatileQualified() || mutated_in_function(var)) return 0;
+            return sign_level(var->getInit(), depth + 1);
+        }
+        return 0;
+    }
+    bool spelled_same(const Expr *left, const Expr *right) const {
+        if (left->HasSideEffects(context_) || right->HasSideEffects(context_)) return false;
+        llvm::FoldingSetNodeID one;
+        llvm::FoldingSetNodeID two;
+        left->IgnoreParenImpCasts()->Profile(one, context_, true);
+        right->IgnoreParenImpCasts()->Profile(two, context_, true);
+        return one == two;
+    }
+    void note_batch106_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        std::vector<const CallExpr *> calls;
+        std::set<const ValueDecl *> compared;
+        bool error_checked = false;
+        std::vector<const Stmt *> work{fn->getBody()};
+        auto note_objects = [&](const Expr *expr) {
+            std::vector<const Stmt *> inner{expr};
+            while (!inner.empty()) {
+                const Stmt *here = inner.back();
+                inner.pop_back();
+                if (here == nullptr) continue;
+                if (const auto *ref = dyn_cast<DeclRefExpr>(here)) compared.insert(ref->getDecl());
+                if (const auto *member = dyn_cast<MemberExpr>(here)) compared.insert(member->getMemberDecl());
+                for (const Stmt *child : here->children()) inner.push_back(child);
+            }
+        };
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+                if (math_domain_kind(call) != 0 && call->getNumArgs() == 1) calls.push_back(call);
+                if (library_callee(call, {"fetestexcept"}) != nullptr) error_checked = true;
+                const FunctionDecl *callee = call->getDirectCallee();
+                std::string name = callee != nullptr && callee->getIdentifier() != nullptr ? callee->getName().lower() : std::string();
+                if (name.find("clamp") != std::string::npos || name.find("min") != std::string::npos || name.find("max") != std::string::npos || name.find("saturate") != std::string::npos) {
+                    for (const Expr *arg : call->arguments()) note_objects(arg);
+                }
+            }
+            if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+                if (binary->isComparisonOp()) {
+                    note_objects(binary->getLHS());
+                    note_objects(binary->getRHS());
+                }
+            }
+            if (const auto *expr = dyn_cast<Expr>(stmt)) {
+                if (is_errno(expr)) error_checked = true;
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        // objects that compared locals were computed from (`d = q*q + p` and
+        // `if (d >= 0)` also checks p and q)
+        for (int round = 0; round < 4; ++round) {
+            std::set<const ValueDecl *> more;
+            for (const ValueDecl *decl : compared) {
+                const auto *var = dyn_cast<VarDecl>(decl);
+                if (var == nullptr || !var->hasLocalStorage() || var->getInit() == nullptr || mutated_in_function(var)) continue;
+                std::vector<const Stmt *> inner{var->getInit()};
+                while (!inner.empty()) {
+                    const Stmt *here = inner.back();
+                    inner.pop_back();
+                    if (here == nullptr) continue;
+                    if (const auto *ref = dyn_cast<DeclRefExpr>(here)) more.insert(ref->getDecl());
+                    for (const Stmt *child : here->children()) inner.push_back(child);
+                }
+            }
+            size_t before = compared.size();
+            compared.insert(more.begin(), more.end());
+            if (compared.size() == before) break;
+        }
+        for (const CallExpr *call : calls) {
+            const Expr *arg = call->getArg(0);
+            int kind = math_domain_kind(call);
+            SourceLocation place = sm_.getExpansionLoc(arg->getBeginLoc());
+            if (!place.isValid() || !user_location(sm_, place)) continue;
+            if (call->getBeginLoc().isMacroID() && sm_.isInSystemHeader(sm_.getSpellingLoc(call->getBeginLoc()))) continue;
+            Expr::EvalResult result;
+            if (!arg->isValueDependent() && arg->EvaluateAsRValue(result, context_) && (result.Val.isFloat() || result.Val.isInt())) {
+                double value = result.Val.isFloat() ? result.Val.getFloat().convertToDouble() : static_cast<double>(result.Val.getInt().getSExtValue());
+                bool outside = (kind == 1 && value < 0.0) || (kind == 2 && value <= 0.0) || (kind == 3 && (value < -1.0 || value > 1.0));
+                if (outside) add_ast_mark("math_domain", place);
+                continue;
+            }
+            if (error_checked) continue;
+            int level = sign_level(arg, 0);
+            if ((kind == 1 && level >= 1) || (kind == 2 && level == 2)) continue;
+            bool checked = false;
+            std::vector<const Stmt *> inner{arg};
+            while (!inner.empty()) {
+                const Stmt *here = inner.back();
+                inner.pop_back();
+                if (here == nullptr) continue;
+                if (const auto *ref = dyn_cast<DeclRefExpr>(here)) checked = checked || compared.count(ref->getDecl()) > 0;
+                if (const auto *member = dyn_cast<MemberExpr>(here)) checked = checked || compared.count(member->getMemberDecl()) > 0;
+                for (const Stmt *child : here->children()) inner.push_back(child);
+            }
+            if (checked) continue;
+            add_ast_mark("math_domain", place);
+        }
+    }
+
     void finish_tss() {
         for (const auto &[key, at] : tss_without_destructor_) {
             if (tss_allocated_.count(key) > 0) {
@@ -13502,6 +13901,7 @@ private:
     std::vector<std::pair<const ValueDecl *, const Stmt *>> readlinks_;
     std::vector<std::pair<const ValueDecl *, const Stmt *>> string_reads_;
     std::vector<std::pair<const ValueDecl *, const Stmt *>> path_checks_;
+    std::vector<std::tuple<std::string, std::string, const Expr *>> cond_waits_;
     std::vector<std::pair<const ValueDecl *, const Stmt *>> path_opens_;
     struct PositionUse {
         const ValueDecl *position;

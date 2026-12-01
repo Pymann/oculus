@@ -1,0 +1,25 @@
+# OC-0438 math_domain_checked (catalogue in Pymann/coding-rules). Reads the
+# mark math_domain (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: MathDomainRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 438, "safety.c90-.13.4.math_domain_checked", "Math functions are only called with arguments in their domain, or errors are detected", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "math_domain", 438, "this argument may be outside the domain of the math function; check it before the call or test errno or fetestexcept after it", out]

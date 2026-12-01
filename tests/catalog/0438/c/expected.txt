@@ -1,0 +1,2 @@
+bad.c:5:17
+bad_constant.c:5:17

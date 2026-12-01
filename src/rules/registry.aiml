@@ -166,6 +166,9 @@
 - import: "src/rules/string_lengths.aiml"
 - import: "src/rules/object_bounds.aiml"
 - import: "src/rules/storage_access.aiml"
+- import: "src/rules/file_races.aiml"
+- import: "src/rules/condition_waits.aiml"
+- import: "src/rules/arithmetic_domains.aiml"
 
 - class:
     name: RuleRegistry
@@ -965,6 +968,12 @@
             - call: [<.rules.push, r0426]
             - decl: [r0403, ptr<Rule>, { new: TssCleanupRule }]
             - call: [<.rules.push, r0403]
+            - decl: [r0436, ptr<Rule>, { new: FileCheckRaceRule }]
+            - call: [<.rules.push, r0436]
+            - decl: [r0225, ptr<Rule>, { new: OneMutexPerConditionRule }]
+            - call: [<.rules.push, r0225]
+            - decl: [r0438, ptr<Rule>, { new: MathDomainRule }]
+            - call: [<.rules.push, r0438]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

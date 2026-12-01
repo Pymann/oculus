@@ -1,0 +1,25 @@
+# OC-0225 one_mutex_per_condition (catalogue in Pymann/coding-rules). Reads the
+# mark condition_other_mutex (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: OneMutexPerConditionRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 225, "safety.c11-.18.2.one_mutex_per_condition", "A condition variable is used with a single mutex", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "condition_other_mutex", 225, "this condition variable is waited on with another mutex elsewhere; all waits on one condition variable must use the same mutex", out]
