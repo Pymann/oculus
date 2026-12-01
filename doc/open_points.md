@@ -692,6 +692,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0455**: names and PEM headers only, no entropy heuristic; the word lists
   are not configurable yet. Findings in the real projects: imgui 1 (demo
   password), the other projects 0.
+- **OC-0220, OC-0226**: missing initialisation in the unit only; the order of
+  init and use, the success check and objects of other units (phase 2) are not
+  checked. No finding in the real projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

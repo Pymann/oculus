@@ -1,5 +1,6 @@
-# OC-0225 one_mutex_per_condition (catalogue in Pymann/coding-rules). Reads the
-# mark condition_other_mutex (doc/ir.md).
+# OC-0225 one_mutex_per_condition, OC-0220 sync_object_initialized and OC-0226
+# tss_created_before_use (catalogue in Pymann/coding-rules). Read the marks
+# condition_other_mutex, sync_uninitialized and tss_uncreated (doc/ir.md).
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -23,3 +24,37 @@
           return: void
           body:
             - call: [mark_findings, unit, "condition_other_mutex", 225, "this condition variable is waited on with another mutex elsewhere; all waits on one condition variable must use the same mutex", out]
+
+- class:
+    name: SyncObjectInitializedRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 220, "safety.c11-.18.2.sync_object_initialized", "Synchronization objects are initialized before use", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "sync_uninitialized", 220, "this mutex or condition variable is used but never initialised in this file; call mtx_init or cnd_init (and check it) before the first use", out]
+
+- class:
+    name: TssCreatedBeforeUseRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 226, "safety.c11-.18.2.tss_created_before_use", "Thread-specific storage is created before it is accessed", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "tss_uncreated", 226, "this thread-specific storage key is used but never created in this file; call tss_create (and check it) before the first use", out]

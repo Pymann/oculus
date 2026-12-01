@@ -1,0 +1,2 @@
+bad.c:7:20
+bad_condition.c:16:22

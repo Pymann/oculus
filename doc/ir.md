@@ -1160,6 +1160,10 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   Batch 109 mark: `hardcoded_secret` (a string literal initialising, assigned
   to, compared with or passed as an object, member or parameter whose name says
   it holds a secret, or a literal with a PEM private key header, OC-0455).
+  Batch 110 marks: `sync_uninitialized` and `tss_uncreated` (the first use of a
+  static mutex, condition variable or tss key that other units cannot see and that
+  the unit never initialises, gives an initialiser or hands to a project function,
+  OC-0220, OC-0226).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

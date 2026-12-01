@@ -4176,6 +4176,7 @@ public:
                 if ((narrow && made_narrow && held_wide) || (wide && made_wide && held_narrow)) add_ast_mark("wrong_width_string", cast->getSubExpr()->getBeginLoc());
             }
         }
+        note_sync_call(call, name);
         if ((name == "cnd_wait" || name == "cnd_timedwait" || name == "pthread_cond_wait" || name == "pthread_cond_timedwait") && call->getNumArgs() >= 2) {
             std::string cond = static_object_address(call->getArg(0));
             std::string lock = static_object_address(call->getArg(1));
@@ -4361,8 +4362,93 @@ public:
         }
     }
 
+    // OC-0220 / OC-0226: synchronisation objects and thread-specific storage
+    // keys with static storage that are used in the unit but never initialised
+    // there (no mtx_init, cnd_init, pthread_*_init or tss_create on them, no
+    // initialiser, address never given to a project function), when the
+    // object is not visible to other units (mark sync_uninitialized and
+    // tss_uncreated at the first use).
+    static bool sync_typed(QualType type, std::initializer_list<llvm::StringRef> names) {
+        for (QualType step = type; !step.isNull();) {
+            const auto *named = step->getAs<TypedefType>();
+            if (named == nullptr) return false;
+            for (llvm::StringRef name : names) {
+                if (named->getDecl()->getName() == name) return true;
+            }
+            step = named->getDecl()->getUnderlyingType();
+        }
+        return false;
+    }
+    // the static object behind `&object` (or `object` for keys) and its key
+    const VarDecl *sync_object(const Expr *arg, bool address, std::string &key) const {
+        const Expr *plain = arg->IgnoreParenImpCasts();
+        if (address) {
+            const auto *unary = dyn_cast<UnaryOperator>(plain);
+            if (unary == nullptr || unary->getOpcode() != UO_AddrOf) return nullptr;
+            plain = unary->getSubExpr()->IgnoreParenImpCasts();
+        }
+        const auto *ref = dyn_cast<DeclRefExpr>(plain);
+        const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        if (var == nullptr || !var->hasGlobalStorage() || var->isTemplated()) return nullptr;
+        key = std::to_string(reinterpret_cast<uintptr_t>(var->getCanonicalDecl()));
+        return var;
+    }
+    void note_sync_call(const CallExpr *call, llvm::StringRef name) {
+        static const std::set<std::string> inits = {"mtx_init", "cnd_init", "pthread_mutex_init", "pthread_cond_init", "tss_create", "pthread_key_create"};
+        static const std::set<std::string> uses = {"mtx_lock", "mtx_timedlock", "mtx_trylock", "mtx_unlock", "mtx_destroy", "cnd_signal", "cnd_broadcast",
+                                                   "cnd_destroy", "cnd_wait", "cnd_timedwait", "pthread_mutex_lock", "pthread_mutex_trylock",
+                                                   "pthread_mutex_unlock", "pthread_mutex_destroy", "pthread_cond_signal", "pthread_cond_broadcast",
+                                                   "pthread_cond_destroy", "pthread_cond_wait", "pthread_cond_timedwait"};
+        static const std::set<std::string> key_uses = {"tss_get", "tss_set", "tss_delete", "pthread_getspecific", "pthread_setspecific", "pthread_key_delete"};
+        std::string key;
+        if (inits.count(name.str()) > 0 && call->getNumArgs() >= 1) {
+            if (sync_object(call->getArg(0), true, key) != nullptr) sync_initialized_.insert(key);
+            return;
+        }
+        if (uses.count(name.str()) > 0) {
+            unsigned count = name.contains("wait") ? std::min(2U, call->getNumArgs()) : std::min(1U, call->getNumArgs());
+            for (unsigned at = 0; at < count; ++at) {
+                if (const VarDecl *var = sync_object(call->getArg(at), true, key)) sync_uses_.push_back({key, var, call->getArg(at), false});
+            }
+            return;
+        }
+        if (key_uses.count(name.str()) > 0 && call->getNumArgs() >= 1) {
+            if (const VarDecl *var = sync_object(call->getArg(0), false, key)) sync_uses_.push_back({key, var, call->getArg(0), true});
+        }
+    }
+    // `&object` of a synchronisation object or key given to anything but the
+    // library (a project init function may initialise it)
+    void note_batch110(const Stmt *stmt) {
+        const auto *unary = dyn_cast<UnaryOperator>(stmt);
+        if (unary == nullptr || unary->getOpcode() != UO_AddrOf) return;
+        std::string key;
+        const VarDecl *var = sync_object(unary, true, key);
+        if (var == nullptr || !sync_typed(var->getType(), {"mtx_t", "cnd_t", "tss_t", "pthread_mutex_t", "pthread_cond_t", "pthread_key_t"})) return;
+        const auto *call = dyn_cast_or_null<CallExpr>(plain_parent(unary));
+        const FunctionDecl *callee = call != nullptr ? call->getDirectCallee() : nullptr;
+        if (callee != nullptr && sm_.isInSystemHeader(sm_.getSpellingLoc(callee->getLocation()))) return;
+        sync_initialized_.insert(key);
+    }
+    void finish_sync_uses() {
+        std::set<std::string> reported;
+        for (const SyncUse &use : sync_uses_) {
+            const VarDecl *var = use.var;
+            if (sync_initialized_.count(use.key) > 0 || reported.count(use.key) > 0) continue;
+            reported.insert(use.key);
+            // visible to other units: they may initialise it (phase 2)
+            if (var->isExternallyVisible() || var->hasExternalStorage()) continue;
+            bool initialised = false;
+            for (const VarDecl *redecl : var->redecls()) initialised = initialised || redecl->hasInit();
+            if (initialised) continue;
+            if (use.key_use ? !sync_typed(var->getType(), {"tss_t", "pthread_key_t"}) : !sync_typed(var->getType(), {"mtx_t", "cnd_t", "pthread_mutex_t", "pthread_cond_t"})) continue;
+            SourceLocation place = sm_.getExpansionLoc(use.arg->getBeginLoc());
+            if (!place.isValid() || !user_location(sm_, place)) continue;
+            add_ast_mark(use.key_use ? "tss_uncreated" : "sync_uninitialized", place);
+        }
+    }
     void finish_batch35() {
         finish_condition_waits();
+        finish_sync_uses();
         for (const auto &read : string_reads_) {
             for (const auto &link : readlinks_) {
                 if (link.first != read.first || !sequenced_before(link.second, read.second)) continue;
@@ -13473,6 +13559,7 @@ public:
             note_batch103(stmt);
             note_batch107(stmt);
             note_batch109(stmt);
+            note_batch110(stmt);
         }
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
@@ -14313,6 +14400,14 @@ private:
     std::vector<std::pair<const ValueDecl *, const Stmt *>> string_reads_;
     std::vector<std::pair<const ValueDecl *, const Stmt *>> path_checks_;
     std::vector<std::tuple<std::string, std::string, const Expr *>> cond_waits_;
+    struct SyncUse {
+        std::string key;
+        const VarDecl *var;
+        const Expr *arg;
+        bool key_use;
+    };
+    std::vector<SyncUse> sync_uses_;
+    std::set<std::string> sync_initialized_;
     std::vector<std::pair<const ValueDecl *, const Stmt *>> path_opens_;
     struct PositionUse {
         const ValueDecl *position;
