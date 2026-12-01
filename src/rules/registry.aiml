@@ -154,6 +154,8 @@
 - import: "src/rules/boolean_conditions.aiml"
 - import: "src/rules/composite_types.aiml"
 - import: "src/rules/essential_operands.aiml"
+- import: "src/rules/float_conversions.aiml"
+- import: "src/rules/thread_library_objects.aiml"
 
 - class:
     name: RuleRegistry
@@ -897,6 +899,14 @@
             - call: [<.rules.push, r0071]
             - decl: [r0070, ptr<Rule>, { new: OperandEssentialTypeRule }]
             - call: [<.rules.push, r0070]
+            - decl: [r0440, ptr<Rule>, { new: IntToFloatPrecisionRule }]
+            - call: [<.rules.push, r0440]
+            - decl: [r0232, ptr<Rule>, { new: GenericEssentialTypeRule }]
+            - call: [<.rules.push, r0232]
+            - decl: [r0218, ptr<Rule>, { new: ThreadObjectsViaLibraryRule }]
+            - call: [<.rules.push, r0218]
+            - decl: [r0219, ptr<Rule>, { new: ThreadObjectStorageRule }]
+            - call: [<.rules.push, r0219]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

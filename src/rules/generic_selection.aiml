@@ -1,4 +1,5 @@
-# OC-0229 generic_non_default and OC-0234 generic_default_position (catalogue in
+# OC-0229 generic_non_default, OC-0234 generic_default_position and OC-0232
+# generic_essential_type (mark generic_essential_mismatch; catalogue in
 # Pymann/coding-rules), C11.  Read from RuleInformation: a _Generic with only a
 # default association (detail "default_only") and the marker node at a default
 # between other associations.  Findings go where the _Generic is written, the
@@ -8,6 +9,7 @@
 - import: "src/report/finding.aiml"
 - import: "src/rules/rule.aiml"
 - import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
 
 - class:
     name: GenericNonDefaultRule
@@ -62,3 +64,20 @@
                       then:
                         - call: [push_spelled, unit, rec.pos, 234, "the default association stands between others; put it first or last", out]
                   - set: [idx, { "+": [idx, 1] }]
+
+- class:
+    name: GenericEssentialTypeRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 232, "safety.c11-.9.5.generic_essential_type", "The _Generic control expression's essential type matches its standard type", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "generic_essential_mismatch", 232, "the type _Generic selects for this expression is not its essential type (integer promotion, Boolean, character or enum); cast it to the intended type", out]

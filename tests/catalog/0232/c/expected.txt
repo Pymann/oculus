@@ -1,0 +1,4 @@
+bad.c:5:17
+bad_kinds.c:9:17
+bad_kinds.c:9:38
+bad_kinds.c:9:65

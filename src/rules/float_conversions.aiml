@@ -1,0 +1,25 @@
+# OC-0440 int_to_float_precision (catalogue in Pymann/coding-rules).  Reads the
+# mark imprecise_float_conversion (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: IntToFloatPrecisionRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 440, "safety.c90-.8.1.int_to_float_precision", "Integers converted to floating point do not lose precision unnoticed", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "imprecise_float_conversion", 440, "this integer is converted implicitly to a floating type that cannot hold all its values exactly; use a wider floating type or cast explicitly", out]

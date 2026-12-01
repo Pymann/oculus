@@ -870,6 +870,7 @@ public:
         note_batch69_decl(decl);
         note_batch70_decl(decl);
         note_batch71_decl(decl);
+        note_batch84_decl(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             if (fn->doesThisDeclarationHaveABody() && user_location(sm_, fn->getLocation())) defined_functions_.push_back(fn);
         }
@@ -7858,6 +7859,200 @@ public:
         check_operand_fit(binary->getRHS(), kind, true);
     }
 
+    // OC-0440: an implicit conversion of an integer to a floating type whose
+    // mantissa cannot hold all values of the integer's essential type.
+    void note_batch82(const ImplicitCastExpr *implicit) {
+        if (implicit->getCastKind() != CK_IntegralToFloating || implicit->isPartOfExplicitCast()) return;
+        const Expr *operand = implicit->getSubExpr();
+        if (operand == nullptr || operand->isTypeDependent() || operand->isValueDependent()) return;
+        QualType target = implicit->getType();
+        if (!target->isRealFloatingType()) return;
+        unsigned mantissa = llvm::APFloat::semanticsPrecision(context_.getFloatTypeSemantics(target));
+        uint64_t bits = 0;
+        if (std::optional<llvm::APSInt> value = operand->IgnoreParenImpCasts()->getIntegerConstantExpr(context_)) {
+            bits = value->isSigned() && value->isNegative() ? value->getSignificantBits() - 1 : value->getActiveBits();
+        } else {
+            std::pair<char, uint64_t> from = operand_type(operand, 0);
+            if (from.first == 'b') return;
+            if (from.first == 0) {
+                const Expr *plain = operand->IgnoreParenImpCasts();
+                if (!plain->getType()->isIntegerType()) return;
+                from = {plain->getType()->isUnsignedIntegerType() ? 'u' : 's', context_.getTypeSize(plain->getType())};
+            }
+            bits = from.first == 'u' ? from.second : from.second - 1;
+            // a bit-field holds only its width
+            const FieldDecl *field = operand->IgnoreParenImpCasts()->getSourceBitField();
+            if (field != nullptr && !field->getBitWidth()->isValueDependent()) {
+#if CLANG_VERSION_MAJOR >= 20
+                uint64_t width = field->getBitWidthValue();
+#else
+                uint64_t width = field->getBitWidthValue(context_);
+#endif
+                bits = std::min<uint64_t>(bits, operand->IgnoreParenImpCasts()->getType()->isUnsignedIntegerType() ? width : width - 1);
+            }
+        }
+        if (bits <= mantissa) return;
+        SourceLocation at = used_at(operand->IgnoreImpCasts()->getBeginLoc());
+        if (at.isInvalid() || !user_location(sm_, at)) return;
+        add_ast_mark("imprecise_float_conversion", at);
+    }
+
+    // OC-0232: the controlling expression of _Generic has an essential type
+    // that differs from its standard type (C). Integer constants are left out.
+    void note_batch83(const Stmt *stmt) {
+        const auto *generic = dyn_cast<GenericSelectionExpr>(stmt);
+        if (generic == nullptr || context_.getLangOpts().CPlusPlus || generic->isResultDependent()) return;
+#if CLANG_VERSION_MAJOR >= 18
+        if (generic->isTypePredicate()) return;
+#endif
+        const Expr *control = generic->getControllingExpr();
+        if (control == nullptr || control->isTypeDependent() || control->isValueDependent()) return;
+        const Expr *plain = control->IgnoreParenImpCasts();
+        const EnumDecl *ignored = nullptr;
+        char constant_kind = essential_category(plain, &ignored);
+        if (constant_operand(plain) && !isa<ExplicitCastExpr>(plain) && (constant_kind == 's' || constant_kind == 'u')) return;
+        QualType standard = control->getType().getUnqualifiedType();
+        if (!standard->isIntegerType() && !standard->isRealFloatingType()) return;
+        char kind = type_category(standard, &ignored);
+        std::pair<char, uint64_t> essential = operand_type(control, 0);
+        if (essential.first == 0) return;
+        bool sized = kind == 's' || kind == 'u' || kind == 'f';
+        if (essential.first == kind && (!sized || essential.second == context_.getTypeSize(standard))) return;
+        SourceLocation at = used_at(plain->getBeginLoc());
+        if (at.isInvalid() || !user_location(sm_, at)) return;
+        add_ast_mark("generic_essential_mismatch", at);
+    }
+
+    // OC-0218 / OC-0219: the C11 thread library object types, found through
+    // their typedef names; "" when the type is none of them.
+    std::string thread_object_type(QualType type) const {
+        for (QualType step = type; !step.isNull();) {
+            const auto *alias = step->getAs<TypedefType>();
+            if (alias == nullptr) break;
+            llvm::StringRef name = alias->getDecl()->getName();
+            if (name == "thrd_t" || name == "mtx_t" || name == "cnd_t" || name == "tss_t") return name.str();
+            step = alias->getDecl()->getUnderlyingType();
+        }
+        return "";
+    }
+
+    bool thread_object(const Expr *expr) const {
+        if (expr == nullptr || expr->isTypeDependent()) return false;
+        return !thread_object_type(expr->IgnoreParens()->getType()).empty() ||
+               !thread_object_type(expr->IgnoreParenImpCasts()->getType()).empty();
+    }
+
+    bool calls_named(const Expr *expr, llvm::StringRef name) const {
+        const auto *call = dyn_cast<CallExpr>(expr->IgnoreParenImpCasts());
+        const FunctionDecl *callee = call != nullptr ? call->getDirectCallee() : nullptr;
+        return callee != nullptr && callee->getIdentifier() != nullptr && callee->getName() == name;
+    }
+
+    // OC-0218: thread objects used other than through the library (C).
+    void note_batch84(const Stmt *stmt) {
+        if (context_.getLangOpts().CPlusPlus) return;
+        const Expr *offender = nullptr;
+        if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            if (binary->getOpcode() == BO_Comma) return;
+            bool left = thread_object(binary->getLHS());
+            bool right = thread_object(binary->getRHS());
+            if (!left && !right) return;
+            if (binary->getOpcode() == BO_Assign && calls_named(binary->getRHS(), "thrd_current")) return;
+            offender = binary;
+        } else if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
+            if (unary->getOpcode() == UO_AddrOf || unary->getOpcode() == UO_Deref || !thread_object(unary->getSubExpr())) return;
+            offender = unary;
+        } else if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+            const FunctionDecl *callee = call->getDirectCallee();
+            if (callee == nullptr || callee->getIdentifier() == nullptr) return;
+            llvm::StringRef name = callee->getName();
+            bool raw = name == "memcpy" || name == "memset" || name == "memmove" || name == "memcmp";
+            if (!raw && call->getBuiltinCallee() != 0) {
+                unsigned builtin = call->getBuiltinCallee();
+                raw = builtin == Builtin::BImemcpy || builtin == Builtin::BImemset || builtin == Builtin::BImemmove || builtin == Builtin::BImemcmp ||
+                      builtin == Builtin::BI__builtin_memcpy || builtin == Builtin::BI__builtin_memset || builtin == Builtin::BI__builtin_memmove;
+            }
+            if (!raw) return;
+            for (unsigned index = 0; index < call->getNumArgs() && index < 2; ++index) {
+                QualType pointer = call->getArg(index)->IgnoreParenImpCasts()->getType();
+                if (const auto *pointed = pointer->getAs<PointerType>()) {
+                    if (!thread_object_type(pointed->getPointeeType()).empty()) offender = call;
+                }
+            }
+            if (offender == nullptr) return;
+        } else if (const auto *group = dyn_cast<DeclStmt>(stmt)) {
+            for (const Decl *decl : group->decls()) {
+                const auto *var = dyn_cast<VarDecl>(decl);
+                if (var == nullptr || var->getInit() == nullptr || thread_object_type(var->getType()).empty()) continue;
+                const Expr *init = var->getInit()->IgnoreParenImpCasts();
+                if (calls_named(init, "thrd_current") || isa<InitListExpr>(init)) continue;
+                if (!thread_object(init)) continue;
+                SourceLocation at = used_at(var->getLocation());
+                if (at.isValid() && user_location(sm_, at)) add_ast_mark("thread_object_misuse", at);
+            }
+            return;
+        }
+        if (offender == nullptr) return;
+        SourceLocation at = used_at(offender->getBeginLoc());
+        if (at.isInvalid() || !user_location(sm_, at)) return;
+        add_ast_mark("thread_object_misuse", at);
+    }
+
+    // OC-0219: a mutex, condition variable or TSS key with automatic storage
+    // whose address leaves its function or that lives in a function creating a
+    // thread, or one with thread storage duration (C).
+    struct ThreadObjectUse {
+        bool escapes = false;
+        bool creates = false;
+    };
+
+    void scan_thread_object(const Stmt *stmt, const Stmt *parent, const VarDecl *var, ThreadObjectUse &use) const {
+        if (stmt == nullptr) return;
+        if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+            if (calls_named(call, "thrd_create") || calls_named(call, "pthread_create")) use.creates = true;
+        }
+        if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
+            if (ref->getDecl() == var) {
+                const auto *address = dyn_cast_or_null<UnaryOperator>(parent);
+                if (address != nullptr && address->getOpcode() == UO_AddrOf) use.escapes = use.escapes || !library_address(address);
+            }
+        }
+        for (const Stmt *child : stmt->children()) scan_thread_object(child, isa<ParenExpr>(stmt) ? parent : stmt, var, use);
+    }
+
+    // &object given straight to a C11 thread library function (mtx_, cnd_, tss_).
+    bool library_address(const UnaryOperator *address) const {
+        const auto parents = context_.getParents(*address);
+        if (parents.empty()) return false;
+        const Stmt *up = parents[0].get<Stmt>();
+        while (up != nullptr && (isa<ImplicitCastExpr>(up) || isa<ParenExpr>(up))) {
+            const auto more = context_.getParents(*up);
+            up = more.empty() ? nullptr : more[0].get<Stmt>();
+        }
+        const auto *call = dyn_cast_or_null<CallExpr>(up);
+        const FunctionDecl *callee = call != nullptr ? call->getDirectCallee() : nullptr;
+        if (callee == nullptr || callee->getIdentifier() == nullptr) return false;
+        llvm::StringRef name = callee->getName();
+        return name.starts_with("mtx_") || name.starts_with("cnd_") || name.starts_with("tss_");
+    }
+
+    void note_batch84_decl(const Decl *decl) {
+        const auto *var = dyn_cast<VarDecl>(decl);
+        if (var == nullptr || context_.getLangOpts().CPlusPlus || isa<ParmVarDecl>(var)) return;
+        std::string kind = thread_object_type(var->getType());
+        if (kind.empty() || kind == "thrd_t") return;
+        if (!user_location(sm_, var->getLocation())) return;
+        bool report = var->getTLSKind() != VarDecl::TLS_None;
+        if (!report && var->hasLocalStorage()) {
+            const auto *fn = dyn_cast_or_null<FunctionDecl>(var->getParentFunctionOrMethod());
+            if (fn == nullptr || fn->getBody() == nullptr) return;
+            ThreadObjectUse use;
+            scan_thread_object(fn->getBody(), nullptr, var, use);
+            report = use.escapes || use.creates;
+        }
+        if (report) add_ast_mark("thread_object_storage", var->getLocation());
+    }
+
     char type_category(QualType type, const EnumDecl **which) const {
         if (type.isNull()) return 0;
         QualType canonical = type.getCanonicalType();
@@ -10233,6 +10428,8 @@ public:
         note_batch76(stmt);
         note_batch77(stmt);
         note_batch78(stmt);
+        note_batch83(stmt);
+        note_batch84(stmt);
         if (rec.function_uid < 0 || rec.function_uid >= static_cast<int>(decls.size()) || !decls[rec.function_uid].origin.instantiated) {
             note_batch73(stmt);
             note_batch80(stmt);
@@ -11280,6 +11477,7 @@ public:
                 tables_.note_implicit_cast(implicit);
                 tables_.note_batch40(implicit);
                 tables_.note_batch72(implicit);
+                tables_.note_batch82(implicit);
             }
         }
         stack_.push_back(skipped ? parent : tables_.node_of(stmt, parent, function_));

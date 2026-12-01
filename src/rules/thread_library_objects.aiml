@@ -1,0 +1,43 @@
+# OC-0218 thread_objects_via_library and OC-0219 thread_object_storage (catalogue
+# in Pymann/coding-rules), C11.  Read the marks thread_object_misuse and
+# thread_object_storage (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: ThreadObjectsViaLibraryRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 218, "safety.c11-.18.2.thread_objects_via_library", "Thread, mutex, condition and TSS objects are used only through the library", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "thread_object_misuse", 218, "this thread, mutex, condition or TSS object is copied, compared or changed directly; use the library functions (thrd_equal, mtx_init, ...)", out]
+
+- class:
+    name: ThreadObjectStorageRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 219, "safety.c11-.18.2.thread_object_storage", "Thread objects and synchronization objects have a fitting storage duration", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "thread_object_storage", 219, "this mutex, condition variable or TSS key is local to a function or thread but may be used by other threads; give it static storage duration", out]

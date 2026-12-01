@@ -590,6 +590,17 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   operand of a shift, not as the left one: `1 << n`, `15 << 8` are reported). The
   logical operators and conditions are OC-0103. Findings: imgui 5937 (int flag
   typedefs with enum constants), sqlite 1148, yyjson 549, fmt 200, Zephyr 109.
+- **OC-0440**: implicit conversions only (explicit casts count as intentional; the
+  option to report them is not there yet). The integer's width is its essential
+  type (so `u8 + u8` fits a float), a bit-field's width, or for a constant its
+  value. Findings: imgui 227, sqlite 12, Zephyr 2.
+- **OC-0232** (C): integer constants of signed or unsigned category are not
+  reported; enum constants, character constants, Boolean results and promoted
+  composites are. Findings: none in the real projects.
+- **OC-0218, OC-0219** (C11 threads): found by the typedef names `thrd_t`,
+  `mtx_t`, `cnd_t`, `tss_t`. OC-0219 counts an address as staying in its
+  function only when it goes straight to an `mtx_`/`cnd_`/`tss_` function.
+  Findings: none in the real projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

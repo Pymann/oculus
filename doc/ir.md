@@ -1013,6 +1013,16 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   OC-0071). Batch 81 mark: `unfitting_operand` (C and C++: a Boolean or enum
   operand of arithmetic, unary minus on unsigned, a non-unsigned operand of a bit
   operator, shift or `~`, OC-0070). Both skip template instantiations.
+  Batch 82 mark: `imprecise_float_conversion` (an implicit integer to floating
+  conversion whose mantissa cannot hold the integer's essential type, OC-0440;
+  explicit casts and their implicit parts are left out). Batch 83 mark:
+  `generic_essential_mismatch` (C: the controlling expression of `_Generic` whose
+  essential type differs from its standard type, OC-0232). Batch 84 marks:
+  `thread_object_misuse` (C: `thrd_t`, `mtx_t`, `cnd_t`, `tss_t` objects copied,
+  compared, changed or given to `memcpy`/`memset`, OC-0218) and
+  `thread_object_storage` (C: a local mutex, condition or TSS key whose address
+  leaves the function or in a function that creates a thread, or one that is
+  thread-local, OC-0219).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
