@@ -1,0 +1,4 @@
+bad.c:5:28
+bad_shapes.c:8:48
+bad_shapes.c:9:34
+bad_shapes.c:13:34

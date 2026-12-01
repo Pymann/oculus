@@ -689,6 +689,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0172**: must-analysis inside one function; resources held on only some
   paths, resources in struct fields and ownership passed to project functions are
   not followed. No finding in the real projects.
+- **OC-0455**: names and PEM headers only, no entropy heuristic; the word lists
+  are not configurable yet. Findings in the real projects: imgui 1 (demo
+  password), the other projects 0.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

@@ -1157,6 +1157,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   Batch 108 mark: `unreleased_resource` (a return or the end of a function that
   every path reaches while a local pointer still holds memory or a stream obtained
   in the function; pointers that escape are not followed, OC-0172).
+  Batch 109 mark: `hardcoded_secret` (a string literal initialising, assigned
+  to, compared with or passed as an object, member or parameter whose name says
+  it holds a secret, or a literal with a PEM private key header, OC-0455).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

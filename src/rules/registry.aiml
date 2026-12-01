@@ -978,6 +978,8 @@
             - call: [<.rules.push, r0444]
             - decl: [r0172, ptr<Rule>, { new: ReleaseResourcesRule }]
             - call: [<.rules.push, r0172]
+            - decl: [r0455, ptr<Rule>, { new: HardcodedSecretRule }]
+            - call: [<.rules.push, r0455]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

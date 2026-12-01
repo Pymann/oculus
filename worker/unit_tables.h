@@ -10287,6 +10287,143 @@ public:
         value.setIsSigned(var->getType()->isSignedIntegerType());
         return true;
     }
+    // OC-0455: a string literal given to an object, member or parameter whose
+    // name says it holds a secret (password, passwd, secret, api key, private
+    // key, access/auth/api token ...), compared with such an object, or a
+    // literal that holds a PEM private key (mark hardcoded_secret).
+    static std::vector<std::string> name_words(llvm::StringRef name) {
+        std::vector<std::string> words;
+        std::string word;
+        for (size_t at = 0; at < name.size(); ++at) {
+            char item = name[at];
+            bool upper = item >= 'A' && item <= 'Z';
+            bool alnum = upper || (item >= 'a' && item <= 'z') || (item >= '0' && item <= '9');
+            if (!alnum) {
+                if (!word.empty()) words.push_back(word);
+                word.clear();
+                continue;
+            }
+            bool after_lower = at > 0 && name[at - 1] >= 'a' && name[at - 1] <= 'z';
+            if (upper && after_lower && !word.empty()) {
+                words.push_back(word);
+                word.clear();
+            }
+            word.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(item))));
+        }
+        if (!word.empty()) words.push_back(word);
+        return words;
+    }
+    static bool secret_name(llvm::StringRef name) {
+        std::vector<std::string> words = name_words(name);
+        if (words.empty()) return false;
+        static const std::set<std::string> harmless = {"env", "var", "name", "names", "field", "header", "param", "path", "file", "prompt",
+                                                       "label", "len", "length", "size", "type", "setting", "key", "keys", "id", "hint",
+                                                       "policy", "regex", "pattern", "format", "fmt", "message", "msg", "text", "title",
+                                                       "url", "option", "opt", "flag", "column", "col", "table", "attr", "attribute",
+                                                       "prefix", "suffix", "help", "description", "desc", "error", "err", "mode", "count", "max", "min"};
+        bool secret = false;
+        for (size_t at = 0; at < words.size(); ++at) {
+            const std::string &word = words[at];
+            const std::string next = at + 1 < words.size() ? words[at + 1] : std::string();
+            const std::string before = at > 0 ? words[at - 1] : std::string();
+            if (word == "password" || word == "passwd" || word == "passphrase" || word == "secret") secret = true;
+            if ((word == "apikey") || (word == "key" && (before == "api" || before == "private" || before == "secret" || before == "access"))) secret = true;
+            if (word == "token" && (before == "api" || before == "access" || before == "auth" || before == "bearer" || before == "refresh" || before == "secret" || before == "session")) secret = true;
+        }
+        if (!secret) return false;
+        // `password_setting`, `secret_env`: the name of the place, not the secret
+        const std::string &last = words.back();
+        bool key_last = last == "key" && words.size() >= 2 && (words[words.size() - 2] == "api" || words[words.size() - 2] == "private" || words[words.size() - 2] == "secret" || words[words.size() - 2] == "access");
+        return key_last || harmless.count(last) == 0;
+    }
+    static bool settings_name(llvm::StringRef text) {
+        if (text.empty()) return true;
+        bool underscore = false;
+        for (char item : text) {
+            if (item == '_') underscore = true;
+            else if (!((item >= 'A' && item <= 'Z') || (item >= '0' && item <= '9'))) return false;
+        }
+        return underscore;
+    }
+    static llvm::StringRef named_of(const Expr *expr) {
+        const Expr *plain = expr->IgnoreParenCasts();
+        if (const auto *ref = dyn_cast<DeclRefExpr>(plain)) {
+            if (ref->getDecl()->getIdentifier() != nullptr) return ref->getDecl()->getName();
+        }
+        if (const auto *member = dyn_cast<MemberExpr>(plain)) {
+            if (member->getMemberDecl()->getIdentifier() != nullptr) return member->getMemberDecl()->getName();
+        }
+        return llvm::StringRef();
+    }
+    void note_batch109(const Stmt *stmt) {
+        const auto *text = dyn_cast<StringLiteral>(stmt);
+        if (text == nullptr || text->getCharByteWidth() != 1) return;
+        SourceLocation place = sm_.getExpansionLoc(text->getBeginLoc());
+        if (!place.isValid() || !user_location(sm_, place)) return;
+        if (text->getBeginLoc().isMacroID() && sm_.isInSystemHeader(sm_.getSpellingLoc(text->getBeginLoc()))) return;
+        llvm::StringRef value = text->getString();
+        if (value.contains("-----BEGIN") && value.contains("PRIVATE KEY")) {
+            add_ast_mark("hardcoded_secret", place);
+            return;
+        }
+        if (settings_name(value) || value.contains('%') || value.contains('\n') || value.starts_with("<") || value.size() > 256) return;
+        // climb casts and parentheses to the user of the literal
+        DynTypedNode node = DynTypedNode::create(*static_cast<const Stmt *>(text));
+        const Expr *operand = text;
+        llvm::StringRef holder;
+        for (int depth = 0; depth < 8; ++depth) {
+            auto parents = context_.getParents(node);
+            if (parents.size() != 1) return;
+            node = parents[0];
+            if (const auto *var = node.get<VarDecl>()) {
+                if (var->getIdentifier() != nullptr) holder = var->getName();
+                break;
+            }
+            if (const auto *field = node.get<FieldDecl>()) {
+                if (field->getIdentifier() != nullptr) holder = field->getName();
+                break;
+            }
+            const Stmt *up = node.get<Stmt>();
+            if (up == nullptr) return;
+            if (isa<ParenExpr>(up) || isa<ImplicitCastExpr>(up) || isa<CStyleCastExpr>(up)) {
+                operand = cast<Expr>(up);
+                continue;
+            }
+            if (const auto *store = dyn_cast<BinaryOperator>(up)) {
+                if (store->getOpcode() == BO_Assign && store->getRHS() == operand) holder = named_of(store->getLHS());
+                break;
+            }
+            if (const auto *list = dyn_cast<InitListExpr>(up)) {
+                const RecordType *record = list->getType()->getAs<RecordType>();
+                if (record == nullptr || record->getDecl()->isUnion()) return;
+                unsigned index = 0;
+                for (const FieldDecl *field : record->getDecl()->fields()) {
+                    if (index < list->getNumInits() && list->getInit(index) == operand && field->getIdentifier() != nullptr) holder = field->getName();
+                    ++index;
+                }
+                break;
+            }
+            if (const auto *call = dyn_cast<CallExpr>(up)) {
+                const FunctionDecl *callee = call->getDirectCallee();
+                if (callee == nullptr) return;
+                unsigned index = 0;
+                for (; index < call->getNumArgs(); ++index) {
+                    if (call->getArg(index) == operand) break;
+                }
+                if (index >= call->getNumArgs()) return;
+                if (library_callee(call, {"strcmp", "strncmp", "memcmp", "strcasecmp", "strncasecmp"}) != nullptr && index < 2) {
+                    holder = named_of(call->getArg(1 - index));
+                } else if (index < callee->getNumParams() && callee->getParamDecl(index)->getIdentifier() != nullptr) {
+                    holder = callee->getParamDecl(index)->getName();
+                }
+                break;
+            }
+            return;
+        }
+        if (holder.empty() || !secret_name(holder)) return;
+        add_ast_mark("hardcoded_secret", place);
+    }
+
     void note_batch107(const Stmt *stmt) {
         const auto *expr = dyn_cast<Expr>(stmt);
         if (expr == nullptr || expr->isValueDependent() || expr->isTypeDependent()) return;
@@ -13335,6 +13472,7 @@ public:
             note_batch102(stmt);
             note_batch103(stmt);
             note_batch107(stmt);
+            note_batch109(stmt);
         }
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
