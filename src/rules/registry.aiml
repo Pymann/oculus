@@ -165,6 +165,7 @@
 - import: "src/rules/array_arguments.aiml"
 - import: "src/rules/string_lengths.aiml"
 - import: "src/rules/object_bounds.aiml"
+- import: "src/rules/storage_access.aiml"
 
 - class:
     name: RuleRegistry
@@ -958,6 +959,10 @@
             - call: [<.rules.push, r0439]
             - decl: [r0443, ptr<Rule>, { new: LosslessConversionRule }]
             - call: [<.rules.push, r0443]
+            - decl: [r0426, ptr<Rule>, { new: IncompatibleAccessRule }]
+            - call: [<.rules.push, r0426]
+            - decl: [r0403, ptr<Rule>, { new: TssCleanupRule }]
+            - call: [<.rules.push, r0403]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]

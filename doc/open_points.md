@@ -669,6 +669,10 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   projects.
 - **OC-0011**: whole statements only; calls of functions without effects are
   known only through pure/const attributes. No finding in the real projects.
+- **OC-0426**: only `*(T *)&object` shapes with scalar types; accesses
+  through pointer variables are not followed. No finding in the real projects.
+- **OC-0403**: only the null-destructor half; `tss_delete` while threads still
+  hold values is not checked. No finding in the real projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

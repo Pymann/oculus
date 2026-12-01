@@ -2710,6 +2710,7 @@ public:
     void finish_lines(const LangOptions &lang) {
         finish_signals();
         finish_process_calls();
+        finish_tss();
         finish_positions();
         finish_batch35();
         finish_batch36();
@@ -9891,6 +9892,67 @@ public:
         }
     }
 
+    // OC-0426: a scalar object read or written through a pointer cast to an
+    // incompatible scalar type: `*(float *)&word`, `((T *)&object)[k]`.
+    // Character types, records, unions and arrays as declared types are left out.
+    void note_batch102(const Stmt *stmt) {
+        const Expr *pointer = nullptr;
+        if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
+            if (unary->getOpcode() == UO_Deref) pointer = unary->getSubExpr();
+        } else if (const auto *index = dyn_cast<ArraySubscriptExpr>(stmt)) {
+            pointer = index->getBase();
+        }
+        if (pointer == nullptr) return;
+        const auto *cast = dyn_cast<ExplicitCastExpr>(pointer->IgnoreParenImpCasts());
+        if (cast == nullptr || !cast->getType()->isPointerType()) return;
+        const auto *address = dyn_cast<UnaryOperator>(cast->getSubExpr()->IgnoreParenImpCasts());
+        if (address == nullptr || address->getOpcode() != UO_AddrOf) return;
+        const Expr *object = address->getSubExpr()->IgnoreParens();
+        if (!isa<DeclRefExpr>(object) && !isa<MemberExpr>(object)) return;
+        QualType declared = object->getType().getCanonicalType().getUnqualifiedType();
+        QualType seen = cast->getType()->getPointeeType().getCanonicalType().getUnqualifiedType();
+        if (!declared->isScalarType() || !seen->isScalarType() || seen->isCharType() || seen->isVoidType()) return;
+        if (seen->isStdByteType() || declared->isEnumeralType() || seen->isEnumeralType()) return;
+        if (context_.hasSameType(declared, seen)) return;
+        if (declared->isIntegerType() && seen->isIntegerType() &&
+            context_.hasSameType(context_.getCorrespondingUnsignedType(declared), context_.getCorrespondingUnsignedType(seen)))
+            return;
+        if (declared->isPointerType() && seen->isPointerType()) return;
+        SourceLocation at = sm_.getExpansionLoc(cast->getBeginLoc());
+        if (at.isValid() && user_location(sm_, at)) add_ast_mark("incompatible_access", at);
+    }
+
+    // OC-0403: tss_create with a null destructor for a key whose values are
+    // allocated (tss_set with a malloc, calloc, realloc or strdup result) in the
+    // translation unit.
+    std::map<const VarDecl *, SourceLocation> tss_without_destructor_;
+    std::set<const VarDecl *> tss_allocated_;
+
+    void note_batch103(const Stmt *stmt) {
+        const auto *call = dyn_cast<CallExpr>(stmt);
+        if (library_callee(call, {"tss_create"}) != nullptr && call->getNumArgs() == 2) {
+            const auto *address = dyn_cast<UnaryOperator>(call->getArg(0)->IgnoreParenImpCasts());
+            const VarDecl *key = address != nullptr && address->getOpcode() == UO_AddrOf ? pointer_var(address->getSubExpr()) : nullptr;
+            const Expr *destructor = call->getArg(1);
+            if (key != nullptr && destructor->isNullPointerConstant(context_, Expr::NPC_ValueDependentIsNotNull))
+                tss_without_destructor_[key] = destructor->getBeginLoc();
+        } else if (library_callee(call, {"tss_set"}) != nullptr && call->getNumArgs() == 2) {
+            const VarDecl *key = pointer_var(call->getArg(0));
+            const auto *value = dyn_cast<CallExpr>(call->getArg(1)->IgnoreParenCasts());
+            if (key != nullptr && library_callee(value, {"malloc", "calloc", "realloc", "strdup", "aligned_alloc"}) != nullptr)
+                tss_allocated_.insert(key);
+        }
+    }
+
+    void finish_tss() {
+        for (const auto &[key, at] : tss_without_destructor_) {
+            if (tss_allocated_.count(key) > 0) {
+                SourceLocation place = sm_.getExpansionLoc(at);
+                if (place.isValid() && user_location(sm_, place)) add_ast_mark("tss_leak", place);
+            }
+        }
+    }
+
     void note_batch86(const Stmt *stmt) {
         const LangOptions &lang = context_.getLangOpts();
         if (const auto *gnu = dyn_cast<StmtExpr>(stmt)) {
@@ -12316,6 +12378,8 @@ public:
             note_batch97(stmt);
             if (const auto *explicit_cast = dyn_cast<ExplicitCastExpr>(stmt)) note_batch99(explicit_cast);
             note_batch101(stmt);
+            note_batch102(stmt);
+            note_batch103(stmt);
         }
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {

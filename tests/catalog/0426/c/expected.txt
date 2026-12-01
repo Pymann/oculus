@@ -1,0 +1,2 @@
+bad.c:3:13
+bad_member.c:8:13

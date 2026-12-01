@@ -1,0 +1,43 @@
+# OC-0426 no_incompatible_access and OC-0403 tss_cleanup (catalogue in
+# Pymann/coding-rules).  Read the marks incompatible_access and tss_leak
+# (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: IncompatibleAccessRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 426, "safety.c90-.8.3.no_incompatible_access", "An object is not accessed through an lvalue of an incompatible type", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "incompatible_access", 426, "this object is accessed through a pointer to an incompatible type; copy it with memcpy instead", out]
+
+- class:
+    name: TssCleanupRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 403, "safety.c11-.18.2.tss_cleanup", "Thread-specific storage is released before it is deleted or the thread ends", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "tss_leak", 403, "this key has no destructor although allocated memory is stored under it; pass a destructor such as free", out]

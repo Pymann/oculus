@@ -1128,6 +1128,13 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   arguments without effects; not for casts to void, statements with any macro
   in them and the value of a statement expression, OC-0011; overwritten
   assignments are OC-0326).
+  Batch 102 mark: `incompatible_access` (a dereference or subscript of an
+  explicit pointer cast of `&object` where the object's declared type and the
+  pointed-to type are scalar and incompatible; character types, std::byte,
+  enums, signed/unsigned variants, pointer to pointer, records, unions and
+  arrays are left out, OC-0426). Batch 103 mark: `tss_leak` (tss_create with a
+  null destructor for a key that tss_set gives a malloc, calloc, realloc,
+  strdup or aligned_alloc result somewhere in the unit, OC-0403).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
