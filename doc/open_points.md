@@ -686,6 +686,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   (ImLog and ImRsqrt wrappers), the other projects 0.
 - **OC-0444**: known values only, no value ranges from data flow yet. No
   finding in the real projects.
+- **OC-0172**: must-analysis inside one function; resources held on only some
+  paths, resources in struct fields and ownership passed to project functions are
+  not followed. No finding in the real projects.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

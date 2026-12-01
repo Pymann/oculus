@@ -1,5 +1,6 @@
-# OC-0447 no_use_after_free and OC-0422 no_null_dereference (catalogue in
-# Pymann/coding-rules).  Read the marks use_after_free, double_free and null_dereference (doc/ir.md).
+# OC-0447 no_use_after_free, OC-0422 no_null_dereference and OC-0172
+# release_resources (catalogue in Pymann/coding-rules). Read the marks
+# use_after_free, double_free, null_dereference and unreleased_resource (doc/ir.md).
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -41,3 +42,20 @@
           return: void
           body:
             - call: [mark_findings, unit, "null_dereference", 422, "this pointer may be null here: it was set to null or to a result that is null on failure, without a test on this path", out]
+
+- class:
+    name: ReleaseResourcesRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 172, "safety.c90-.14.1.release_resources", "Every resource obtained from the library is released", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "unreleased_resource", 172, "the function leaves here while it still holds memory or a stream it obtained; release it or hand it to the caller", out]

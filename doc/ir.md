@@ -1154,6 +1154,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   Batch 107 mark: `signed_overflow` (a signed + - * / % or unary minus whose
   operands are constants or unchanged locals with constant initialisers and whose
   result does not fit the type, OC-0444).
+  Batch 108 mark: `unreleased_resource` (a return or the end of a function that
+  every path reaches while a local pointer still holds memory or a stream obtained
+  in the function; pointers that escape are not followed, OC-0172).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

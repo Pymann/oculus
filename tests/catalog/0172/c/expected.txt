@@ -1,0 +1,2 @@
+bad.c:12:16
+bad_buffer.c:15:12

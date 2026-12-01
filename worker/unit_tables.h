@@ -889,6 +889,7 @@ public:
         note_batch104_function(dyn_cast<FunctionDecl>(decl));
         note_batch105_function(dyn_cast<FunctionDecl>(decl));
         note_batch106_function(dyn_cast<FunctionDecl>(decl));
+        note_batch108_function(dyn_cast<FunctionDecl>(decl));
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -10683,6 +10684,217 @@ public:
             }
             if (checked) continue;
             add_ast_mark("math_domain", place);
+        }
+    }
+
+    // OC-0172: a local pointer that holds memory or a stream obtained in the
+    // function (malloc, calloc, strdup, fopen, tmpfile, opendir ...) on every
+    // path to a return that neither releases nor returns it (mark
+    // unreleased_resource at the return, or at the closing brace). A must-
+    // analysis over the CFG: one path without the resource keeps it silent.
+    // Pointers used in any other way (stored, copied, passed to own functions,
+    // realloc) are not followed.
+    static bool acquiring_call(const Expr *expr) {
+        const auto *call = dyn_cast_or_null<CallExpr>(expr != nullptr ? expr->IgnoreParenCasts() : nullptr);
+        return library_callee(call, {"malloc", "calloc", "aligned_alloc", "strdup", "strndup", "fopen", "fopen64", "tmpfile", "fdopen", "opendir", "fdopendir", "popen"}) != nullptr;
+    }
+    static const CallExpr *releasing_call(const Stmt *stmt) {
+        const auto *call = dyn_cast<CallExpr>(stmt);
+        if (library_callee(call, {"free", "fclose", "closedir", "pclose"}) == nullptr || call->getNumArgs() != 1) return nullptr;
+        return call;
+    }
+    // whether every use of `var` is one that the analysis follows
+    bool followed_resource(const VarDecl *var, const FunctionDecl *fn) {
+        std::vector<const Stmt *> scan{fn->getBody()};
+        while (!scan.empty()) {
+            const Stmt *stmt = scan.back();
+            scan.pop_back();
+            if (stmt == nullptr) continue;
+            for (const Stmt *child : stmt->children()) scan.push_back(child);
+            const auto *ref = dyn_cast<DeclRefExpr>(stmt);
+            if (ref == nullptr || ref->getDecl() != var) continue;
+            if (ref->refersToEnclosingVariableOrCapture()) return false;
+            const Stmt *below = ref;
+            const Stmt *user = plain_parent(ref);
+            while (user != nullptr && isa<CStyleCastExpr>(user)) {
+                below = user;
+                user = plain_parent(user);
+            }
+            if (user == nullptr) return false;
+            if (const auto *binary = dyn_cast<BinaryOperator>(user)) {
+                if (binary->getOpcode() == BO_Assign && binary->getLHS()->IgnoreParenImpCasts() == ref) continue;
+                if (binary->isComparisonOp() || binary->isLogicalOp()) continue;
+                return false;
+            }
+            if (const auto *unary = dyn_cast<UnaryOperator>(user)) {
+                if (unary->getOpcode() == UO_LNot || unary->getOpcode() == UO_Deref) continue;
+                return false;
+            }
+            if (const auto *index = dyn_cast<ArraySubscriptExpr>(user)) {
+                if (index->getBase()->IgnoreParenImpCasts() == ref) continue;
+                return false;
+            }
+            if (const auto *member = dyn_cast<MemberExpr>(user)) {
+                if (member->isArrow()) continue;
+                return false;
+            }
+            if (isa<IfStmt>(user) || isa<WhileStmt>(user) || isa<ForStmt>(user) || isa<DoStmt>(user) || isa<ReturnStmt>(user) || isa<UnaryExprOrTypeTraitExpr>(user)) continue;
+            if (const auto *pick = dyn_cast<ConditionalOperator>(user)) {
+                if (pick->getCond()->IgnoreParenImpCasts() == ref) continue;
+                return false;
+            }
+            if (const auto *call = dyn_cast<CallExpr>(user)) {
+                const FunctionDecl *callee = call->getDirectCallee();
+                if (callee == nullptr || !sm_.isInSystemHeader(sm_.getSpellingLoc(callee->getLocation()))) return false;
+                if (library_callee(call, {"realloc", "reallocarray", "setvbuf", "setbuf", "putenv", "tss_set", "pthread_setspecific", "thrd_create", "pthread_create", "freopen", "atexit"}) != nullptr) return false;
+                bool argument = false;
+                for (const Expr *arg : call->arguments()) argument = argument || arg->IgnoreParenCasts() == cast<Expr>(below)->IgnoreParenCasts() || arg == below;
+                if (argument) continue;
+                return false;
+            }
+            return false;
+        }
+        return true;
+    }
+    void resource_step(const Stmt *stmt, NullSet &held, const NullSet &tracked, bool report, std::set<SourceLocation> &marked) {
+        if (const auto *group = dyn_cast<DeclStmt>(stmt)) {
+            for (const Decl *decl : group->decls()) {
+                const auto *var = dyn_cast<VarDecl>(decl);
+                if (var == nullptr || tracked.count(var) == 0) continue;
+                if (acquiring_call(var->getInit())) held.insert(var);
+                else held.erase(var);
+            }
+            return;
+        }
+        if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            if (binary->getOpcode() != BO_Assign) return;
+            const VarDecl *var = pointer_var(binary->getLHS());
+            if (var == nullptr || tracked.count(var) == 0) return;
+            if (acquiring_call(binary->getRHS())) held.insert(var);
+            else held.erase(var);
+            return;
+        }
+        if (const CallExpr *call = releasing_call(stmt)) {
+            if (const VarDecl *var = pointer_var(call->getArg(0)->IgnoreParenCasts())) held.erase(var);
+            return;
+        }
+        if (const auto *back = dyn_cast<ReturnStmt>(stmt)) {
+            if (back->getRetValue() != nullptr) {
+                if (const VarDecl *var = pointer_var(back->getRetValue()->IgnoreParenCasts())) held.erase(var);
+            }
+            if (held.empty() || !report) return;
+            const Stmt *at = back->getRetValue() != nullptr ? static_cast<const Stmt *>(back->getRetValue()) : back;
+            SourceLocation place = sm_.getExpansionLoc(at->getBeginLoc());
+            if (!place.isValid() || !user_location(sm_, place) || marked.count(place) > 0) return;
+            marked.insert(place);
+            add_ast_mark("unreleased_resource", place);
+        }
+    }
+    void note_batch108_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        NullSet candidates;
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (isa<GCCAsmStmt>(stmt) || isa<MSAsmStmt>(stmt) || isa<CXXTryStmt>(stmt) || isa<LambdaExpr>(stmt) || isa<BlockExpr>(stmt)) return;
+            if (library_callee(dyn_cast<CallExpr>(stmt), {"setjmp", "_setjmp", "sigsetjmp", "longjmp", "vfork"}) != nullptr) return;
+            if (const auto *group = dyn_cast<DeclStmt>(stmt)) {
+                for (const Decl *decl : group->decls()) {
+                    const auto *var = dyn_cast<VarDecl>(decl);
+                    if (var != nullptr && var->hasLocalStorage() && var->getType()->isPointerType() && !var->getType().isVolatileQualified() && acquiring_call(var->getInit())) candidates.insert(var);
+                }
+            } else if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+                if (binary->getOpcode() == BO_Assign && acquiring_call(binary->getRHS())) {
+                    const VarDecl *var = pointer_var(binary->getLHS());
+                    if (var != nullptr && var->hasLocalStorage() && !isa<ParmVarDecl>(var) && !var->getType().isVolatileQualified()) candidates.insert(var);
+                }
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        NullSet tracked;
+        for (const VarDecl *var : candidates) {
+            if (followed_resource(var, fn)) tracked.insert(var);
+        }
+        if (tracked.empty()) return;
+        CFG::BuildOptions options;
+        options.setAllAlwaysAdd();
+        options.PruneTriviallyFalseEdges = false;
+        std::unique_ptr<CFG> cfg = CFG::buildCFG(fn, fn->getBody(), &context_, options);
+        if (cfg == nullptr) return;
+        std::vector<std::optional<NullSet>> exits(cfg->getNumBlockIDs());
+        auto entry_state = [&](const CFGBlock *block, NullSet &state) {
+            if (block == &cfg->getEntry()) return true;
+            bool any = false;
+            for (const CFGBlock::AdjacentBlock &pred : block->preds()) {
+                const CFGBlock *from = pred.getReachableBlock();
+                if (from == nullptr || !exits[from->getBlockID()].has_value()) continue;
+                unsigned index = 0;
+                for (const CFGBlock::AdjacentBlock &succ : from->succs()) {
+                    if (succ.getReachableBlock() == block) {
+                        NullSet edge = *exits[from->getBlockID()];
+                        NullSet null_here;
+                        null_edge(from, index, null_here, tracked);
+                        for (const VarDecl *var : null_here) edge.erase(var);
+                        if (!any) {
+                            state = std::move(edge);
+                            any = true;
+                        } else {
+                            NullSet both;
+                            for (const VarDecl *var : state) {
+                                if (edge.count(var) > 0) both.insert(var);
+                            }
+                            state = std::move(both);
+                        }
+                    }
+                    ++index;
+                }
+            }
+            return any;
+        };
+        std::set<SourceLocation> marked;
+        auto run_block = [&](const CFGBlock *block, NullSet &state, bool report) {
+            for (const CFGElement &element : *block) {
+                if (std::optional<CFGStmt> item = element.getAs<CFGStmt>()) resource_step(item->getStmt(), state, tracked, report, marked);
+            }
+        };
+        std::deque<const CFGBlock *> queue{&cfg->getEntry()};
+        size_t budget = 64 * cfg->getNumBlockIDs() + 64;
+        while (!queue.empty() && budget-- > 0) {
+            const CFGBlock *block = queue.front();
+            queue.pop_front();
+            NullSet state;
+            if (!entry_state(block, state)) continue;
+            run_block(block, state, false);
+            std::optional<NullSet> &slot = exits[block->getBlockID()];
+            if (slot.has_value() && *slot == state) continue;
+            slot = std::move(state);
+            for (const CFGBlock::AdjacentBlock &succ : block->succs()) {
+                if (const CFGBlock *next = succ.getReachableBlock()) queue.push_back(next);
+            }
+        }
+        if (!queue.empty()) return;
+        for (const CFGBlock *block : *cfg) {
+            NullSet state;
+            if (!exits[block->getBlockID()].has_value() || !entry_state(block, state)) continue;
+            run_block(block, state, true);
+            // falling off the end of the body
+            bool to_exit = false;
+            for (const CFGBlock::AdjacentBlock &succ : block->succs()) to_exit = to_exit || succ.getReachableBlock() == &cfg->getExit();
+            bool returns = false;
+            for (const CFGElement &element : *block) {
+                if (std::optional<CFGStmt> item = element.getAs<CFGStmt>()) returns = returns || ends_flow(item->getStmt());
+            }
+            if (to_exit && !returns && !state.empty()) {
+                const auto *body = dyn_cast<CompoundStmt>(fn->getBody());
+                SourceLocation place = body != nullptr ? sm_.getExpansionLoc(body->getRBracLoc()) : SourceLocation();
+                if (place.isValid() && user_location(sm_, place) && marked.count(place) == 0) {
+                    marked.insert(place);
+                    add_ast_mark("unreleased_resource", place);
+                }
+            }
         }
     }
 
