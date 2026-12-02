@@ -1,0 +1,3 @@
+bad.c:4:19
+bad_offsets.c:11:25
+bad_offsets.c:17:27

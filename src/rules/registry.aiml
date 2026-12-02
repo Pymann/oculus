@@ -169,6 +169,7 @@
 - import: "src/rules/file_races.aiml"
 - import: "src/rules/condition_waits.aiml"
 - import: "src/rules/arithmetic_domains.aiml"
+- import: "src/rules/pointer_objects.aiml"
 
 - class:
     name: RuleRegistry
@@ -1016,6 +1017,12 @@
             - call: [<.rules.push, r0239]
             - decl: [r0442, ptr<Rule>, { new: UnsignedWrapRule }]
             - call: [<.rules.push, r0442]
+            - decl: [r0130, ptr<Rule>, { new: PointerArithInBoundsRule }]
+            - call: [<.rules.push, r0130]
+            - decl: [r0131, ptr<Rule>, { new: PointerSubtractionSameArrayRule }]
+            - call: [<.rules.push, r0131]
+            - decl: [r0132, ptr<Rule>, { new: PointerCompareSameObjectRule }]
+            - call: [<.rules.push, r0132]
       - def:
           name: rule_count
           args: []

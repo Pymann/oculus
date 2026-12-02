@@ -10631,6 +10631,150 @@ public:
         add_ast_mark("hardcoded_secret", place);
     }
 
+    // OC-0130 / OC-0131 / OC-0132 for known objects: an index or offset with a
+    // known value outside an array of known size (mark array_out_of_bounds),
+    // and the difference or the ordering of pointers that point into two
+    // different named objects (marks pointer_difference_objects,
+    // pointer_order_objects).
+    const VarDecl *pointed_object(const Expr *expr, int depth = 0) const {
+        if (expr == nullptr || depth > 16) return nullptr;
+        const Expr *plain = expr->IgnoreParens();
+        if (const auto *cast = dyn_cast<ImplicitCastExpr>(plain)) {
+            if (cast->getCastKind() == CK_ArrayToPointerDecay) return object_root(cast->getSubExpr());
+            if (cast->getCastKind() == CK_NoOp || cast->getCastKind() == CK_LValueToRValue) return nullptr;
+            return nullptr;
+        }
+        if (const auto *unary = dyn_cast<UnaryOperator>(plain)) {
+            if (unary->getOpcode() == UO_AddrOf) return object_root(unary->getSubExpr());
+            return nullptr;
+        }
+        if (const auto *binary = dyn_cast<BinaryOperator>(plain)) {
+            if (binary->isAdditiveOp() && binary->getType()->isPointerType()) {
+                const Expr *side = binary->getLHS()->getType()->isPointerType() ? binary->getLHS() : binary->getRHS();
+                return pointed_object(side, depth + 1);
+            }
+        }
+        return nullptr;
+    }
+    // the named object that an lvalue is part of (`a`, `a[2]`, `a.m[1]`)
+    static const VarDecl *object_root(const Expr *expr) {
+        const Expr *step = expr->IgnoreParenImpCasts();
+        for (int depth = 0; depth < 16; ++depth) {
+            if (const auto *index = dyn_cast<ArraySubscriptExpr>(step)) {
+                const Expr *base = index->getBase()->IgnoreParenImpCasts();
+                if (!base->getType()->isArrayType()) return nullptr;    // through a pointer
+                step = base;
+                continue;
+            }
+            if (const auto *member = dyn_cast<MemberExpr>(step)) {
+                if (member->isArrow()) return nullptr;
+                step = member->getBase()->IgnoreParenImpCasts();
+                continue;
+            }
+            break;
+        }
+        const auto *ref = dyn_cast<DeclRefExpr>(step);
+        const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        if (var == nullptr || var->getType()->isReferenceType()) return nullptr;
+        return var;
+    }
+    bool known_index(const Expr *expr, llvm::APSInt &value) {
+        if (!known_signed(expr, value)) return false;
+        return value.getBitWidth() <= 64;
+    }
+    // the element count of the array that `base` names, 0 if unknown
+    uint64_t named_array_size(const Expr *base) const {
+        const Expr *plain = base->IgnoreParenImpCasts();
+        const auto *array = context_.getAsConstantArrayType(plain->getType());
+        if (array == nullptr) return 0;
+        uint64_t size = array->getSize().getZExtValue();
+        if (const auto *member = dyn_cast<MemberExpr>(plain)) {
+            // a trailing array member of 0 or 1 elements may be a flexible array
+            const auto *field = dyn_cast<FieldDecl>(member->getMemberDecl());
+            if (field == nullptr) return 0;
+            const RecordDecl *record = field->getParent();
+            const FieldDecl *last = nullptr;
+            for (const FieldDecl *item : record->fields()) last = item;
+            if (last == field) return 0;
+        } else if (!isa<DeclRefExpr>(plain) && !isa<ArraySubscriptExpr>(plain)) {
+            return 0;
+        }
+        return size;
+    }
+    bool unevaluated_place(const Stmt *stmt) const {
+        const Stmt *outer = stmt;
+        for (int depth = 0; depth < 64 && outer != nullptr; ++depth) {
+            if (isa<UnaryExprOrTypeTraitExpr>(outer) || isa<CXXTypeidExpr>(outer) || isa<CXXNoexceptExpr>(outer) || isa<GenericSelectionExpr>(outer)) return true;
+            auto parents = context_.getParents(*outer);
+            outer = parents.empty() ? nullptr : parents[0].get<Stmt>();
+        }
+        return false;
+    }
+    void mark_at(const char *code, const Expr *expr) {
+        SourceLocation place = sm_.getExpansionLoc(expr->getBeginLoc());
+        if (place.isValid() && user_location(sm_, place)) add_ast_mark(code, place);
+    }
+    void note_batch115(const Stmt *stmt) {
+        if (const auto *index = dyn_cast<ArraySubscriptExpr>(stmt)) {
+            uint64_t size = named_array_size(index->getBase());
+            llvm::APSInt value;
+            if (size == 0 || index->getIdx()->isValueDependent() || !known_index(index->getIdx(), value)) return;
+            int64_t at = value.isSigned() ? value.getSExtValue() : static_cast<int64_t>(value.getZExtValue());
+            if (at >= 0 && static_cast<uint64_t>(at) < size) return;
+            // `&a[N]` forms the one-past pointer without reading it
+            const Stmt *user = plain_parent(index);
+            if (static_cast<uint64_t>(at) == size && at >= 0) {
+                if (const auto *unary = dyn_cast_or_null<UnaryOperator>(user)) {
+                    if (unary->getOpcode() == UO_AddrOf) return;
+                }
+            }
+            if (unevaluated_place(index) || index->getIdx()->getExprLoc().isMacroID()) return;
+            mark_at("array_out_of_bounds", index->getIdx());
+            return;
+        }
+        const auto *binary = dyn_cast<BinaryOperator>(stmt);
+        if (binary == nullptr || binary->isValueDependent()) return;
+        const Expr *left = binary->getLHS();
+        const Expr *right = binary->getRHS();
+        if (binary->isAdditiveOp() && binary->getType()->isPointerType()) {
+            const Expr *pointer = left->getType()->isPointerType() ? left : right;
+            const Expr *offset = pointer == left ? right : left;
+            const auto *decay = dyn_cast<ImplicitCastExpr>(pointer->IgnoreParens());
+            if (decay == nullptr || decay->getCastKind() != CK_ArrayToPointerDecay) return;
+            uint64_t size = named_array_size(decay->getSubExpr());
+            llvm::APSInt value;
+            if (size == 0 || offset->isValueDependent() || !known_index(offset, value)) return;
+            int64_t at = value.isSigned() ? value.getSExtValue() : static_cast<int64_t>(value.getZExtValue());
+            if (binary->getOpcode() == BO_Sub) at = -at;
+            if (at >= 0 && static_cast<uint64_t>(at) <= size) {
+                if (static_cast<uint64_t>(at) < size) return;
+                // one past: only a dereference is wrong
+                const Stmt *user = plain_parent(binary);
+                const auto *unary = dyn_cast_or_null<UnaryOperator>(user);
+                if (unary == nullptr || unary->getOpcode() != UO_Deref) return;
+            }
+            if (unevaluated_place(binary) || offset->getExprLoc().isMacroID()) return;
+            mark_at("array_out_of_bounds", offset);
+            return;
+        }
+        if (!left->getType()->isPointerType() || !right->getType()->isPointerType()) return;
+        bool difference = binary->getOpcode() == BO_Sub;
+        bool order = binary->isRelationalOp();
+        if (!difference && !order) return;
+        const VarDecl *one = pointed_object(left);
+        const VarDecl *two = pointed_object(right);
+        if (one == nullptr || two == nullptr || one->getCanonicalDecl() == two->getCanonicalDecl()) return;
+        // `__bss_end - __bss_start`: symbols without a definition in the unit
+        // are often section bounds set by the linker
+        auto defined = [](const VarDecl *var) {
+            const VarDecl *head = var->getCanonicalDecl();
+            return head->getDefinition() != nullptr || const_cast<VarDecl *>(head)->getActingDefinition() != nullptr;
+        };
+        if (!defined(one) || !defined(two)) return;
+        if (binary->getOperatorLoc().isMacroID() || unevaluated_place(binary)) return;
+        mark_at(difference ? "pointer_difference_objects" : "pointer_order_objects", left);
+    }
+
     void note_batch107(const Stmt *stmt) {
         const auto *expr = dyn_cast<Expr>(stmt);
         if (expr == nullptr || expr->isValueDependent() || expr->isTypeDependent()) return;
@@ -14062,6 +14206,7 @@ public:
             note_batch107(stmt);
             note_batch109(stmt);
             note_batch110(stmt);
+            note_batch115(stmt);
         }
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {

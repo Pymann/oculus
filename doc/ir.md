@@ -1174,6 +1174,10 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   Batch 114 mark: `unsigned_wrap` (an unsigned * or << used as a library length
   argument or a pointer index whose operand widths exceed the result's width and
   whose operands are not compared in the function, OC-0442).
+  Batch 115 marks: `array_out_of_bounds` (a known index or offset outside a
+  directly named array of known size, OC-0130), `pointer_difference_objects` and
+  `pointer_order_objects` (pointers into two different named objects that are both
+  defined in the unit, OC-0131, OC-0132).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

@@ -704,6 +704,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   No finding in the real projects.
 - **OC-0442**: + and - are not checked until value ranges exist; any comparison
   of an operand counts as a check. No finding in the real projects.
+- **OC-0130, OC-0131, OC-0132**: known values and named objects only; value
+  ranges and pointers through parameters are not followed. No finding in the real
+  projects (Zephyr's linker bounds are excluded).
 - `src/rules/registry.aiml` is over 1000 lines (compiler warning); split it when
   the next rules are registered.
 - **OC-0376**: only algorithms with predicate, comparator or equality
