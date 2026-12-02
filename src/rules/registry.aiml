@@ -1023,6 +1023,12 @@
             - call: [<.rules.push, r0131]
             - decl: [r0132, ptr<Rule>, { new: PointerCompareSameObjectRule }]
             - call: [<.rules.push, r0132]
+            - decl: [r0203, ptr<Rule>, { new: StringFunctionsInBoundsRule }]
+            - call: [<.rules.push, r0203]
+            - decl: [r0335, ptr<Rule>, { new: AccessInLifetimeRule }]
+            - call: [<.rules.push, r0335]
+            - decl: [r0416, ptr<Rule>, { new: PaddingLeakRule }]
+            - call: [<.rules.push, r0416]
       - def:
           name: rule_count
           args: []

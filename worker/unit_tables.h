@@ -894,6 +894,8 @@ public:
         note_batch112_function(dyn_cast<FunctionDecl>(decl));
         note_batch113_function(dyn_cast<FunctionDecl>(decl));
         note_batch114_function(dyn_cast<FunctionDecl>(decl));
+        note_batch116_function(dyn_cast<FunctionDecl>(decl));
+        note_batch117_function(dyn_cast<FunctionDecl>(decl));
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -5140,6 +5142,15 @@ public:
         for (const CallExpr *call : copies) {
             const Expr *target = call->getArg(0)->IgnoreParenImpCasts();
             const VarDecl *dest = pointer_var(target);
+            // OC-0203: a literal longer than any named array it is copied into
+            if (dest != nullptr) {
+                const auto *text = dyn_cast<StringLiteral>(call->getArg(1)->IgnoreParenImpCasts());
+                const auto *array = context_.getAsConstantArrayType(dest->getType());
+                if (text != nullptr && array != nullptr && text->getCharByteWidth() == 1 && array->getSize().getZExtValue() <= text->getLength()) {
+                    SourceLocation at = sm_.getExpansionLoc(call->getArg(1)->IgnoreParenImpCasts()->getBeginLoc());
+                    if (at.isValid() && user_location(sm_, at)) add_ast_mark("overlong_string_copy", at);
+                }
+            }
             if (dest == nullptr || !dest->hasLocalStorage()) continue;
             const auto *literal = dyn_cast<StringLiteral>(call->getArg(1)->IgnoreParenImpCasts());
             if (literal != nullptr && !call->getArg(1)->getBeginLoc().isMacroID()) {
@@ -11764,6 +11775,169 @@ public:
             if (operation->getExprLoc().isMacroID()) continue;
             SourceLocation place = sm_.getExpansionLoc(operation->getBeginLoc());
             if (place.isValid() && user_location(sm_, place)) add_ast_mark("unsigned_wrap", place);
+        }
+    }
+
+    // OC-0335: a pointer declared outside a plain nested block `{ ... }` that is
+    // set inside the block (as one of its statements) to the address of a local
+    // of that block, and read through after the block ended without being set
+    // again; loops around the block are left out (mark dead_object_access at the
+    // dereference).
+    static const CompoundStmt *declaring_block(const VarDecl *var, ASTContext &context) {
+        auto parents = context.getParents(*var);
+        if (parents.size() != 1) return nullptr;
+        const auto *group = parents[0].get<DeclStmt>();
+        if (group == nullptr) return nullptr;
+        auto holders = context.getParents(*group);
+        return holders.size() == 1 ? holders[0].get<CompoundStmt>() : nullptr;
+    }
+    bool inside_loop_of(const Stmt *inner, const Stmt *stop) const {
+        std::vector<const Stmt *> chain = stmt_chain(inner);
+        for (const Stmt *item : chain) {
+            if (item == stop) return false;
+            if (isa<ForStmt>(item) || isa<WhileStmt>(item) || isa<DoStmt>(item) || isa<CXXForRangeStmt>(item)) return true;
+        }
+        return false;
+    }
+    void note_batch116_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        struct Escape {
+            const VarDecl *pointer;
+            const CompoundStmt *block;
+        };
+        std::vector<Escape> escapes;
+        std::vector<const DeclRefExpr *> refs;
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (isa<GCCAsmStmt>(stmt) || isa<LambdaExpr>(stmt) || isa<BlockExpr>(stmt)) return;
+            if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) refs.push_back(ref);
+            if (const auto *block = dyn_cast<CompoundStmt>(stmt)) {
+                auto parents = context_.getParents(*block);
+                bool plain = parents.size() == 1 && parents[0].get<CompoundStmt>() != nullptr;
+                for (const Stmt *item : block->body()) {
+                    const auto *store = plain ? dyn_cast<BinaryOperator>(item) : nullptr;
+                    if (store == nullptr || store->getOpcode() != BO_Assign) continue;
+                    const auto *target = dyn_cast<DeclRefExpr>(store->getLHS()->IgnoreParenImpCasts());
+                    const auto *pointer = target != nullptr ? dyn_cast<VarDecl>(target->getDecl()) : nullptr;
+                    if (pointer == nullptr || !pointer->hasLocalStorage() || !pointer->getType()->isPointerType()) continue;
+                    const VarDecl *object = pointed_object(store->getRHS());
+                    if (object == nullptr || !object->hasLocalStorage() || object->isStaticLocal() || isa<ParmVarDecl>(object)) continue;
+                    if (declaring_block(object, context_) != block || declaring_block(pointer, context_) == block) continue;
+                    escapes.push_back({pointer, block});
+                }
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        if (escapes.empty()) return;
+        std::sort(refs.begin(), refs.end(), [&](const DeclRefExpr *one, const DeclRefExpr *two) {
+            return sm_.isBeforeInTranslationUnit(one->getBeginLoc(), two->getBeginLoc());
+        });
+        for (const Escape &escape : escapes) {
+            if (inside_loop_of(escape.block, fn->getBody())) continue;
+            SourceLocation end = escape.block->getRBracLoc();
+            for (const DeclRefExpr *ref : refs) {
+                if (ref->getDecl() != escape.pointer || !sm_.isBeforeInTranslationUnit(end, ref->getBeginLoc())) continue;
+                const Stmt *user = plain_parent(ref);
+                if (user == nullptr) break;
+                if (const auto *store = dyn_cast<BinaryOperator>(user)) {
+                    if (store->isAssignmentOp() && store->getLHS()->IgnoreParenImpCasts() == ref) break;    // set again
+                }
+                bool read = false;
+                const Expr *at = ref;
+                if (const auto *unary = dyn_cast<UnaryOperator>(user)) {
+                    if (unary->getOpcode() == UO_Deref) {
+                        read = true;
+                        at = unary;
+                    } else if (unary->getOpcode() == UO_AddrOf) {
+                        break;    // may be set through its address
+                    }
+                } else if (const auto *index = dyn_cast<ArraySubscriptExpr>(user)) {
+                    read = index->getBase()->IgnoreParenImpCasts() == ref;
+                } else if (const auto *member = dyn_cast<MemberExpr>(user)) {
+                    read = member->isArrow();
+                }
+                if (!read) continue;
+                if (unevaluated_place(user)) continue;
+                SourceLocation place = sm_.getExpansionLoc(at->getBeginLoc());
+                if (place.isValid() && user_location(sm_, place)) add_ast_mark("dead_object_access", place);
+                break;
+            }
+        }
+    }
+
+    // OC-0416: a local structure with padding bytes, without initialiser and not
+    // cleared with memset (nor given to a project function), whose address is
+    // passed to write, send, sendto, fwrite or copy_to_user (mark padding_leak
+    // at the argument). Structures with bit-fields and unions are left out.
+    bool record_has_padding(QualType type, int depth) const {
+        if (depth > 8) return false;
+        const auto *array = context_.getAsArrayType(type);
+        if (array != nullptr) return record_has_padding(array->getElementType(), depth + 1);
+        const RecordType *named = type->getAs<RecordType>();
+        if (named == nullptr) return false;
+        const RecordDecl *record = named->getDecl()->getDefinition();
+        if (record == nullptr || record->isUnion() || record->isInvalidDecl() || record->isDependentType()) return false;
+        if (const auto *cxx = dyn_cast<CXXRecordDecl>(record)) {
+            if (cxx->getNumBases() > 0 || cxx->isDynamicClass()) return false;
+        }
+        const ASTRecordLayout &layout = context_.getASTRecordLayout(record);
+        uint64_t end = 0;
+        for (const FieldDecl *field : record->fields()) {
+            if (field->isBitField()) return false;
+            uint64_t offset = layout.getFieldOffset(field->getFieldIndex());
+            if (offset > end) return true;
+            QualType field_type = field->getType();
+            if (field_type->isIncompleteArrayType()) return false;
+            if (record_has_padding(field_type, depth + 1)) return true;
+            end = offset + context_.getTypeSize(field_type);
+        }
+        return static_cast<uint64_t>(context_.toBits(layout.getSize())) > end;
+    }
+    void note_batch117_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        std::vector<std::pair<const VarDecl *, const Expr *>> sent;
+        std::set<const VarDecl *> cleared;
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+                int index = -1;
+                if (library_callee(call, {"write", "send", "sendto"}) != nullptr) index = 1;
+                else if (library_callee(call, {"fwrite"}) != nullptr) index = 0;
+                else if (call->getDirectCallee() != nullptr && call->getDirectCallee()->getIdentifier() != nullptr && call->getDirectCallee()->getName() == "copy_to_user") index = 1;
+                for (unsigned at = 0; at < call->getNumArgs(); ++at) {
+                    const auto *unary = dyn_cast<UnaryOperator>(call->getArg(at)->IgnoreParenCasts());
+                    if (unary == nullptr || unary->getOpcode() != UO_AddrOf) continue;
+                    const auto *ref = dyn_cast<DeclRefExpr>(unary->getSubExpr()->IgnoreParenImpCasts());
+                    const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+                    if (var == nullptr) continue;
+                    if (static_cast<int>(at) == index) sent.push_back({var, call->getArg(at)});
+                    else cleared.insert(var);    // memset, or a project function that may clear it
+                }
+            }
+            if (const auto *store = dyn_cast<BinaryOperator>(stmt)) {
+                // `item = other;` copies padding from elsewhere
+                if (store->getOpcode() == BO_Assign && store->getType()->isRecordType()) {
+                    if (const auto *ref = dyn_cast<DeclRefExpr>(store->getLHS()->IgnoreParenImpCasts())) {
+                        if (const auto *var = dyn_cast<VarDecl>(ref->getDecl())) cleared.insert(var);
+                    }
+                }
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        for (const auto &item : sent) {
+            const VarDecl *var = item.first;
+            if (cleared.count(var) > 0 || !var->hasLocalStorage() || var->getInit() != nullptr || isa<ParmVarDecl>(var)) continue;
+            if (!var->getType()->isRecordType() || !record_has_padding(var->getType(), 0)) continue;
+            SourceLocation place = sm_.getExpansionLoc(item.second->getBeginLoc());
+            if (place.isValid() && user_location(sm_, place)) add_ast_mark("padding_leak", place);
         }
     }
 

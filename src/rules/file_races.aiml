@@ -1,5 +1,6 @@
-# OC-0436 no_toctou_file and OC-0455 no_hardcoded_secrets (catalogue in
-# Pymann/coding-rules). Read the marks checked_file_open and hardcoded_secret (doc/ir.md).
+# OC-0436 no_toctou_file, OC-0455 no_hardcoded_secrets and OC-0416 no_padding_leak
+# (catalogue in Pymann/coding-rules). Read the marks checked_file_open,
+# hardcoded_secret and padding_leak (doc/ir.md).
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -40,3 +41,20 @@
           return: void
           body:
             - call: [mark_findings, unit, "hardcoded_secret", 455, "this literal looks like a secret written into the source; read it at run time from a protected store or the environment", out]
+
+- class:
+    name: PaddingLeakRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 416, "security.c90-.6.6.no_padding_leak", "Structures passed across a trust boundary have no uninitialised padding", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "padding_leak", 416, "this structure has padding bytes that were never set and are written out with it; clear it with memset first", out]

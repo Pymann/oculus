@@ -1178,6 +1178,12 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   directly named array of known size, OC-0130), `pointer_difference_objects` and
   `pointer_order_objects` (pointers into two different named objects that are both
   defined in the unit, OC-0131, OC-0132).
+  Batch 92 mark: `overlong_string_copy` (strcpy/stpcpy of a literal into a named
+  array too small for it, at the literal, OC-0203). Batch 116 mark:
+  `dead_object_access` (a read through a pointer to a local of a plain nested block
+  after the block, OC-0335). Batch 117 mark: `padding_leak` (an uninitialised local
+  structure with padding passed to write, send, sendto, fwrite or copy_to_user,
+  OC-0416).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

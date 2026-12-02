@@ -707,6 +707,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0130, OC-0131, OC-0132**: known values and named objects only; value
   ranges and pointers through parameters are not followed. No finding in the real
   projects (Zephyr's linker bounds are excluded).
+- **OC-0203, OC-0335, OC-0416**: known shapes only (literal copies and constant
+  lengths; plain nested blocks; boundary functions fixed, not configurable). No
+  finding in the real projects.
 - `src/rules/registry.aiml` is over 1000 lines (compiler warning); split it when
   the next rules are registered.
 - **OC-0376**: only algorithms with predicate, comparator or equality
