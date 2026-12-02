@@ -451,6 +451,11 @@ ProjectProgram     { name, unit_paths }
 - `complete` is true only when the input is a compilation database, every unit
   of it was scanned and every `UnitExport.complete` is true. Otherwise project rules
   are skipped with one note on stderr.
+- `-k` / `--keep-going` (like lint tools): project rules run even when units had
+  compile errors; those units contribute what Clang recovered. A note on stderr names
+  the units, because rules that report something missing (OC-0052, OC-0237) may then
+  miss a use and report wrongly. A unit that could not be scanned at all still
+  switches phase 2 off.
 
 New `IrDecl` fields the frontend has to fill: `link_name`, `type_key`,
 `is_weak`, `is_alias`, `in_section`, `keep_attributes` (used, constructor,
@@ -492,8 +497,6 @@ example OC-0237: static functions per TU, external functions per project.
 
 - Library builds: whether `exported` in `oculus.json` is enough, or whether a
   `library: true` switch should make every external function opaque.
-- Units with compile errors: skip the whole project phase (proposal) or only drop
-  that unit's facts.
 - Cache of `UnitExport` files between runs (later).
 - The summaries for the call graph rules (throws, locks, accesses per function) are
   the next step after the declaration rules.
