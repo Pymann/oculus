@@ -430,7 +430,12 @@ entity opaque when it
 - is named in inline assembly or an `asm` label of the TU;
 - is declared somewhere but defined nowhere in the project (linker script symbols
   such as `__bss_start`, assembly functions, external libraries);
-- is in the `exported` list of `oculus.json` (public API of a library).
+- is in the `exported` list of `oculus.json`;
+- is the public API of a library: `library: true` in `oculus.json` (decided) makes
+  every external function and object that is declared in a project header opaque for
+  OC-0052 and OC-0237, since its callers are outside the project. External entities
+  not declared in any header, static functions and `visibility("hidden")` ones are
+  still checked.
 
 ### 8.5 Merged: `ProjectInformation`
 
@@ -495,8 +500,6 @@ example OC-0237: static functions per TU, external functions per project.
 
 ### 8.8 Open
 
-- Library builds: whether `exported` in `oculus.json` is enough, or whether a
-  `library: true` switch should make every external function opaque.
 - Cache of `UnitExport` files between runs (later).
 - The summaries for the call graph rules (throws, locks, accesses per function) are
   the next step after the declaration rules.
