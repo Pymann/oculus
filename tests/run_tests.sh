@@ -64,6 +64,22 @@ for fe in inproc json; do
         expect "rule-key-$1-on/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std $3 --single-rule $1 --config $RK/oculus.json $RK/$2 2>/dev/null | grep -q OC-0$1 && exit 1; exit 0"
     done
 
+    # Phase 2 programs (tests/e2e/programs): two programs in one database; without
+    # `programs` the per-program rules are skipped, with them each program is judged.
+    PG="$(realpath tests/e2e/programs)"
+    PGDB="$(mktemp -d)"
+    printf '[' > "$PGDB/compile_commands.json"
+    sep=''
+    for unit in a/main.c a/twice.c b/main.c lib/helper.c; do
+        printf '%s{"directory": "%s", "file": "%s", "arguments": ["clang", "-std=c11", "-c", "%s"]}' "$sep" "$PG" "$unit" "$unit" >> "$PGDB/compile_commands.json"
+        sep=','
+    done
+    printf ']\n' >> "$PGDB/compile_commands.json"
+    expect "programs-none/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe -p $PGDB --config $PG/none.json --single-rule 51 2>&1 | grep -q 'several programs' || exit 3; \"$OCULUS\" --frontend $fe -p $PGDB --config $PG/none.json --single-rule 51 >/dev/null 2>&1"
+    expect "programs-51/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe -p $PGDB --config $PG/oculus.json --single-rule 51 2>/dev/null | grep -q 'lib/helper.c:1:5: OC-0051' || exit 3"
+    expect "programs-237/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe -p $PGDB --config $PG/oculus.json --single-rule 237 2>/dev/null); echo \"\$out\" | grep -q 'b/main.c:9:5: OC-0237' || exit 3; echo \"\$out\" | grep -q helper && exit 4; exit 0"
+    rm -rf "$PGDB"
+
     if tests/run_catalog.sh "$OCULUS" $fe; then :; else fails=$((fails + 1)); fi
 done
 

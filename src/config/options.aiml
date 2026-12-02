@@ -41,6 +41,7 @@
       # called from outside), and names called from outside the source
       - [library, bool, false]
       - [exported, list<string>]
+      - [programs, list<ProgramSources>]
 
 - model:
     name: ScanOptions
@@ -59,3 +60,4 @@
       - [keep_going, bool, false]
       - [library, bool, false]
       - [exported, list<string>]
+      - [programs, list<ProgramSources>]

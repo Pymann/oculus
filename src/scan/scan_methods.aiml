@@ -118,10 +118,40 @@
                     then:
                       - set: [<.project_note, "project rules ran with -k although ${broken} unit(s) had compile errors; a use in those units may be missing"]
                 - if:
-                    condition: { "&&": [project.complete, { gt: [project.main_units, 1] }] }
+                    condition: { "&&": [project.complete, { gt: [project.main_units, 1] }, { eq: [opts.programs.len, 0] }] }
                     then:
-                      - set: [<.project_note, "${project.main_units} units define main: the database holds several programs, the per-program rules (OC-0051, OC-0237, OC-0367) were skipped"]
+                      - set: [<.project_note, "${project.main_units} units define main: the database holds several programs, the per-program rules (OC-0051, OC-0237, OC-0367) were skipped (name the programs in oculus.json: programs)"]
                 - if: { condition: { eq: [project.complete, false] }, then: [{ return: null }] }
+                # without `programs` every rule sees the whole database; with them the
+                # per-program rules see each program's units on their own
+                - decl: [scope, i32, 0]
+                - if: { condition: { gt: [opts.programs.len, 0] }, then: [{ set: [scope, 1] }] }
+                - call: [<.run_project_rules, project, opts, scope, found]
+                - decl: [pix, i32, 0]
+                - while:
+                    condition: { lt: [pix, opts.programs.len] }
+                    body:
+                      - decl: [program, ref<ProgramSources>, { at: [opts.programs, pix] }]
+                      - decl: [members, list<UnitExport>]
+                      - decl: [mix, i32, 0]
+                      - while:
+                          condition: { lt: [mix, <.exports.len] }
+                          body:
+                            - decl: [facts, ref<UnitExport>, { at: [<.exports, mix] }]
+                            - if: { condition: { call: [program_has_unit, program.sources, facts.unit_path] }, then: [{ call: [members.push, facts] }] }
+                            - set: [mix, { "+": [mix, 1] }]
+                      - decl: [part, ProjectInformation, { call: [merge_exports, members, opts.library, opts.exported] }]
+                      - set: [part.complete, { gt: [members.len, 0] }]
+                      - if: { condition: part.complete, then: [{ call: [<.run_project_rules, part, opts, 2, found] }] }
+                      - set: [pix, { "+": [pix, 1] }]
+
+          # Runs the selected project rules on one ProjectInformation.  `scope`: 0 all
+          # of them, 1 all but the per-program rules, 2 only the per-program rules.
+          - def:
+              name: run_project_rules
+              args: [[project, ProjectInformation], [opts, ScanOptions], [scope, i32], [found, list<Finding>]]
+              return: void
+              body:
                 - decl: [floor, i32, { call: [severity_rank, opts.threshold] }]
                 - decl: [rix, i32, 0]
                 - while:
@@ -140,6 +170,9 @@
                             - set: [six, { "+": [six, 1] }]
                       - decl: [wanted, bool, setting.enabled]
                       - if: { condition: { gt: [opts.single_rule, 0] }, then: [{ set: [wanted, { eq: [info.rule_id, opts.single_rule] }] }] }
+                      - decl: [own, bool, { call: [rule.per_program] }]
+                      - if: { condition: { "&&": [{ eq: [scope, 1] }, own] }, then: [{ set: [wanted, false] }] }
+                      - if: { condition: { "&&": [{ eq: [scope, 2] }, { eq: [own, false] }] }, then: [{ set: [wanted, false] }] }
                       - decl: [sev, string, setting.severity]
                       - if: { condition: { eq: [sev.len, 0] }, then: [{ set: [sev, info.severity] }] }
                       - if:
@@ -225,3 +258,22 @@
                                               - call: [found.push, hit]
                                         - set: [hix, { "+": [hix, 1] }]
                       - set: [rix, { "+": [rix, 1] }]
+
+# The unit belongs to the program: one of its patterns matches the unit's path
+# (a pattern without a leading / matches the end of the path).
+- def:
+    name: program_has_unit
+    args: [[patterns, list<string>], [unit_path, string]]
+    return: bool
+    body:
+      - decl: [pix, i32, 0]
+      - while:
+          condition: { lt: [pix, patterns.len] }
+          body:
+            - decl: [pattern, string, { at: [patterns, pix] }]
+            - if: { condition: { eq: [{ call: [io.glob_match, pattern, unit_path] }, 1] }, then: [{ return: true }] }
+            - if:
+                condition: { "&&": [{ eq: [{ call: [pattern.starts_with, "/"] }, false] }, { "||": [{ eq: [{ call: [io.glob_match, "**/${pattern}", unit_path] }, 1] }, { eq: [{ call: [io.glob_match, "/**/${pattern}", unit_path] }, 1] }] }] }
+                then: [{ return: true }]
+            - set: [pix, { "+": [pix, 1] }]
+      - return: false

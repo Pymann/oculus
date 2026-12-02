@@ -367,7 +367,9 @@ project part) and OC-0367 (2026-12-02); OC-0425 follows with call arguments.
 Code: `src/ir/project_facts.aiml`, `src/ir/project_information.aiml`,
 `src/scan/project_export.aiml`, `src/rules/project_rule.aiml`; the shim fills
 `IrDecl.link_name`, `type_key`, `is_weak`, `outside_use`, `tentative` and names
-unresolved template calls in `IrNode.detail`. Not yet: the `programs` list of 8.6,
+unresolved template calls in `IrNode.detail`. `programs` of 8.6 since
+2026-12-02 (the per-program rules, `ProjectRule.per_program`, run once per program,
+the others once on the whole database). Not yet:
 `layout_key`, names from inline assembly, the facts files of crash isolation (units
 still run in one process, the exports stay in memory).
 

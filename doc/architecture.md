@@ -181,6 +181,14 @@ oculus [-p BUILD_DIR] [PATHS ...]
     `format_as` for OC-0294) and `handlers_persist` (OC-0470: the platform keeps
     signal handlers installed, as glibc's `signal` does).
 
+    Phase 2 keys (doc/ir.md section 8): `library` (true: functions and objects
+    declared in a project header are called from outside the project), `exported`
+    (names called from outside the source, such as assembly or linker scripts) and
+    `programs` (one entry per program of the database: `name` and `sources`, glob
+    patterns on the source paths; the per-program rules OC-0051, OC-0237 and
+    OC-0367 then run per program). `-k` / `--keep-going` runs the project rules
+    although units had compile errors.
+
 - Language per TU: from the compilation database (`-x`, `-std`, `clang` versus
   `clang++`). Fallback by suffix: `.c` is C; `.cc`, `.cpp`, `.cxx` are C++;
   a header takes the language of the TU that includes it. `--lang` overrides.

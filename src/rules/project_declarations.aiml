@@ -30,6 +30,12 @@
           body:
             - return: { call: [rule_spec, 50, "safety.c90-.6.3.single_external_declaration", "An external object or function is declared in one header only", "error", "c,c++"] }
       - def:
+          name: per_program
+          args: []
+          return: bool
+          body:
+            - return: false
+      - def:
           name: check_project
           args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
           return: void
@@ -94,6 +100,12 @@
           body:
             - return: { call: [rule_spec, 51, "safety.c90-.6.3.one_definition", "An external object or function has exactly one definition", "error", "c,c++"] }
       - def:
+          name: per_program
+          args: []
+          return: bool
+          body:
+            - return: true
+      - def:
           name: check_project
           args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
           return: void
@@ -143,6 +155,12 @@
           return: RuleSpec
           body:
             - return: { call: [rule_spec, 52, "style.c90-.6.3.internal_if_single_unit", "An entity used in one translation unit only has internal linkage", "warn", "c,c++"] }
+      - def:
+          name: per_program
+          args: []
+          return: bool
+          body:
+            - return: false
       - def:
           name: check_project
           args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]

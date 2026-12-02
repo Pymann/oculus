@@ -57,6 +57,7 @@
             - set: [opts.keep_going, cli.keep_going]
             - set: [opts.library, project.library]
             - set: [opts.exported, project.exported]
+            - set: [opts.programs, project.programs]
             - set: [opts.paths, cli.positional]
             - set: [opts.fallback, project.fallback]
             - decl: [cli_dirs, list<string>, cli.include_dirs]

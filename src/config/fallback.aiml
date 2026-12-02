@@ -8,6 +8,15 @@
 #   { "fallback": { "include_dirs": ["include"], "defines": ["NDEBUG"],
 #                   "std": "c11", "flags": ["-fno-builtin"] } }
 
+# One program of the compilation database (oculus.json `programs`): its name and
+# the units that are linked into it, as glob patterns on the source path; a
+# pattern without a leading / matches the end of the path.
+- model:
+    name: ProgramSources
+    fields:
+      - [name, string, ""]
+      - [sources, list<string>]
+
 - model:
     name: FallbackFlags
     fields:
