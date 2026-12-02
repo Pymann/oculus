@@ -360,31 +360,143 @@ LibFunction { name, headers: [string], languages, from_standard,
 - The C++ library parts (smart pointers, `std::move`, containers, algorithms with
   predicates) get the same treatment (`LibClass`, `LibFunctionTemplate`).
 
-## 8. Layer `xtu`: phase 2 facts
+## 8. Layer `xtu`: phase 2 (project information)
 
-Needed by 45 rules. Every TU worker writes these records; phase 2 merges them by
-entity key. They are the only data that leaves the TU.
+Draft, first for the declaration rules (OC-0050, OC-0051, OC-0052, OC-0237, OC-0367;
+OC-0425 follows with call arguments). Nothing of it is implemented yet.
+
+### 8.1 Principle
+
+Phase 2 works like phase 1: an immutable model that rules read. Per TU, Oculus
+derives a `UnitExport` from the finished RuleInformation (on the AIML side, no new
+Clang code apart from a few `IrDecl` fields, 8.5). After the last TU the exports are
+merged into one `ProjectInformation`. Project rules see only that, never another
+TU's RuleInformation, so memory stays bound at one TU plus the merged exports.
 
 ```
-EntityKey = qualified name + kind + (for functions) mangled or canonical signature
-Fact kinds:
-  declared   { key, pos, linkage, type_text, is_definition, is_inline, file, header }
-  used       { key, pos, kind: read|write|call|address|odr_use }
-  call       { caller: key, callee: key | indirect, pos, may_throw: bool }
-  throws     { function: key, types: [type_text], escapes: bool }
-  instantiated { template: key, args_text, pos }
-  macro      { name, pos, defined_in: file }
-  tag        { name, pos, kind }
-  thread_entry { function: key, created_at: pos }
-  lock       { function: key, mutex: key, held: [key], pos }
-  resource   { function: key, effect: acquire|release|persistent_side_effect }
+TU 1 -> RuleInformation -> TU rules
+                        -> export_unit() -> UnitExport ---\
+TU 2 -> ...                                  UnitExport ----> merge -> ProjectInformation -> project rules
 ```
 
-- Format: one JSON object per line (JSON Lines), one file per TU, so that a crashed
-  worker leaves the facts of the other TUs usable and the files can be inspected by
-  hand. A binary form can follow if size becomes a problem.
-- Rules in phase 2 see only facts, never another TU's IR; that keeps the memory
-  bound at one TU plus the merged fact store.
+With crash isolation (doc/inprocess_frontend.md section 4) the child serialises its
+`UnitExport` with `sys.serialize` into `out/facts/<unit hash>.json` and the parent
+reads it back with `sys.deserialize`, the same path the JSON worker uses for the
+RuleInformation.
+
+### 8.2 Identity of an entity
+
+- The key of an entity with external linkage is its **link name**: the name the
+  linker sees. C: the identifier (or the `asm("...")` label). C++: Clang's mangled
+  name, which already separates namespaces, overloads and classes, and equals the
+  plain name for `extern "C"`. Two declarations in two TUs are the same entity
+  exactly when their link names are equal.
+- Entities with internal or no linkage (static, unnamed namespace, locals) are not
+  exported at all, they are a matter of the TU rules.
+- Types cannot be compared by uid across TUs. Each exported declaration carries a
+  `type_key`: the canonical type written out, typedefs removed, record and enum types
+  by tag name plus a `layout_key` (member names and their type keys, hashed). Two
+  `struct S` with the same tag but different members get different keys.
+
+### 8.3 Per TU: `UnitExport`
+
+```
+UnitExport   { unit_path, language, complete, programs_hint,
+               decls: list<ExportDecl>, uses: list<ExportUse>, opaque: list<string> }
+ExportDecl   { link_name, kind: function|object, pos, file_path, in_header,
+               storage_written, is_definition,
+               definition_kind: full|tentative|inline|template|weak|none,
+               type_key, defines_main, replaces_operator: ""|delete|delete_sized|new... }
+ExportUse    { link_name, pos, use: call|address|read|write, in_function }
+```
+
+- `complete` is false when the TU had a frontend problem or compile errors: Clang
+  may then have dropped declarations or uses.
+- `opaque` lists link names whose callers or definition Oculus cannot see from C or
+  C++ source (8.4).
+- `uses` holds only uses of entities with external linkage, at most one per
+  (link name, function, use kind), to keep the export small.
+
+### 8.4 Opaque entities (no false positives)
+
+An entity is opaque when its definition or its uses may live outside the scanned
+C and C++ source. Project rules skip opaque entities. A declaration makes its
+entity opaque when it
+
+- is `__attribute__((weak))` or `alias`, or defined in a `section(...)` (Zephyr's
+  `__weak` hooks, init tables collected by the linker);
+- carries `used`, `constructor`, `destructor`, `visibility("default")` on a shared
+  library build, or `dllexport`;
+- is named in inline assembly or an `asm` label of the TU;
+- is declared somewhere but defined nowhere in the project (linker script symbols
+  such as `__bss_start`, assembly functions, external libraries);
+- is in the `exported` list of `oculus.json` (public API of a library).
+
+### 8.5 Merged: `ProjectInformation`
+
+```
+ProjectInformation { complete, programs: list<ProjectProgram>,
+                     entities: list<ProjectEntity>, decls: list<ExportDecl>,
+                     uses: list<ExportUse> }
+ProjectEntity      { link_name, kind, opaque, decl_uids, definition_uids,
+                     using_units, type_keys }
+ProjectProgram     { name, unit_paths }
+```
+
+- Declarations from a header arrive once per including TU. They are merged when
+  file, position and `type_key` are equal; a header that a `-D` flag changes gives
+  different type keys and stays two declarations.
+- All lists are sorted by (file path, line, column), so "reported at the second
+  definition" does not depend on the scan order.
+- `complete` is true only when the input is a compilation database, every unit
+  of it was scanned and every `UnitExport.complete` is true. Otherwise project rules
+  are skipped with one note on stderr.
+
+New `IrDecl` fields the frontend has to fill: `link_name`, `type_key`,
+`is_weak`, `is_alias`, `in_section`, `keep_attributes` (used, constructor,
+destructor, visibility, dllexport), `replaced_operator`. Uses come from the existing
+nodes (`decl_ref` with `call` or `address_of` parents).
+
+### 8.6 Programs
+
+A compilation database does not say which TUs are linked together (sqlite has
+`sqlite3.c` and `shell.c`, Zephyr builds many images). Proposal:
+
+- `oculus.json` may list `programs`: a name and the source paths (globs) of each.
+- Without that list, the whole database is one program as long as at most one TU
+  defines `main`. With several `main` definitions and no list, the rules that need
+  a program (OC-0051, OC-0052, OC-0237, OC-0367) are skipped with a note.
+
+### 8.7 Project rules
+
+A second interface beside `Rule`:
+
+```
+ProjectRule { spec(): RuleSpec;
+              check_project(project: ProjectInformation, setting: RuleSetting,
+                            out: list<Finding>) }
+```
+
+A rule id may have a TU part (`Rule`) and a project part (`ProjectRule`), for
+example OC-0237: static functions per TU, external functions per project.
+
+| rule | reads | stays silent for |
+|---|---|---|
+| OC-0050 | external decls not in a header, per entity | opaque entities, a single declaration |
+| OC-0051 | `definition_uids` of one program, `definition_kind == full` | inline, template, weak, tentative definitions (C), opaque |
+| OC-0052 | `using_units == 1` and decl not in a header | opaque, `exported`, `main`, several programs without a list |
+| OC-0237 | functions with no `call` or `address` use in the program | opaque, `main`, library builds, virtual functions |
+| OC-0367 | `replaces_operator` over the program | nothing replaced, or both forms replaced |
+
+### 8.8 Open
+
+- Library builds: whether `exported` in `oculus.json` is enough, or whether a
+  `library: true` switch should make every external function opaque.
+- Units with compile errors: skip the whole project phase (proposal) or only drop
+  that unit's facts.
+- Cache of `UnitExport` files between runs (later).
+- The summaries for the call graph rules (throws, locks, accesses per function) are
+  the next step after the declaration rules.
 
 ## 9. Check against representative rules
 
