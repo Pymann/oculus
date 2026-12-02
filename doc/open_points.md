@@ -756,3 +756,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   in sqlite (mutexes reached through pointers), imgui (no threads); fmt and yyjson
   have several `main` and no `programs`, so the per-program rules were skipped;
   Zephyr not rerun. The flow facts add about 1 MB of text per fmt test unit.
+- **OC-0300** (info): only a throw caught in the same function. fmt: 1 finding,
+  a test that throws to get an exception object to format (`std-test.cc`).
+- **OC-0003**: only certain undefined behaviour without a rule of its own (const
+  object written through a cast, call through a cast function type, delete form
+  mismatch, null reference). No finding in sqlite, imgui, yyjson, fmt. The manual
+  rules OC-0238, OC-0240 and OC-0321 stay process requirements.

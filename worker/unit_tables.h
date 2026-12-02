@@ -390,7 +390,7 @@ inline tooling::ArgumentsAdjuster rule_warning_adjuster() {
             if (flag == "-w" || flag == "-Werror" || flag.starts_with("-Werror=") || flag == "-pedantic-errors") continue;
             out.push_back(arg);
         }
-        for (const char *flag : {"-Wformat", "-Wshift-count-overflow", "-Wshift-count-negative", "-Wdivision-by-zero", "-Wvarargs", "-Wuninitialized", "-Wunsequenced", "-fno-spell-checking"}) out.push_back(flag);
+        for (const char *flag : {"-Wformat", "-Wshift-count-overflow", "-Wshift-count-negative", "-Wdivision-by-zero", "-Wvarargs", "-Wuninitialized", "-Wunsequenced", "-Wmismatched-new-delete", "-Wnull-dereference", "-fno-spell-checking"}) out.push_back(flag);
         return out;
     };
 }
@@ -433,7 +433,8 @@ inline bool listed_diagnostic(unsigned id) {
         diag::err_cannot_pass_non_trivial_c_struct_to_vararg, diag::warn_explicit_instantiation_after_specialization,
         diag::warn_shift_gt_typewidth, diag::warn_shift_negative, diag::warn_remainder_division_by_zero,
         diag::err_undeclared_var_use, diag::warn_uninit_var, diag::warn_sometimes_uninit_var,
-        diag::warn_uninit_self_reference_in_init, diag::warn_unsequenced_mod_mod, diag::warn_unsequenced_mod_use};
+        diag::warn_uninit_self_reference_in_init, diag::warn_unsequenced_mod_mod, diag::warn_unsequenced_mod_use,
+        diag::warn_mismatched_delete_new, diag::warn_binding_null_to_reference};
     for (unsigned one : kept) {
         if (one == id) return true;
     }
@@ -922,6 +923,7 @@ public:
         note_batch117_function(dyn_cast<FunctionDecl>(decl));
         note_batch118_function(dyn_cast<FunctionDecl>(decl));
         note_claimed_purity(decl);
+        note_certain_ub(decl);
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -6375,6 +6377,8 @@ public:
             if ((id == diag::err_goto_into_protected_scope || id == diag::err_switch_into_protected_scope) && one.try_scope) add_ast_mark("jump_into_try", one.loc);
             if (id == diag::err_early_catch_all) add_ast_mark("early_catch_all", one.loc);
             if (id == diag::warn_unsequenced_mod_mod || id == diag::warn_unsequenced_mod_use) add_ast_mark("unsequenced_access", one.loc);
+            if (id == diag::warn_mismatched_delete_new) add_ast_mark("ub_delete_form", one.loc);
+            if (id == diag::warn_binding_null_to_reference) add_ast_mark("ub_null_reference", one.loc);
             if (!one.error && constraint_diagnostic(id) && !listed_diagnostic(id)) add_ast_mark("constraint_violation", one.loc);
             if (id == diag::err_unsupported_string_concat) add_ast_mark("mixed_string_prefix", one.loc);
             if (id == diag::warn_explicit_instantiation_after_specialization) add_ast_mark("instantiation_after_specialization", one.loc);
@@ -14660,6 +14664,71 @@ public:
                 }
             }
             for (const Stmt *child : stmt->children()) work.push_back({child, false});
+        }
+    }
+
+    // OC-0003: undefined behaviour that is certain and that no other rule reports:
+    // a store through a cast pointer into an object defined const (ub_const_write),
+    // and a call through a cast of a function to a function type it does not have
+    // (ub_call_type).  The delete form and null references come from Clang's
+    // diagnostics (finish_diagnostics).
+    void note_certain_ub(const Decl *decl) {
+        const auto *fn = dyn_cast<FunctionDecl>(decl);
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->getBody() == nullptr || fn->isDependentContext()) return;
+        if (fn->isTemplateInstantiation() || !user_location(sm_, fn->getLocation())) return;
+        auto const_object = [](const Expr *target) -> bool {
+            // *(T *)&object or ((T *)&object)[i] or ((T *)&object)->field
+            const Expr *pointer = nullptr;
+            target = target->IgnoreParens();
+            if (const auto *unary = dyn_cast<UnaryOperator>(target)) {
+                if (unary->getOpcode() == UO_Deref) pointer = unary->getSubExpr();
+            } else if (const auto *element = dyn_cast<ArraySubscriptExpr>(target)) {
+                pointer = element->getBase();
+            }
+            if (pointer == nullptr) return false;
+            const auto *cast = dyn_cast<ExplicitCastExpr>(pointer->IgnoreParenImpCasts());
+            if (cast == nullptr) return false;
+            const auto *address = dyn_cast<UnaryOperator>(cast->getSubExpr()->IgnoreParenImpCasts());
+            if (address == nullptr || address->getOpcode() != UO_AddrOf) return false;
+            const auto *ref = dyn_cast<DeclRefExpr>(address->getSubExpr()->IgnoreParens());
+            const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+            if (var == nullptr || isa<ParmVarDecl>(var) || var->getType()->isReferenceType()) return false;
+            return var->getType().isConstQualified();
+        };
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr || isa<LambdaExpr>(stmt) || isa<UnaryExprOrTypeTraitExpr>(stmt)) continue;
+            const Expr *target = nullptr;
+            if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+                if (binary->isAssignmentOp()) target = binary->getLHS();
+            } else if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
+                if (unary->isIncrementDecrementOp()) target = unary->getSubExpr();
+            }
+            if (target != nullptr && const_object(target)) add_ast_mark("ub_const_write", target->getBeginLoc());
+            if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+                const Expr *callee = call->getCallee()->IgnoreParens();
+                const auto *cast = dyn_cast<ExplicitCastExpr>(callee);
+                if (cast != nullptr) {
+                    const Expr *inner = cast->getSubExpr()->IgnoreParenImpCasts();
+                    if (const auto *address = dyn_cast<UnaryOperator>(inner)) {
+                        if (address->getOpcode() == UO_AddrOf) inner = address->getSubExpr()->IgnoreParens();
+                    }
+                    const auto *ref = dyn_cast<DeclRefExpr>(inner);
+                    const auto *function = ref != nullptr ? dyn_cast<FunctionDecl>(ref->getDecl()) : nullptr;
+                    const auto *pointer = cast->getType()->getAs<PointerType>();
+                    if (function != nullptr && pointer != nullptr && pointer->getPointeeType()->isFunctionType()) {
+                        // a noexcept difference is allowed
+                        QualType called = context_.getFunctionTypeWithExceptionSpec(pointer->getPointeeType(), EST_None);
+                        QualType real = context_.getFunctionTypeWithExceptionSpec(function->getType(), EST_None);
+                        bool same = context_.getLangOpts().CPlusPlus ? context_.hasSameType(called, real)
+                                                                     : context_.typesAreCompatible(called, real);
+                        if (!same) add_ast_mark("ub_call_type", call->getBeginLoc());
+                    }
+                }
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
         }
     }
 

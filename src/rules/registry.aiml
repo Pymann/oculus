@@ -10,6 +10,8 @@
 - import: "src/rules/project_locks.aiml"
 - import: "src/rules/project_races.aiml"
 - import: "src/rules/purity_claims.aiml"
+- import: "src/rules/exception_flow.aiml"
+- import: "src/rules/undefined_behaviour.aiml"
 - import: "src/rules/file_length.aiml"
 - import: "src/rules/bitfield_type.aiml"
 - import: "src/rules/unions.aiml"
@@ -1054,6 +1056,10 @@
             - call: [<.rules.push, r0313]
             - decl: [r0418, ptr<Rule>, { new: PurityClaimRule }]
             - call: [<.rules.push, r0418]
+            - decl: [r0300, ptr<Rule>, { new: ThrowAsJumpRule }]
+            - call: [<.rules.push, r0300]
+            - decl: [r0003, ptr<Rule>, { new: CertainUndefinedBehaviourRule }]
+            - call: [<.rules.push, r0003]
             - call: [<.register_project]
       # The project rules (phase 2, doc/ir.md section 8).
       - def:

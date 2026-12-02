@@ -1,0 +1,66 @@
+# OC-0300 exceptions_for_errors_only (catalogue in Pymann/coding-rules): exceptions
+# report errors, they do not steer the normal flow.  Whether a situation is an
+# error depends on intent, so this is a possible violation (level info), reported
+# for the one shape that is almost always a jump: a `throw` that a handler of the
+# same function catches (the flow facts of the function, doc/ir.md 8.3a; a
+# handler that rethrows counts as none).  A throw that leaves the function is how
+# errors are reported and is not judged.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/flow_kit.aiml"
+
+- class:
+    name: ThrowAsJumpRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 300, "style.cpp98-.17.1.exceptions_for_errors_only", "Exceptions are used only for error handling", "info", "c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - decl: [info, RuleInformation, unit.info]
+            - decl: [dix, i32, 0]
+            - while:
+                condition: { lt: [dix, info.decls.len] }
+                body:
+                  - decl: [rec, ref<IrDecl>, { at: [info.decls, dix] }]
+                  - if:
+                      condition: { call: [rec.flow.contains, "\nE;throw;"] }
+                      then: [{ call: [local_catch_findings, unit, rec, out] }]
+                  - set: [dix, { "+": [dix, 1] }]
+
+- def:
+    name: local_catch_findings
+    args: [[unit, IrUnit], [rec, ref<IrDecl>], [out, list<Finding>]]
+    return: void
+    body:
+      - decl: [lines, list<string>, { call: [rec.flow.split, "\n"] }]
+      - decl: [lix, i32, 0]
+      - while:
+          condition: { lt: [lix, lines.len] }
+          body:
+            - decl: [text, string, { at: [lines, lix] }]
+            - decl: [parts, list<string>, { call: [text.split, ";"] }]
+            - if:
+                condition: { "&&": [{ gte: [parts.len, 8] }, { eq: [{ at: [parts, 1] }, "throw"] }, { call: [handler_catches, { at: [parts, 5] }, { at: [parts, 2] }] }] }
+                then:
+                  - decl: [hit, Finding]
+                  - set: [hit.file_name, { call: [finding_file, unit, rec.name_pos.file_uid] }]
+                  - decl: [line_text, string, { at: [parts, 3] }]
+                  - decl: [column_text, string, { at: [parts, 4] }]
+                  - set: [hit.line, { call: [line_text.parse_i32] }]
+                  - set: [hit.column, { call: [column_text.parse_i32] }]
+                  - set: [hit.rule_id, 300]
+                  - decl: [type_name, string, { call: [first_key, { at: [parts, 2] }] }]
+                  - set: [hit.message, "'${type_name}' thrown here is caught in the same function, so the exception works as a jump; if this is not an error, use a return, break or flag instead"]
+                  - call: [out.push, hit]
+            - set: [lix, { "+": [lix, 1] }]

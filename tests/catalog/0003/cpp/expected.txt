@@ -1,0 +1,2 @@
+bad.cpp:4:5
+bad.cpp:9:16

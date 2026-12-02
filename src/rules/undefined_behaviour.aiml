@@ -1,0 +1,35 @@
+# OC-0003 no_undefined_behaviour (catalogue in Pymann/coding-rules): undefined
+# behaviour that is certain and that no specific rule reports (those rules keep
+# their own ids: unsequenced changes OC-0095, shifts, division by zero, signed
+# overflow, null dereference, bounds and lifetime have rules of their own).  Reads
+# the marks the frontend sets (doc/ir.md):
+#   ub_const_write     a store through a cast pointer into an object defined const
+#   ub_call_type       a call through a cast of a function to another function type
+#   ub_delete_form     delete for memory from new[], or delete[] for memory from new
+#   ub_null_reference  a reference bound to a dereferenced null pointer
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: CertainUndefinedBehaviourRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 3, "safety.c90-.1.2.no_undefined_behaviour", "Undefined behaviour and critical unspecified behaviour must not occur", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "ub_const_write", 3, "this stores into an object defined const, through a cast that drops const; the behaviour is undefined (the object may be in read-only memory)", out]
+            - call: [mark_findings, unit, "ub_call_type", 3, "the function is called through a pointer to a different function type; the behaviour is undefined (call it with its own type)", out]
+            - call: [mark_findings, unit, "ub_delete_form", 3, "the form of delete does not match the new that allocated the memory (new[] needs delete[]); the behaviour is undefined", out]
+            - call: [mark_findings, unit, "ub_null_reference", 3, "a reference is bound to a dereferenced null pointer; the behaviour is undefined", out]
