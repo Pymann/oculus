@@ -1171,6 +1171,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   side both use for I/O before closing it, at the child's use, OC-0461).
   Batch 113 mark: `untested_error` (a failure-reporting library call whose
   result is stored in a local that is never tested or handed on, OC-0239).
+  Batch 114 mark: `unsigned_wrap` (an unsigned * or << used as a library length
+  argument or a pointer index whose operand widths exceed the result's width and
+  whose operands are not compared in the function, OC-0442).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

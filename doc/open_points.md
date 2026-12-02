@@ -702,6 +702,10 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0239**: stored results of a fixed list of library calls; errno-reporting
   functions and project functions marked as returning errors are not covered yet.
   No finding in the real projects.
+- **OC-0442**: + and - are not checked until value ranges exist; any comparison
+  of an operand counts as a check. No finding in the real projects.
+- `src/rules/registry.aiml` is over 1000 lines (compiler warning); split it when
+  the next rules are registered.
 - **OC-0376**: only algorithms with predicate, comparator or equality
   parameters (not `for_each`, `generate`, `transform`), and only callables
   whose body is visible in the project; containers' comparators and hashes

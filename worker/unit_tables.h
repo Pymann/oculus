@@ -893,6 +893,7 @@ public:
         note_batch111_function(dyn_cast<FunctionDecl>(decl));
         note_batch112_function(dyn_cast<FunctionDecl>(decl));
         note_batch113_function(dyn_cast<FunctionDecl>(decl));
+        note_batch114_function(dyn_cast<FunctionDecl>(decl));
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -11490,6 +11491,135 @@ public:
             if (known->second) continue;
             SourceLocation place = sm_.getExpansionLoc(item.second->getBeginLoc());
             if (place.isValid() && user_location(sm_, place)) add_ast_mark("untested_error", place);
+        }
+    }
+
+    // OC-0442: an unsigned `*` or `<<` that is the length argument of an
+    // allocation or memory/string library call, or an array index, and that can
+    // wrap: a product or shift whose operand widths (constants by their value,
+    // `& c`, `% c`, `>> c` narrowed) exceed the result's width. A comparison
+    // of an operand object anywhere in the function counts as a check; functions named like hash, crc, checksum or rand are
+    // left out (mark unsigned_wrap at the operation).
+    unsigned value_bits(const Expr *expr) {
+        const Expr *plain = expr->IgnoreParenCasts();
+        Expr::EvalResult result;
+        if (!plain->isValueDependent() && plain->EvaluateAsInt(result, context_)) {
+            llvm::APSInt value = result.Val.getInt();
+            if (value.isSigned() && value.isNegative()) return 128;
+            return value.getActiveBits();
+        }
+        QualType type = plain->getType();
+        if (type.isNull() || !type->isIntegerType()) return 128;
+        unsigned width = static_cast<unsigned>(context_.getTypeSize(type));
+        // `x & 0xFF`, `x % 10`, `x >> 8` limit the value
+        if (const auto *binary = dyn_cast<BinaryOperator>(plain)) {
+            Expr::EvalResult right;
+            if (!binary->getRHS()->isValueDependent() && binary->getRHS()->EvaluateAsInt(right, context_) && !right.Val.getInt().isNegative()) {
+                unsigned bits = right.Val.getInt().getActiveBits();
+                if (binary->getOpcode() == BO_And || binary->getOpcode() == BO_Rem) return std::min(width, bits);
+                if (binary->getOpcode() == BO_Shr) {
+                    uint64_t shift = right.Val.getInt().getZExtValue();
+                    unsigned left = value_bits(binary->getLHS());
+                    return left > shift ? left - static_cast<unsigned>(shift) : 0U;
+                }
+            }
+            if (binary->getOpcode() == BO_And) return std::min(value_bits(binary->getLHS()), value_bits(binary->getRHS()));
+        }
+        return width;
+    }
+    bool wrapping_operation(const Expr *expr, const std::set<const ValueDecl *> &compared) {
+        const auto *binary = dyn_cast<BinaryOperator>(expr->IgnoreParenImpCasts());
+        if (binary == nullptr || binary->getType().isNull() || !binary->getType()->isUnsignedIntegerType()) return false;
+        if (binary->isValueDependent()) return false;
+        Expr::EvalResult whole;
+        if (binary->EvaluateAsInt(whole, context_)) return false;    // constant: a compiler warning
+        unsigned width = static_cast<unsigned>(context_.getTypeSize(binary->getType()));
+        BinaryOperatorKind code = binary->getOpcode();
+        if (code == BO_Mul) {
+            if (value_bits(binary->getLHS()) + value_bits(binary->getRHS()) <= width) return false;
+        } else if (code == BO_Shl) {
+            Expr::EvalResult shift;
+            if (binary->getRHS()->isValueDependent() || !binary->getRHS()->EvaluateAsInt(shift, context_)) return false;
+            if (value_bits(binary->getLHS()) + shift.Val.getInt().getZExtValue() <= width) return false;
+        } else {
+            return false;
+        }
+        std::vector<const Stmt *> inner{binary};
+        while (!inner.empty()) {
+            const Stmt *here = inner.back();
+            inner.pop_back();
+            if (here == nullptr) continue;
+            if (const auto *ref = dyn_cast<DeclRefExpr>(here)) {
+                if (compared.count(ref->getDecl()) > 0) return false;
+            }
+            if (const auto *member = dyn_cast<MemberExpr>(here)) {
+                if (compared.count(member->getMemberDecl()) > 0) return false;
+            }
+            for (const Stmt *child : here->children()) inner.push_back(child);
+        }
+        return true;
+    }
+    void note_batch114_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation()) || fn->getIdentifier() == nullptr) return;
+        std::string lower = fn->getName().lower();
+        for (const char *word : {"hash", "crc", "checksum", "rand", "digest", "fnv", "murmur"}) {
+            if (lower.find(word) != std::string::npos) return;
+        }
+        std::vector<const Expr *> uses;
+        std::set<const ValueDecl *> compared;
+        auto note_objects = [&](const Expr *expr) {
+            std::vector<const Stmt *> inner{expr};
+            while (!inner.empty()) {
+                const Stmt *here = inner.back();
+                inner.pop_back();
+                if (here == nullptr) continue;
+                if (const auto *ref = dyn_cast<DeclRefExpr>(here)) compared.insert(ref->getDecl());
+                if (const auto *member = dyn_cast<MemberExpr>(here)) compared.insert(member->getMemberDecl());
+                for (const Stmt *child : here->children()) inner.push_back(child);
+            }
+        };
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+                if (binary->isComparisonOp()) {
+                    note_objects(binary->getLHS());
+                    note_objects(binary->getRHS());
+                }
+            }
+            if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+                std::vector<unsigned> sizes;
+                if (library_callee(call, {"malloc"}) != nullptr) sizes = {0};
+                else if (library_callee(call, {"calloc"}) != nullptr) sizes = {0, 1};
+                else if (library_callee(call, {"realloc", "aligned_alloc"}) != nullptr) sizes = {1};
+                else if (library_callee(call, {"memcpy", "memmove", "memset", "memcmp", "strncpy", "strncat", "strncmp", "read", "write"}) != nullptr) sizes = {2};
+                else if (library_callee(call, {"fread", "fwrite"}) != nullptr) sizes = {1, 2};
+                else if (library_callee(call, {"snprintf", "vsnprintf", "fgets"}) != nullptr) sizes = {1};
+                for (unsigned index : sizes) {
+                    if (index < call->getNumArgs()) uses.push_back(call->getArg(index));
+                }
+                // project functions with min/max/clamp in the name bound their arguments
+                const FunctionDecl *callee = call->getDirectCallee();
+                std::string name = callee != nullptr && callee->getIdentifier() != nullptr ? callee->getName().lower() : std::string();
+                if (name.find("min") != std::string::npos || name.find("max") != std::string::npos || name.find("clamp") != std::string::npos) {
+                    for (const Expr *arg : call->arguments()) note_objects(arg);
+                }
+            }
+            if (const auto *index = dyn_cast<ArraySubscriptExpr>(stmt)) {
+                // an index into an array of known size: out of bounds is OC-0401's matter
+                if (!index->getBase()->IgnoreParenImpCasts()->getType()->isConstantArrayType()) uses.push_back(index->getIdx());
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        for (const Expr *use : uses) {
+            if (!wrapping_operation(use, compared)) continue;
+            const Expr *operation = use->IgnoreParenImpCasts();
+            if (operation->getExprLoc().isMacroID()) continue;
+            SourceLocation place = sm_.getExpansionLoc(operation->getBeginLoc());
+            if (place.isValid() && user_location(sm_, place)) add_ast_mark("unsigned_wrap", place);
         }
     }
 
