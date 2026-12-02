@@ -11,6 +11,8 @@
 - import: "src/config/options.aiml"
 - import: "src/scan/compile_db.aiml"
 - import: "src/scan/planner.aiml"
+- import: "src/scan/project_export.aiml"
+- import: "src/rules/project_rule.aiml"
 
 - groupmethods:
     group: ScanRuntime
@@ -53,8 +55,112 @@
                             - call: [<.line_metric.measure, unit, metrics]
                             - call: [<.check_rules, unit, metrics, opts, found]
                       - call: [<.count_unit]
+                      - if: { condition: { call: [<.wants_project, opts] }, then: [{ call: [<.exports.push, { call: [export_unit, unit] }] }] }
                       - set: [idx, { "+": [idx, 1] }]
+                - if: { condition: { call: [<.wants_project, opts] }, then: [{ call: [<.check_project_rules, opts, found] }] }
                 - return: found
+
+          # Phase 2 runs when a project rule is selected (all of them, or the one
+          # of --single-rule).
+          - def:
+              name: wants_project
+              args: [[opts, ScanOptions]]
+              return: bool
+              body:
+                - if: { condition: { eq: [opts.single_rule, 0] }, then: [{ return: { gt: [<.registry.project_rules.len, 0] } }] }
+                - decl: [rix, i32, 0]
+                - while:
+                    condition: { lt: [rix, <.registry.project_rules.len] }
+                    body:
+                      - decl: [rule, ref<ProjectRule>, { at: [<.registry.project_rules, rix] }]
+                      - decl: [info, RuleSpec, { call: [rule.spec] }]
+                      - if: { condition: { eq: [info.rule_id, opts.single_rule] }, then: [{ return: true }] }
+                      - set: [rix, { "+": [rix, 1] }]
+                - return: false
+
+          # Phase 2 (doc/ir.md section 8): merge the facts of all units and run the
+          # project rules once.  Only on a compilation database (-p) whose units all
+          # delivered their facts; with -k also units with compile errors.
+          - def:
+              name: check_project_rules
+              args: [[opts, ScanOptions], [found, list<Finding>]]
+              return: void
+              body:
+                - decl: [project, ProjectInformation, { call: [merge_exports, <.exports, opts.library, opts.exported] }]
+                - set: [project.complete, true]
+                - if:
+                    condition: { eq: [opts.build_dir.len, 0] }
+                    then:
+                      - set: [project.complete, false]
+                      - set: [project.problem, "no compilation database (-p)"]
+                - decl: [broken, i32, 0]
+                - decl: [failed, i32, 0]
+                - decl: [uix, i32, 0]
+                - while:
+                    condition: { lt: [uix, <.exports.len] }
+                    body:
+                      - decl: [facts, ref<UnitExport>, { at: [<.exports, uix] }]
+                      - if: { condition: { eq: [facts.complete, false] }, then: [{ set: [broken, { "+": [broken, 1] }] }] }
+                      - set: [uix, { "+": [uix, 1] }]
+                - set: [failed, <.unit_problems.len]
+                - if:
+                    condition: { "&&": [project.complete, { gt: [failed, 0] }] }
+                    then:
+                      - set: [project.complete, false]
+                      - set: [<.project_note, "project rules skipped: ${failed} unit(s) could not be scanned"]
+                - if:
+                    condition: { "&&": [project.complete, { gt: [broken, 0] }, { eq: [opts.keep_going, false] }] }
+                    then:
+                      - set: [project.complete, false]
+                      - set: [<.project_note, "project rules skipped: ${broken} unit(s) had compile errors (-k runs them anyway)"]
+                - if:
+                    condition: { "&&": [project.complete, { gt: [broken, 0] }, opts.keep_going] }
+                    then:
+                      - set: [<.project_note, "project rules ran with -k although ${broken} unit(s) had compile errors; a use in those units may be missing"]
+                - if:
+                    condition: { "&&": [project.complete, { gt: [project.main_units, 1] }] }
+                    then:
+                      - set: [<.project_note, "${project.main_units} units define main: the database holds several programs, the per-program rules (OC-0051, OC-0237, OC-0367) were skipped"]
+                - if: { condition: { eq: [project.complete, false] }, then: [{ return: null }] }
+                - decl: [floor, i32, { call: [severity_rank, opts.threshold] }]
+                - decl: [rix, i32, 0]
+                - while:
+                    condition: { lt: [rix, <.registry.project_rules.len] }
+                    body:
+                      - decl: [rule, ref<ProjectRule>, { at: [<.registry.project_rules, rix] }]
+                      - decl: [info, RuleSpec, { call: [rule.spec] }]
+                      - decl: [setting, RuleSetting]
+                      - set: [setting.enabled, info.on_by_default]
+                      - decl: [six, i32, 0]
+                      - while:
+                          condition: { lt: [six, opts.rules.len] }
+                          body:
+                            - decl: [entry, RuleSetting, { at: [opts.rules, six] }]
+                            - if: { condition: { eq: [entry.rule, info.rule_id] }, then: [{ set: [setting, entry] }] }
+                            - set: [six, { "+": [six, 1] }]
+                      - decl: [wanted, bool, setting.enabled]
+                      - if: { condition: { gt: [opts.single_rule, 0] }, then: [{ set: [wanted, { eq: [info.rule_id, opts.single_rule] }] }] }
+                      - decl: [sev, string, setting.severity]
+                      - if: { condition: { eq: [sev.len, 0] }, then: [{ set: [sev, info.severity] }] }
+                      - if:
+                          condition: { "&&": [wanted, { gte: [{ call: [severity_rank, sev] }, floor] }] }
+                          then:
+                            - decl: [hits, list<Finding>]
+                            - call: [rule.check_project, project, setting, hits]
+                            - decl: [hix, i32, 0]
+                            - while:
+                                condition: { lt: [hix, hits.len] }
+                                body:
+                                  - decl: [hit, Finding, { at: [hits, hix] }]
+                                  - set: [hit.severity, sev]
+                                  - decl: [where, string, "${hit.file_name}:${hit.line}:${hit.column}:${hit.rule_id}"]
+                                  - if:
+                                      condition: { eq: [{ call: [<.reported.has, where] }, 0] }
+                                      then:
+                                        - call: [<.reported.set, where, 1]
+                                        - call: [found.push, hit]
+                                  - set: [hix, { "+": [hix, 1] }]
+                      - set: [rix, { "+": [rix, 1] }]
 
           - def:
               name: check_rules

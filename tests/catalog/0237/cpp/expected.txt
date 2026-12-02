@@ -1,0 +1,2 @@
+bad.cpp:1:12
+bad_program.cpp:3:5

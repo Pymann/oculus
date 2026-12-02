@@ -108,6 +108,8 @@
       - enum_value
       - shape
       - pos_macro
+      - link_name
+      - type_key
 
 - enum:
     name: ClangDeclNum
@@ -176,6 +178,9 @@
       - pure_overrides_impl
       - designated_array
       - missing_base_init
+      - is_weak
+      - outside_use
+      - tentative
 
 - enum:
     name: ClangNodeText

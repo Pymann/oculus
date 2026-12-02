@@ -1,0 +1,202 @@
+# Phase 2 (doc/ir.md section 8): the facts a unit exports, and their merge into
+# the ProjectInformation the project rules read.
+
+- import: "src/ir/ir.aiml"
+- import: "src/ir/project_information.aiml"
+- import: "src/rules/rule_kit.aiml"
+
+# The declarations with external linkage the user wrote in this unit, and the
+# link names and unresolved template names it uses.
+- def:
+    name: export_unit
+    args: [[unit, IrUnit]]
+    return: UnitExport
+    body:
+      - decl: [info, RuleInformation, unit.info]
+      - decl: [facts, UnitExport]
+      - set: [facts.unit_path, unit.file_name]
+      - set: [facts.language, info.language]
+      - if: { condition: { eq: [facts.language.len, 0] }, then: [{ set: [facts.language, unit.language] }] }
+      - set: [facts.standard, info.standard]
+      - set: [facts.complete, { "&&": [{ eq: [info.problem.len, 0] }, { eq: [info.compile_errors, 0] }] }]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, info.decls.len] }
+          body:
+            - decl: [rec, ref<IrDecl>, { at: [info.decls, idx] }]
+            - if:
+                condition: { "&&": [rec.is_main, rec.is_definition] }
+                then: [{ set: [facts.defines_main, true] }]
+            - if:
+                condition: { "&&": [rec.external_linkage, { gt: [rec.link_name.len, 0] }, { call: [user_decl, rec] }] }
+                then: [{ call: [facts.decls.push, { call: [export_decl, unit, rec] }] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - decl: [seen, map<string:i32>]
+      - decl: [names, map<string:i32>]
+      - decl: [nix, i32, 0]
+      - while:
+          condition: { lt: [nix, info.nodes.len] }
+          body:
+            - decl: [node, ref<IrNode>, { at: [info.nodes, nix] }]
+            - decl: [target, string, { call: [used_link_name, info, node] }]
+            - if:
+                condition: { "&&": [{ gt: [target.len, 0] }, { eq: [{ call: [seen.has, target] }, 0] }] }
+                then:
+                  - call: [seen.set, target, 1]
+                  - call: [facts.used.push, target]
+            - decl: [unbound, bool, { eq: [{ call: [regex.search, "^Unresolved(Lookup|Member)Expr$", node.kind] }, 0] }]
+            - if:
+                condition: { "&&": [unbound, { gt: [node.detail.len, 0] }, { eq: [{ call: [names.has, node.detail] }, 0] }] }
+                then:
+                  - call: [names.set, node.detail, 1]
+                  - call: [facts.unresolved.push, node.detail]
+            - set: [nix, { "+": [nix, 1] }]
+      - return: facts
+
+# The link name a node refers to ("" for none, and for a function referring to
+# itself: recursion is no use from outside).
+- def:
+    name: used_link_name
+    args: [[info, RuleInformation], [node, ref<IrNode>]]
+    return: string
+    body:
+      - if: { condition: { eq: [{ call: [info_has_decl, info, node.ref_uid] }, false] }, then: [{ return: "" }] }
+      - decl: [target, ref<IrDecl>, { at: [info.decls, node.ref_uid] }]
+      - if: { condition: { "||": [{ eq: [target.external_linkage, false] }, { eq: [target.link_name.len, 0] }] }, then: [{ return: "" }] }
+      - if:
+          condition: { call: [info_has_decl, info, node.function_uid] }
+          then:
+            - decl: [owner, ref<IrDecl>, { at: [info.decls, node.function_uid] }]
+            - if: { condition: { eq: [owner.link_name, target.link_name] }, then: [{ return: "" }] }
+      - return: target.link_name
+
+- def:
+    name: export_decl
+    args: [[unit, IrUnit], [rec, ref<IrDecl>]]
+    return: ExportDecl
+    body:
+      - decl: [out, ExportDecl]
+      - set: [out.link_name, rec.link_name]
+      - set: [out.name, rec.name]
+      - set: [out.kind, "function"]
+      - if: { condition: { eq: [{ call: [regex.search, "^Var$", rec.kind] }, 0] }, then: [{ set: [out.kind, "object"] }] }
+      - set: [out.file_path, { call: [finding_file, unit, rec.pos.expansion.file_uid] }]
+      - set: [out.line, rec.pos.expansion.line]
+      - set: [out.column, rec.pos.expansion.column]
+      - set: [out.name_line, rec.name_pos.line]
+      - set: [out.name_column, rec.name_pos.column]
+      - if:
+          condition: { neq: [rec.name_pos.file_uid, rec.pos.expansion.file_uid] }
+          then:
+            - set: [out.name_line, rec.pos.expansion.line]
+            - set: [out.name_column, rec.pos.expansion.column]
+      - set: [out.in_header, { call: [in_header, unit.info, rec.pos.expansion] }]
+      - set: [out.storage, rec.storage]
+      - set: [out.is_definition, rec.is_definition]
+      - set: [out.strong, { "&&": [rec.odr_definition, { eq: [rec.is_weak, false] }] }]
+      - set: [out.tentative, rec.tentative]
+      - set: [out.is_weak, rec.is_weak]
+      - set: [out.outside_use, rec.outside_use]
+      - set: [out.is_main, rec.is_main]
+      - set: [out.from_macro, rec.pos.from_macro]
+      - set: [out.type_key, rec.type_key]
+      - set: [out.system_name, { gte: [{ call: [regex.search, "redeclares_system", rec.shape] }, 0] }]
+      - decl: [member, bool, { eq: [{ call: [regex.search, "^CXX", rec.kind] }, 0] }]
+      - if:
+          condition: { call: [info_has_decl, unit.info, rec.parent_uid] }
+          then:
+            - decl: [parent, ref<IrDecl>, { at: [unit.info.decls, rec.parent_uid] }]
+            - if: { condition: { gt: [parent.tag.len, 0] }, then: [{ set: [member, true] }] }
+      - set: [out.is_member, member]
+      - return: out
+
+# The merge.  Each source position is one declaration, however many units include
+# it; entities are created in scan order.
+- def:
+    name: merge_exports
+    args: [[exports, list<UnitExport>], [library, bool], [exported, list<string>]]
+    return: ProjectInformation
+    body:
+      - decl: [project, ProjectInformation]
+      - set: [project.unit_count, exports.len]
+      - set: [project.library, library]
+      - decl: [positions, map<string:i32>]
+      - decl: [by_link, map<string:i32>]
+      - decl: [use_count, map<string:i32>]
+      - decl: [use_unit, map<string:i32>]
+      - decl: [unbound, map<string:i32>]
+      - decl: [uix, i32, 0]
+      - while:
+          condition: { lt: [uix, exports.len] }
+          body:
+            - decl: [facts, ref<UnitExport>, { at: [exports, uix] }]
+            - call: [project.unit_paths.push, facts.unit_path]
+            - if: { condition: facts.defines_main, then: [{ set: [project.main_units, { "+": [project.main_units, 1] }] }] }
+            - decl: [year, i32, { call: [standard_year, facts.standard] }]
+            - if:
+                condition: { "&&": [{ eq: [{ call: [regex.search, "^(c\\+\\+|cpp|cxx)$", facts.language] }, 0] }, { gt: [year, 0] }, { "||": [{ eq: [project.cxx_year, 0] }, { lt: [year, project.cxx_year] }] }] }
+                then: [{ set: [project.cxx_year, year] }]
+            - decl: [dix, i32, 0]
+            - while:
+                condition: { lt: [dix, facts.decls.len] }
+                body:
+                  - decl: [one, ref<ExportDecl>, { at: [facts.decls, dix] }]
+                  - decl: [where, string, "${one.file_path}:${one.line}:${one.column}:${one.link_name}"]
+                  - if:
+                      condition: { eq: [{ call: [positions.has, where] }, 0] }
+                      then:
+                        - decl: [duid, i32, project.decls.len]
+                        - call: [positions.set, where, duid]
+                        - call: [project.decls.push, one]
+                        - decl: [stored, ref<ExportDecl>, { at: [project.decls, duid] }]
+                        - set: [stored.unit_index, uix]
+                        - decl: [eix, i32, { call: [by_link.get, one.link_name, -1] }]
+                        - if:
+                            condition: { lt: [eix, 0] }
+                            then:
+                              - decl: [fresh, ProjectEntity]
+                              - set: [fresh.link_name, one.link_name]
+                              - set: [fresh.name, one.name]
+                              - set: [fresh.kind, one.kind]
+                              - set: [eix, project.entities.len]
+                              - call: [by_link.set, one.link_name, eix]
+                              - call: [project.entities.push, fresh]
+                        - decl: [ent, ref<ProjectEntity>, { at: [project.entities, eix] }]
+                        - call: [ent.decls.push, duid]
+                        - if: { condition: one.is_definition, then: [{ call: [ent.definitions.push, duid] }] }
+                        - if: { condition: one.in_header, then: [{ set: [ent.in_header, true] }] }
+                        - if: { condition: one.is_weak, then: [{ set: [ent.is_weak, true] }] }
+                        - if: { condition: one.is_member, then: [{ set: [ent.is_member, true] }] }
+                        - if: { condition: one.is_main, then: [{ set: [ent.is_main, true] }] }
+                        - if: { condition: one.outside_use, then: [{ set: [ent.outside_uses, true] }] }
+                  - set: [dix, { "+": [dix, 1] }]
+            - decl: [kix, i32, 0]
+            - while:
+                condition: { lt: [kix, facts.used.len] }
+                body:
+                  - decl: [link, string, { at: [facts.used, kix] }]
+                  - call: [use_count.set, link, { "+": [{ call: [use_count.get, link, 0] }, 1] }]
+                  - call: [use_unit.set, link, uix]
+                  - set: [kix, { "+": [kix, 1] }]
+            - decl: [nix, i32, 0]
+            - while:
+                condition: { lt: [nix, facts.unresolved.len] }
+                body:
+                  - call: [unbound.set, { at: [facts.unresolved, nix] }, 1]
+                  - set: [nix, { "+": [nix, 1] }]
+            - set: [uix, { "+": [uix, 1] }]
+      - decl: [eix, i32, 0]
+      - while:
+          condition: { lt: [eix, project.entities.len] }
+          body:
+            - decl: [ent, ref<ProjectEntity>, { at: [project.entities, eix] }]
+            - set: [ent.using_units, { call: [use_count.get, ent.link_name, 0] }]
+            - if: { condition: { eq: [ent.using_units, 1] }, then: [{ set: [ent.user_unit, { call: [use_unit.get, ent.link_name, -1] }] }] }
+            - set: [ent.unresolved_use, { gt: [{ call: [unbound.get, ent.name, 0] }, 0] }]
+            - set: [ent.outside_definition, { eq: [ent.definitions.len, 0] }]
+            - if: { condition: { "&&": [library, ent.in_header] }, then: [{ set: [ent.outside_uses, true] }] }
+            - if:
+                condition: { "||": [{ call: [exported.contains, ent.name] }, { call: [exported.contains, ent.link_name] }] }
+                then: [{ set: [ent.outside_uses, true] }]
+            - set: [eix, { "+": [eix, 1] }]
+      - return: project

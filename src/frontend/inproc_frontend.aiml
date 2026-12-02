@@ -199,6 +199,11 @@
       - set: [rec.pos.macro, { call: [oc_decl_text, unit, index, ClangDeclText.pos_macro] }]
       - set: [rec.designated_array, { call: [decl_flag, unit, index, ClangDeclNum.designated_array] }]
       - set: [rec.missing_base_init, { call: [decl_flag, unit, index, ClangDeclNum.missing_base_init] }]
+      - set: [rec.link_name, { call: [oc_decl_text, unit, index, ClangDeclText.link_name] }]
+      - set: [rec.type_key, { call: [oc_decl_text, unit, index, ClangDeclText.type_key] }]
+      - set: [rec.is_weak, { call: [decl_flag, unit, index, ClangDeclNum.is_weak] }]
+      - set: [rec.outside_use, { call: [decl_flag, unit, index, ClangDeclNum.outside_use] }]
+      - set: [rec.tentative, { call: [decl_flag, unit, index, ClangDeclNum.tentative] }]
       - set: [rec.default_arg_pos, { call: [shim_pos, unit, index, ClangPosWhich.default_arg_pos] }]
       - return: rec
 

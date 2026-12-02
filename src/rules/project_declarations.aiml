@@ -1,0 +1,170 @@
+# Phase 2 declaration rules (catalogue in Pymann/coding-rules), read from the
+# merged ProjectInformation (doc/ir.md section 8):
+#   OC-0050 single_external_declaration: an external entity is declared (not
+#     defined) in one file only, a header.
+#   OC-0051 one_definition: one definition per external entity in the program.
+#   OC-0052 internal_if_single_unit: an external entity only one unit refers to,
+#     the unit that defines it, should be static.
+# All three run only on a complete project (every unit of the compilation database
+# scanned without errors, or -k).
+
+- import: "src/ir/project_information.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/project_rule.aiml"
+
+# OC-0050.  The declarations that are no definitions, by file.  The entity's home
+# is its first header with such a declaration (else the first file); the first
+# such declaration of every other file is reported.  Members (declared in their
+# class), `main`, declarations made by a macro and redeclarations of system
+# functions are left out.
+- class:
+    name: SingleExternalDeclarationRule
+    implements: [ProjectRule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 50, "safety.c90-.6.3.single_external_declaration", "An external object or function is declared in one header only", "error", "c,c++"] }
+      - def:
+          name: check_project
+          args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - if: { condition: { eq: [project.complete, false] }, then: [{ return: null }] }
+            - decl: [eix, i32, 0]
+            - while:
+                condition: { lt: [eix, project.entities.len] }
+                body:
+                  - decl: [ent, ref<ProjectEntity>, { at: [project.entities, eix] }]
+                  - if:
+                      condition: { "&&": [{ eq: [ent.is_member, false] }, { eq: [ent.is_main, false] }, { gte: [ent.decls.len, 2] }] }
+                      then:
+                        - decl: [files, list<string>]
+                        - decl: [firsts, list<i32>]
+                        - decl: [home, i32, -1]
+                        - decl: [six, i32, 0]
+                        - while:
+                            condition: { lt: [six, ent.decls.len] }
+                            body:
+                              - decl: [duid, i32, { at: [ent.decls, six] }]
+                              - decl: [one, ref<ExportDecl>, { at: [project.decls, duid] }]
+                              - decl: [plain, bool, { "&&": [{ eq: [one.is_definition, false] }, { eq: [one.from_macro, false] }, { eq: [one.system_name, false] }] }]
+                              - if:
+                                  condition: { "&&": [plain, { eq: [{ call: [files.contains, one.file_path] }, false] }] }
+                                  then:
+                                    - call: [files.push, one.file_path]
+                                    - call: [firsts.push, duid]
+                                    - if: { condition: { "&&": [one.in_header, { lt: [home, 0] }] }, then: [{ set: [home, duid] }] }
+                              - set: [six, { "+": [six, 1] }]
+                        - if: { condition: { "&&": [{ lt: [home, 0] }, { gt: [firsts.len, 0] }] }, then: [{ set: [home, { at: [firsts, 0] }] }] }
+                        - if:
+                            condition: { gte: [firsts.len, 2] }
+                            then:
+                              - decl: [base, ref<ExportDecl>, { at: [project.decls, home] }]
+                              - decl: [fix, i32, 0]
+                              - while:
+                                  condition: { lt: [fix, firsts.len] }
+                                  body:
+                                    - decl: [other, i32, { at: [firsts, fix] }]
+                                    - if:
+                                        condition: { neq: [other, home] }
+                                        then:
+                                          - call: [out.push, { call: [project_finding, project, other, false, 50, "'${ent.name}' is also declared in ${base.file_path}:${base.line}; declare an external entity in one header and include it"] }]
+                                    - set: [fix, { "+": [fix, 1] }]
+                  - set: [eix, { "+": [eix, 1] }]
+
+# OC-0051.  Strong definitions (not inline, templated or weak) and C tentative
+# definitions, by unit: a second unit with one is a second definition.  A
+# definition in a header that several units include is one source position and
+# counts once (OC-0245 reports that header).  Entities with a weak definition are
+# left out (the linker takes the strong one), and so are databases with several
+# programs (more than one `main`).
+- class:
+    name: OneDefinitionRule
+    implements: [ProjectRule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 51, "safety.c90-.6.3.one_definition", "An external object or function has exactly one definition", "error", "c,c++"] }
+      - def:
+          name: check_project
+          args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - if: { condition: { "||": [{ eq: [project.complete, false] }, { gt: [project.main_units, 1] }] }, then: [{ return: null }] }
+            - decl: [eix, i32, 0]
+            - while:
+                condition: { lt: [eix, project.entities.len] }
+                body:
+                  - decl: [ent, ref<ProjectEntity>, { at: [project.entities, eix] }]
+                  - if:
+                      condition: { "&&": [{ eq: [ent.is_weak, false] }, { gte: [ent.definitions.len, 2] }] }
+                      then:
+                        - decl: [units, list<i32>]
+                        - decl: [first, i32, -1]
+                        - decl: [six, i32, 0]
+                        - while:
+                            condition: { lt: [six, ent.definitions.len] }
+                            body:
+                              - decl: [duid, i32, { at: [ent.definitions, six] }]
+                              - decl: [one, ref<ExportDecl>, { at: [project.decls, duid] }]
+                              - if:
+                                  condition: { "&&": [{ "||": [one.strong, one.tentative] }, { eq: [{ call: [units.contains, one.unit_index] }, false] }] }
+                                  then:
+                                    - call: [units.push, one.unit_index]
+                                    - if:
+                                        condition: { lt: [first, 0] }
+                                        then: [{ set: [first, duid] }]
+                                        else:
+                                          - decl: [base, ref<ExportDecl>, { at: [project.decls, first] }]
+                                          - call: [out.push, { call: [project_finding, project, duid, true, 51, "'${ent.name}' is defined a second time; the first definition is at ${base.file_path}:${base.name_line}"] }]
+                              - set: [six, { "+": [six, 1] }]
+                  - set: [eix, { "+": [eix, 1] }]
+
+# OC-0052.  An entity with a strong definition that exactly one unit refers to,
+# the unit holding the definition: it could be static.  Left out: `main`,
+# members, weak entities, entities with callers outside the source (attributes,
+# `exported`, library API), names templates call unresolved, and entities a
+# header declares when the project is a library or has no `main`.
+- class:
+    name: InternalIfSingleUnitRule
+    implements: [ProjectRule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 52, "style.c90-.6.3.internal_if_single_unit", "An entity used in one translation unit only has internal linkage", "warn", "c,c++"] }
+      - def:
+          name: check_project
+          args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - if: { condition: { eq: [project.complete, false] }, then: [{ return: null }] }
+            - decl: [eix, i32, 0]
+            - while:
+                condition: { lt: [eix, project.entities.len] }
+                body:
+                  - decl: [ent, ref<ProjectEntity>, { at: [project.entities, eix] }]
+                  # a header declaration is interface only where callers can be
+                  # outside: a library, or a database without main
+                  - decl: [interface, bool, { "&&": [ent.in_header, { "||": [project.library, { eq: [project.main_units, 0] }] }] }]
+                  - decl: [candidate, bool, { "&&": [{ eq: [ent.using_units, 1] }, { eq: [interface, false] }, { eq: [ent.is_main, false] }, { eq: [ent.is_member, false] }, { eq: [ent.is_weak, false] }, { eq: [ent.outside_uses, false] }, { eq: [ent.unresolved_use, false] }] }]
+                  - if:
+                      condition: { "&&": [candidate, { eq: [ent.definitions.len, 1] }] }
+                      then:
+                        - decl: [duid, i32, { at: [ent.definitions, 0] }]
+                        - decl: [one, ref<ExportDecl>, { at: [project.decls, duid] }]
+                        - if:
+                            condition: { "&&": [one.strong, { eq: [one.unit_index, ent.user_unit] }, { eq: [one.from_macro, false] }, { eq: [one.system_name, false] }] }
+                            then:
+                              - call: [out.push, { call: [project_finding, project, duid, true, 52, "'${ent.name}' is used in this translation unit only; give it internal linkage (static)"] }]
+                  - set: [eix, { "+": [eix, 1] }]

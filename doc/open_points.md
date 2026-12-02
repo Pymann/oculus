@@ -739,3 +739,8 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   not use the object at all (handler interfaces of templates such as fmt's
   `on_*` and `parse`; they could be static). Remaining findings: 9 (fmt,
   gtest, imgui).
+- **Phase 2 (OC-0050, OC-0051, OC-0052, OC-0237, OC-0367)**: project rules run only
+  on a compilation database whose units all compiled (or `-k`). With more than one
+  `main` the per-program rules are skipped until `programs` can be configured.
+  Header declarations count as interface only with `library: true` or without
+  `main`. Callers in assembly (Zephyr's start code) are not seen yet.

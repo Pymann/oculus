@@ -1,0 +1,2 @@
+bad.c:1:5
+bad_tools.c:3:5

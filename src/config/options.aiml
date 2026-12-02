@@ -20,6 +20,8 @@
       - [defines, list<string>, null, { alias: "D" }]
       - [standard, string, "", { alias: "std" }]
       - [frontend, string, ""]
+      # -k: phase 2 runs although units had compile errors
+      - [keep_going, bool, false, { alias: "k" }]
       - [version, bool, false]
       - [help, bool, false]
       - [positional, list<string>]
@@ -35,6 +37,10 @@
       - [jobs, i32, 0]
       - [rules, list<RuleSetting>]
       - [fallback, FallbackFlags]
+      # phase 2: the project is a library (functions declared in its headers are
+      # called from outside), and names called from outside the source
+      - [library, bool, false]
+      - [exported, list<string>]
 
 - model:
     name: ScanOptions
@@ -50,3 +56,6 @@
       # inproc (Clang inside this process) or json (one worker process per unit)
       - [frontend, string, "inproc"]
       - [problem, string, ""]
+      - [keep_going, bool, false]
+      - [library, bool, false]
+      - [exported, list<string>]

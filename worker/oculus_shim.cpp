@@ -229,6 +229,8 @@ OC_EXPORT char *oc_decl_text(void *unit, int32_t index, int32_t field) {
     case ClangDeclText_enum_value: return fresh(decl->enum_value);
     case ClangDeclText_shape: return fresh(decl->shape);
     case ClangDeclText_pos_macro: return fresh(decl->pos.macro);
+    case ClangDeclText_link_name: return fresh(decl->link_name);
+    case ClangDeclText_type_key: return fresh(decl->type_key);
     default: return fresh("");
     }
 }
@@ -303,6 +305,9 @@ OC_EXPORT int32_t oc_decl_num(void *unit, int32_t index, int32_t field) {
     case ClangDeclNum_pure_overrides_impl: return flag(decl->pure_overrides_impl);
     case ClangDeclNum_designated_array: return flag(decl->designated_array);
     case ClangDeclNum_missing_base_init: return flag(decl->missing_base_init);
+    case ClangDeclNum_is_weak: return flag(decl->is_weak);
+    case ClangDeclNum_outside_use: return flag(decl->outside_use);
+    case ClangDeclNum_tentative: return flag(decl->tentative);
     default: return -1;
     }
 }

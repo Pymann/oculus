@@ -1,0 +1,36 @@
+# A project rule (phase 2, doc/ir.md section 8.7): checked once per scan on the
+# merged ProjectInformation, never on a unit's IR.  A rule id may have a unit part
+# (`Rule`) and a project part (`ProjectRule`).
+
+- import: "src/ir/project_information.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+
+- interface:
+    name: ProjectRule
+    methods:
+      - [spec, RuleSpec, []]
+      - [check_project, void, [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]]
+
+# A finding at a project declaration: at its name, or where it starts.
+- def:
+    name: project_finding
+    args: [[project, ProjectInformation], [duid, i32], [at_name, bool], [rule_id, i32], [message, string]]
+    return: Finding
+    body:
+      - decl: [hit, Finding]
+      - set: [hit.rule_id, rule_id]
+      - set: [hit.message, message]
+      - if:
+          condition: { "&&": [{ gte: [duid, 0] }, { lt: [duid, project.decls.len] }] }
+          then:
+            - decl: [one, ref<ExportDecl>, { at: [project.decls, duid] }]
+            - set: [hit.file_name, one.file_path]
+            - set: [hit.line, one.line]
+            - set: [hit.column, one.column]
+            - if:
+                condition: at_name
+                then:
+                  - set: [hit.line, one.name_line]
+                  - set: [hit.column, one.name_column]
+      - return: hit

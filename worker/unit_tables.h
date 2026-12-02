@@ -18,6 +18,7 @@
 #include <optional>
 
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Mangle.h"
 #include "clang/AST/ParentMapContext.h"
 #include "clang/AST/RecordLayout.h"
 #include "clang/AST/Decl.h"
@@ -253,6 +254,12 @@ struct DeclRec {
     std::string enum_value;             // enumerators: the value, decimal ("" if dependent)
     bool designated_array = false;      // variables: written `[]` size, initialised with array designators
     bool missing_base_init = false;     // user-provided constructors: a non-empty base not in the init list
+    // phase 2 (doc/ir.md section 8): functions and variables with external linkage
+    std::string link_name;      // the name the linker sees (C: the name or asm label, C++: mangled)
+    std::string type_key;       // the canonical type, written out
+    bool is_weak = false;       // weak, weakref, weak_import or alias
+    bool outside_use = false;   // used, constructor, destructor, section, dllexport, retain
+    bool tentative = false;     // a C tentative definition (`int x;` at file scope)
     // float_loop_counter (a floating variable declared in a for header and used as
     // its counter), exposed_data (a public or protected field of a non-trivial
     // class), vexing_function (a block-scope function declaration written `T f();`),
@@ -799,6 +806,7 @@ public:
             rec.group_uid = known->second;
         }
         rec.odr_definition = odr_definition(decl);
+        if (rec.external_linkage || rec.internal_linkage) fill_link_facts(decl, rec);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             rec.is_deleted = fn->isDeleted();
             rec.is_defaulted = fn->isDefaulted();
@@ -2108,6 +2116,47 @@ public:
             ++count;
         }
         rec.body_tokens = count;
+    }
+
+    // Phase 2 facts of a function or variable with external linkage (doc/ir.md
+    // section 8): the link name, the canonical type and the attributes that let
+    // code outside the scanned C and C++ source define or use it.
+    void fill_link_facts(const NamedDecl *decl, DeclRec &rec) {
+        const auto *value = dyn_cast<ValueDecl>(decl);
+        if (value == nullptr) return;
+        if (const auto *label = decl->getAttr<AsmLabelAttr>()) {
+            rec.link_name = label->getLabel().str();
+        } else if (!context_.getLangOpts().CPlusPlus) {
+            rec.link_name = decl->getNameAsString();
+        } else if (decl->isTemplated() || isa<CXXConstructorDecl>(decl) || isa<CXXDestructorDecl>(decl) ||
+                   !decl->getDeclContext()->getRedeclContext()->isFileContext() && !isa<CXXMethodDecl>(decl) &&
+                   !(isa<VarDecl>(decl) && cast<VarDecl>(decl)->isStaticDataMember())) {
+            rec.link_name = decl->getQualifiedNameAsString();
+        } else {
+            if (!mangler_) mangler_.reset(context_.createMangleContext());
+            if (mangler_->shouldMangleDeclName(decl)) {
+                std::string text;
+                llvm::raw_string_ostream stream(text);
+                mangler_->mangleName(GlobalDecl(decl), stream);
+                rec.link_name = stream.str();
+            } else {
+                rec.link_name = decl->getNameAsString();
+            }
+        }
+        QualType type = value->getType();
+        if (!type.isNull()) {
+            PrintingPolicy policy(context_.getLangOpts());
+            policy.SuppressTagKeyword = false;
+            rec.type_key = type.getCanonicalType().getAsString(policy);
+        }
+        rec.is_weak = decl->hasAttr<WeakAttr>() || decl->hasAttr<WeakRefAttr>() || decl->hasAttr<WeakImportAttr>() ||
+                      decl->hasAttr<AliasAttr>();
+        rec.outside_use = decl->hasAttr<UsedAttr>() || decl->hasAttr<RetainAttr>() || decl->hasAttr<ConstructorAttr>() ||
+                          decl->hasAttr<DestructorAttr>() || decl->hasAttr<SectionAttr>() || decl->hasAttr<DLLExportAttr>();
+        if (const auto *var = dyn_cast<VarDecl>(decl)) {
+            rec.tentative = !context_.getLangOpts().CPlusPlus &&
+                            var->isThisDeclarationADefinition() == VarDecl::TentativeDefinition;
+        }
     }
 
     // A definition that every translation unit including it would repeat: external
@@ -14716,6 +14765,10 @@ public:
         } else if (const auto *member = dyn_cast<MemberExpr>(stmt)) {
             rec.ref_uid = decl_of(member->getMemberDecl());
             rec.detail = member->isArrow() ? "->" : ".";
+        } else if (const auto *lookup = dyn_cast<OverloadExpr>(stmt)) {
+            // UnresolvedLookupExpr, UnresolvedMemberExpr: the name a template calls,
+            // resolved only at instantiation (a use for phase 2)
+            if (lookup->getName().isIdentifier()) rec.detail = lookup->getName().getAsString();
         } else if (const auto *literal = dyn_cast<IntegerLiteral>(stmt)) {
             rec.detail = llvm::toString(literal->getValue(), 10, false);
         } else if (const auto *fresh = dyn_cast<CXXNewExpr>(stmt)) {
@@ -15363,6 +15416,7 @@ private:
     }
 
     ASTContext &context_;
+    std::unique_ptr<MangleContext> mangler_;
     SourceManager &sm_;
     std::map<FileID, int> file_ids_;
     std::map<const Type *, int> type_ids_;

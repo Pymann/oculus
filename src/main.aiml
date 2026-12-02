@@ -16,7 +16,7 @@
     args: []
     return: string
     body:
-      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings, 2 error\n"
+      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\n              [-k|--keep-going]   (project rules also when units had compile errors)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings, 2 error\n"
 
 # The translation units of this scan: the compilation database, else the paths.
 - def:
@@ -80,6 +80,9 @@
           then:
             - decl: [dropped, string, { call: [runtime.scanner.dropped_flags.join, " "] }]
             - call: [io.write, io.stderr, "oculus: note: compiler flags unknown to Clang were ignored: ${dropped}\n"]
+      - if:
+          condition: { gt: [runtime.scanner.project_note.len, 0] }
+          then: [{ call: [io.write, io.stderr, "oculus: note: ${runtime.scanner.project_note}\n"] }]
       - if:
           condition: { gt: [runtime.scanner.unclean_units.len, 0] }
           then:

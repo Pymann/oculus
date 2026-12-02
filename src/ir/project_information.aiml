@@ -1,0 +1,47 @@
+# Phase 2, merged (doc/ir.md section 8.5): the project as the project rules see
+# it.  Built by `merge_exports` (src/scan/project_export.aiml) from the UnitExport
+# of every unit; immutable after that.
+
+- import: "src/ir/project_facts.aiml"
+
+# One function or variable with external linkage, by link name.  `decls` and
+# `definitions` index ProjectInformation.decls (each source position once, even
+# when several units include it), in scan order.  `using_units` counts the units
+# that refer to it, `user_unit` is the one when there is exactly one.
+# `outside_uses`: callers may exist outside the scanned source (an attribute,
+# `exported`, or library API); `outside_definition`: no unit defines it.
+- model:
+    name: ProjectEntity
+    fields:
+      - [link_name, string, ""]
+      - [name, string, ""]
+      - [kind, string, ""]
+      - [decls, list<i32>]
+      - [definitions, list<i32>]
+      - [using_units, i32, 0]
+      - [user_unit, i32, -1]
+      - [unresolved_use, bool, false]
+      - [in_header, bool, false]
+      - [is_weak, bool, false]
+      - [is_member, bool, false]
+      - [is_main, bool, false]
+      - [outside_uses, bool, false]
+      - [outside_definition, bool, false]
+
+# `complete` is true when every unit of a compilation database was scanned and
+# delivered its facts (with -k: also units with compile errors); `problem` says why
+# not.  `main_units` counts the units that define main: with more than one the
+# database holds several programs.
+- model:
+    name: ProjectInformation
+    fields:
+      - [complete, bool, false]
+      - [problem, string, ""]
+      - [unit_count, i32, 0]
+      - [main_units, i32, 0]
+      - [library, bool, false]
+      # the oldest C++ standard among the C++ units, as a year (0: no C++ unit)
+      - [cxx_year, i32, 0]
+      - [unit_paths, list<string>]
+      - [decls, list<ExportDecl>]
+      - [entities, list<ProjectEntity>]

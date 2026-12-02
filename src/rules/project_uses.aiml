@@ -1,0 +1,196 @@
+# OC-0237 no_uncalled_function and OC-0367 paired_global_delete (catalogue in
+# Pymann/coding-rules).
+#   OC-0237, unit part: a static function defined in the main file that no
+#     expression of the unit refers to (a call of itself not counted).
+#   OC-0237, project part (phase 2): a function with external linkage that no unit
+#     refers to.  Only for a complete project that is one program (exactly one
+#     `main`): a database without `main` is a library or a test harness whose
+#     callers are outside.
+#   OC-0367 (phase 2): a program that replaces the global unsized operator delete
+#     (or delete[]) without the sized one, or the other way around.
+
+- import: "src/ir/ir.aiml"
+- import: "src/ir/project_information.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/project_rule.aiml"
+
+# Unit part.  Left out: functions in headers (a static inline helper of a header
+# is unused in most units), functions a macro defines, functions marked unused
+# (maybe_unused) or kept by an attribute (used, constructor, section ...), members,
+# and names a template of the unit calls unresolved.
+- class:
+    name: UncalledStaticFunctionRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 237, "style.cpp98-.2.2.no_uncalled_function", "Every function is called or has its address taken", "warn", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - decl: [info, RuleInformation, unit.info]
+            - decl: [used, map<string:i32>]
+            - decl: [nix, i32, 0]
+            - while:
+                condition: { lt: [nix, info.nodes.len] }
+                body:
+                  - decl: [node, ref<IrNode>, { at: [info.nodes, nix] }]
+                  - if:
+                      condition: { call: [info_has_decl, info, node.ref_uid] }
+                      then:
+                        - decl: [target, ref<IrDecl>, { at: [info.decls, node.ref_uid] }]
+                        - decl: [own, bool, false]
+                        - if:
+                            condition: { call: [info_has_decl, info, node.function_uid] }
+                            then:
+                              - decl: [owner, ref<IrDecl>, { at: [info.decls, node.function_uid] }]
+                              - set: [own, { "&&": [{ gt: [owner.link_name.len, 0] }, { eq: [owner.link_name, target.link_name] }] }]
+                        # by name as well: a call of a template specialisation refers
+                        # to the specialisation, not to the template
+                        - if:
+                            condition: { "&&": [{ gt: [target.link_name.len, 0] }, { eq: [own, false] }] }
+                            then:
+                              - call: [used.set, target.link_name, 1]
+                              - call: [used.set, "name:${target.name}", 1]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^Unresolved(Lookup|Member)Expr$", node.kind] }, 0] }, { gt: [node.detail.len, 0] }] }
+                      then: [{ call: [used.set, "name:${node.detail}", 1] }]
+                  - set: [nix, { "+": [nix, 1] }]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, info.decls.len] }
+                body:
+                  - decl: [rec, ref<IrDecl>, { at: [info.decls, idx] }]
+                  - decl: [shape, bool, { "&&": [{ eq: [{ call: [regex.search, "^Function$", rec.kind] }, 0] }, rec.internal_linkage, rec.is_definition, { gt: [rec.link_name.len, 0] }] }]
+                  - if:
+                      condition: { "&&": [shape, { call: [user_decl, rec] }, { eq: [rec.pos.from_macro, false] }, { eq: [rec.maybe_unused, false] }, { eq: [rec.outside_use, false] }] }
+                      then:
+                        - decl: [main_file, bool, false]
+                        - decl: [fuid, i32, rec.pos.expansion.file_uid]
+                        - if:
+                            condition: { "&&": [{ gte: [fuid, 0] }, { lt: [fuid, info.files.len] }] }
+                            then:
+                              - decl: [file, ref<IrFile>, { at: [info.files, fuid] }]
+                              - set: [main_file, file.is_main]
+                        - decl: [called, bool, { "||": [{ gt: [{ call: [used.get, rec.link_name, 0] }, 0] }, { gt: [{ call: [used.get, "name:${rec.name}", 0] }, 0] }] }]
+                        - if:
+                            condition: { "&&": [main_file, { eq: [called, false] }] }
+                            then:
+                              - call: [out.push, { call: [pos_finding, unit, rec.name_pos, 237, "the static function '${rec.name}' is never called and its address is never taken"] }]
+                  - set: [idx, { "+": [idx, 1] }]
+
+# Project part.  Left out besides the unit part's cases: `main`, weak functions,
+# members (virtual overriders, special members and operators are called
+# implicitly), operators, functions with callers outside the source (attributes,
+# `exported`, library API with `library: true`).
+- class:
+    name: UncalledExternalFunctionRule
+    implements: [ProjectRule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 237, "style.cpp98-.2.2.no_uncalled_function", "Every function is called or has its address taken", "warn", "c,c++"] }
+      - def:
+          name: check_project
+          args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - if: { condition: { "||": [{ eq: [project.complete, false] }, { neq: [project.main_units, 1] }] }, then: [{ return: null }] }
+            - decl: [eix, i32, 0]
+            - while:
+                condition: { lt: [eix, project.entities.len] }
+                body:
+                  - decl: [ent, ref<ProjectEntity>, { at: [project.entities, eix] }]
+                  - decl: [candidate, bool, { "&&": [{ eq: [ent.kind, "function"] }, { eq: [ent.using_units, 0] }, { eq: [ent.is_main, false] }, { eq: [ent.is_member, false] }, { eq: [ent.is_weak, false] }, { eq: [ent.outside_uses, false] }, { eq: [ent.unresolved_use, false] }] }]
+                  - if: { condition: { call: [ent.name.starts_with, "operator"] }, then: [{ set: [candidate, false] }] }
+                  - if:
+                      condition: { "&&": [candidate, { eq: [ent.definitions.len, 1] }] }
+                      then:
+                        - decl: [duid, i32, { at: [ent.definitions, 0] }]
+                        - decl: [one, ref<ExportDecl>, { at: [project.decls, duid] }]
+                        - if:
+                            condition: { "&&": [one.strong, { eq: [one.from_macro, false] }, { eq: [one.system_name, false] }] }
+                            then:
+                              - call: [out.push, { call: [project_finding, project, duid, true, 237, "the function '${ent.name}' is never called and its address is never taken in the program"] }]
+                  - set: [eix, { "+": [eix, 1] }]
+
+# OC-0367.  The global replacements by parameter list: (void *) against
+# (void *, size_t), for delete and delete[], plain and with std::align_val_t.
+# Only for C++14 and newer (the sized form exists from C++14 on) and one program.
+- class:
+    name: PairedGlobalDeleteRule
+    implements: [ProjectRule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 367, "safety.cpp14-.14.1.paired_global_delete", "A replaced global operator delete comes with its sized form", "error", "c++"] }
+      - def:
+          name: check_project
+          args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - if: { condition: { "||": [{ eq: [project.complete, false] }, { gt: [project.main_units, 1] }, { lt: [project.cxx_year, 2014] }] }, then: [{ return: null }] }
+            # form key -> the first definition (decl uid)
+            - decl: [found, map<string:i32>]
+            - decl: [eix, i32, 0]
+            - while:
+                condition: { lt: [eix, project.entities.len] }
+                body:
+                  - decl: [ent, ref<ProjectEntity>, { at: [project.entities, eix] }]
+                  - decl: [global, bool, { "&&": [{ eq: [ent.is_member, false] }, { gt: [ent.definitions.len, 0] }, { eq: [{ call: [regex.search, "^operator delete(\\[\\])?$", ent.name] }, 0] }] }]
+                  - if:
+                      condition: global
+                      then:
+                        - decl: [duid, i32, { at: [ent.definitions, 0] }]
+                        - decl: [one, ref<ExportDecl>, { at: [project.decls, duid] }]
+                        - decl: [form, string, { call: [delete_form, ent.name, one.type_key] }]
+                        - if: { condition: { gt: [form.len, 0] }, then: [{ call: [found.set, form, duid] }] }
+                  - set: [eix, { "+": [eix, 1] }]
+            - decl: [forms, list<string>, { call: [found.keys] }]
+            - decl: [fix, i32, 0]
+            - while:
+                condition: { lt: [fix, forms.len] }
+                body:
+                  - decl: [form, string, { at: [forms, fix] }]
+                  - decl: [sized, bool, { call: [form.ends_with, "|sized"] }]
+                  - decl: [stem, string, { call: [form.substr, 0, { call: [form.index_of, "|"] }] }]
+                  - decl: [partner, string, "${stem}|sized"]
+                  - if: { condition: sized, then: [{ set: [partner, "${stem}|unsized"] }] }
+                  - if:
+                      condition: { eq: [{ call: [found.has, partner] }, 0] }
+                      then:
+                        - decl: [missing, string, "the sized form"]
+                        - if: { condition: sized, then: [{ set: [missing, "the unsized form"] }] }
+                        - call: [out.push, { call: [project_finding, project, { call: [found.get, form, -1] }, true, 367, "the program replaces this global operator delete but not ${missing}; replace both or neither"] }]
+                  - set: [fix, { "+": [fix, 1] }]
+
+# "delete|unsized", "delete[]|sized", "delete aligned|unsized" ...; "" for the
+# other forms (nothrow, destroying delete, placement).
+- def:
+    name: delete_form
+    args: [[name, string], [type_key, string]]
+    return: string
+    body:
+      - decl: [stem, string, "delete"]
+      - if: { condition: { call: [name.ends_with, "[]"] }, then: [{ set: [stem, "delete[]"] }] }
+      - decl: [open, i32, { call: [type_key.index_of, "("] }]
+      - decl: [close, i32, { call: [type_key.index_of, ")"] }]
+      - if: { condition: { "||": [{ lt: [open, 0] }, { lt: [close, open] }] }, then: [{ return: "" }] }
+      - decl: [params, string, { call: [type_key.substr, { "+": [open, 1] }, { "-": [close, { "+": [open, 1] }] }] }]
+      - decl: [shapes, map<string:string>, { "void *": "|unsized", "void *, unsigned long": "|sized", "void *, unsigned int": "|sized", "void *, unsigned long long": "|sized", "void *, enum std::align_val_t": " aligned|unsized", "void *, std::align_val_t": " aligned|unsized", "void *, unsigned long, enum std::align_val_t": " aligned|sized", "void *, unsigned long, std::align_val_t": " aligned|sized" }]
+      - decl: [tail, string, { call: [shapes.get, params, ""] }]
+      - if: { condition: { eq: [tail.len, 0] }, then: [{ return: "" }] }
+      - return: "${stem}${tail}"

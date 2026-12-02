@@ -2,6 +2,8 @@
 # src/scan/scan_methods.aiml because it needs the group's wiring (registry,
 # frontend, metrics); this base class only keeps the counters.
 
+- import: "src/ir/project_facts.aiml"
+
 - class:
     name: Scanner
     members:
@@ -14,6 +16,9 @@
       # file:line:col:rule of every finding so far: a header included by several
       # units is reported once
       - [reported, map<string:i32>, null, { access: public }]
+      # phase 2: the facts of every unit, and why the project rules did not run
+      - [exports, list<UnitExport>, null, { access: public }]
+      - [project_note, string, "", { access: public }]
     methods:
       - def:
           name: count_unit

@@ -1,0 +1,2 @@
+bad_second.c:1:5
+bad_tentative_second.c:1:5

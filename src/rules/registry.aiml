@@ -1,6 +1,9 @@
 # All rules Oculus knows, and which of them a scan runs.
 
 - import: "src/rules/rule.aiml"
+- import: "src/rules/project_rule.aiml"
+- import: "src/rules/project_declarations.aiml"
+- import: "src/rules/project_uses.aiml"
 - import: "src/rules/file_length.aiml"
 - import: "src/rules/bitfield_type.aiml"
 - import: "src/rules/unions.aiml"
@@ -176,6 +179,7 @@
     name: RuleRegistry
     members:
       - [rules, list<ptr<Rule>>, null, { access: public }]
+      - [project_rules, list<ptr<ProjectRule>>, null, { access: public }]
     methods:
       - def:
           name: register_builtin
@@ -1038,6 +1042,25 @@
             - call: [<.rules.push, r0407]
             - decl: [r0411, ptr<Rule>, { new: ConditionSignalLivenessRule }]
             - call: [<.rules.push, r0411]
+            - decl: [r0237, ptr<Rule>, { new: UncalledStaticFunctionRule }]
+            - call: [<.rules.push, r0237]
+            - call: [<.register_project]
+      # The project rules (phase 2, doc/ir.md section 8).
+      - def:
+          name: register_project
+          args: []
+          return: void
+          body:
+            - decl: [p0050, ptr<ProjectRule>, { new: SingleExternalDeclarationRule }]
+            - call: [<.project_rules.push, p0050]
+            - decl: [p0051, ptr<ProjectRule>, { new: OneDefinitionRule }]
+            - call: [<.project_rules.push, p0051]
+            - decl: [p0052, ptr<ProjectRule>, { new: InternalIfSingleUnitRule }]
+            - call: [<.project_rules.push, p0052]
+            - decl: [p0237, ptr<ProjectRule>, { new: UncalledExternalFunctionRule }]
+            - call: [<.project_rules.push, p0237]
+            - decl: [p0367, ptr<ProjectRule>, { new: PairedGlobalDeleteRule }]
+            - call: [<.project_rules.push, p0367]
       - def:
           name: rule_count
           args: []
