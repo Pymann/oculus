@@ -12063,7 +12063,12 @@ public:
                 inside = true;
                 continue;
             }
-            if (inside && (!field->isBitField() || field->isZeroLengthBitField(field->getASTContext()))) return false;
+#if CLANG_VERSION_MAJOR >= 20
+            bool zero_width = field->isBitField() && field->isZeroLengthBitField();
+#else
+            bool zero_width = field->isBitField() && field->isZeroLengthBitField(field->getASTContext());
+#endif
+            if (inside && (!field->isBitField() || zero_width)) return false;
         }
         return false;
     }
