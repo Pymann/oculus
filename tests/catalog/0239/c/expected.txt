@@ -1,0 +1,2 @@
+bad.c:5:18
+bad_descriptor.c:8:18

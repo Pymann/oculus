@@ -1169,6 +1169,8 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   Batch 112 mark: `shared_after_fork` (a local descriptor or stream opened
   before `pid = fork()` that the child branch of a test of pid and the parent
   side both use for I/O before closing it, at the child's use, OC-0461).
+  Batch 113 mark: `untested_error` (a failure-reporting library call whose
+  result is stored in a local that is never tested or handed on, OC-0239).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).

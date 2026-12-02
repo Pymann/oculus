@@ -892,6 +892,7 @@ public:
         note_batch108_function(dyn_cast<FunctionDecl>(decl));
         note_batch111_function(dyn_cast<FunctionDecl>(decl));
         note_batch112_function(dyn_cast<FunctionDecl>(decl));
+        note_batch113_function(dyn_cast<FunctionDecl>(decl));
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -11395,6 +11396,100 @@ public:
                     if (place.isValid() && user_location(sm_, place)) add_ast_mark("shared_after_fork", place);
                 }
             }
+        }
+    }
+
+    // OC-0239: the result of a library call that reports failure in its value
+    // (fopen, malloc, open, socket ...) stored in a local that the function
+    // never tests: no comparison, no `!`, no condition, and the local is not
+    // returned, copied, stored or given to a project function (mark
+    // untested_error at the call).
+    static bool error_result_call(const Expr *expr) {
+        const auto *call = dyn_cast_or_null<CallExpr>(expr != nullptr ? expr->IgnoreParenCasts() : nullptr);
+        return library_callee(call, {"fopen", "fopen64", "freopen", "tmpfile", "fdopen", "popen", "opendir", "fdopendir", "malloc", "calloc",
+                                     "realloc", "aligned_alloc", "strdup", "strndup", "open", "open64", "openat", "creat", "socket", "accept",
+                                     "accept4", "dup", "dup2", "mkstemp", "fork"}) != nullptr;
+    }
+    // whether some use of `var` tests it or hands it on
+    bool tested_or_handed(const VarDecl *var, const FunctionDecl *fn) {
+        std::vector<const Stmt *> scan{fn->getBody()};
+        while (!scan.empty()) {
+            const Stmt *stmt = scan.back();
+            scan.pop_back();
+            if (stmt == nullptr) continue;
+            for (const Stmt *child : stmt->children()) scan.push_back(child);
+            const auto *ref = dyn_cast<DeclRefExpr>(stmt);
+            if (ref == nullptr || ref->getDecl() != var) continue;
+            if (ref->refersToEnclosingVariableOrCapture()) return true;
+            const Stmt *below = ref;
+            const Stmt *user = plain_parent(ref);
+            while (user != nullptr && isa<CStyleCastExpr>(user)) {
+                below = user;
+                user = plain_parent(user);
+            }
+            if (user == nullptr) return true;
+            if (const auto *binary = dyn_cast<BinaryOperator>(user)) {
+                if (binary->getOpcode() == BO_Assign && binary->getLHS()->IgnoreParenImpCasts() == ref) continue;
+                if (binary->isAdditiveOp() || binary->isMultiplicativeOp()) continue;
+                return true;    // comparisons, logic, copies, compound assignments
+            }
+            if (const auto *unary = dyn_cast<UnaryOperator>(user)) {
+                if (unary->getOpcode() == UO_Deref) continue;
+                return true;
+            }
+            if (const auto *index = dyn_cast<ArraySubscriptExpr>(user)) {
+                if (index->getBase()->IgnoreParenImpCasts() == ref) continue;
+                return true;
+            }
+            if (const auto *member = dyn_cast<MemberExpr>(user)) {
+                if (member->isArrow()) continue;
+                return true;
+            }
+            if (isa<UnaryExprOrTypeTraitExpr>(user)) continue;
+            if (const auto *call = dyn_cast<CallExpr>(user)) {
+                const FunctionDecl *callee = call->getDirectCallee();
+                if (callee == nullptr || !sm_.isInSystemHeader(sm_.getSpellingLoc(callee->getLocation()))) return true;
+                (void)below;
+                continue;
+            }
+            return true;    // conditions, returns, initialisers of other objects ...
+        }
+        return false;
+    }
+    void note_batch113_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        std::vector<std::pair<const VarDecl *, const Expr *>> stored;
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (isa<GCCAsmStmt>(stmt) || isa<MSAsmStmt>(stmt)) return;
+            if (const auto *group = dyn_cast<DeclStmt>(stmt)) {
+                for (const Decl *decl : group->decls()) {
+                    const auto *var = dyn_cast<VarDecl>(decl);
+                    if (var != nullptr && var->hasLocalStorage() && !var->getType().isVolatileQualified() && error_result_call(var->getInit())) stored.push_back({var, var->getInit()->IgnoreParenCasts()});
+                }
+            } else if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+                if (binary->getOpcode() == BO_Assign && error_result_call(binary->getRHS())) {
+                    const auto *ref = dyn_cast<DeclRefExpr>(binary->getLHS()->IgnoreParenImpCasts());
+                    const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+                    // `(f = fopen(...)) == NULL`: the assignment itself is tested
+                    const Stmt *user = plain_parent(binary);
+                    bool tested_here = user != nullptr && !isa<CompoundStmt>(user) && !isa<ForStmt>(user);
+                    if (var != nullptr && var->hasLocalStorage() && !isa<ParmVarDecl>(var) && !tested_here) stored.push_back({var, binary->getRHS()->IgnoreParenCasts()});
+                }
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        std::map<const VarDecl *, bool> verdict;
+        for (const auto &item : stored) {
+            auto known = verdict.find(item.first);
+            if (known == verdict.end()) known = verdict.emplace(item.first, tested_or_handed(item.first, fn)).first;
+            if (known->second) continue;
+            SourceLocation place = sm_.getExpansionLoc(item.second->getBeginLoc());
+            if (place.isValid() && user_location(sm_, place)) add_ast_mark("untested_error", place);
         }
     }
 

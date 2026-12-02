@@ -988,6 +988,8 @@
             - call: [<.rules.push, r0465]
             - decl: [r0461, ptr<Rule>, { new: ForkSharedFileRule }]
             - call: [<.rules.push, r0461]
+            - decl: [r0239, ptr<Rule>, { new: TestErrorInformationRule }]
+            - call: [<.rules.push, r0239]
             - decl: [r0141, ptr<Rule>, { new: HeaderNameCharsRule }]
             - call: [<.rules.push, r0141]
             - decl: [r0142, ptr<Rule>, { new: IncludeFormRule }]
