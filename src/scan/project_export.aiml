@@ -30,6 +30,17 @@
             - if:
                 condition: { "&&": [rec.external_linkage, { gt: [rec.link_name.len, 0] }, { call: [user_decl, rec] }] }
                 then: [{ call: [facts.decls.push, { call: [export_decl, unit, rec] }] }]
+            - if:
+                condition: { "&&": [{ gt: [rec.template_state.len, 0] }, { call: [user_decl, rec] }] }
+                then:
+                  - decl: [shape, ExportTemplate]
+                  - set: [shape.name, rec.name]
+                  - set: [shape.file_path, { call: [finding_file, unit, rec.name_pos.file_uid] }]
+                  - set: [shape.line, rec.name_pos.line]
+                  - set: [shape.column, rec.name_pos.column]
+                  - set: [shape.in_header, { call: [in_header, info, rec.name_pos] }]
+                  - set: [shape.used, { eq: [rec.template_state, "used"] }]
+                  - call: [facts.templates.push, shape]
             - set: [idx, { "+": [idx, 1] }]
       - decl: [seen, map<string:i32>]
       - decl: [names, map<string:i32>]
@@ -44,6 +55,21 @@
                 then:
                   - call: [seen.set, target, 1]
                   - call: [facts.used.push, target]
+            - if:
+                condition: { "&&": [{ gt: [node.call_args.len, 0] }, { call: [info_has_decl, info, node.ref_uid] }] }
+                then: [{ call: [facts.calls.push, { call: [export_call, unit, node] }] }]
+            - if:
+                condition: { "&&": [{ eq: [node.kind, "CXXBaseSpecifier"] }, { call: [node.spelling.contains, "|"] }, { eq: [node.in_system_header, false] }] }
+                then:
+                  - decl: [sides, list<string>, { call: [node.spelling.split, "|"] }]
+                  - decl: [link, ExportBase]
+                  - set: [link.derived, { at: [sides, 0] }]
+                  - set: [link.base, { at: [sides, 1] }]
+                  - set: [link.is_virtual, { eq: [node.detail, "virtual"] }]
+                  - set: [link.file_path, { call: [finding_file, unit, node.pos.expansion.file_uid] }]
+                  - set: [link.line, node.pos.expansion.line]
+                  - set: [link.column, node.pos.expansion.column]
+                  - call: [facts.bases.push, link]
             - decl: [unbound, bool, { eq: [{ call: [regex.search, "^Unresolved(Lookup|Member)Expr$", node.kind] }, 0] }]
             - if:
                 condition: { "&&": [unbound, { gt: [node.detail.len, 0] }, { eq: [{ call: [names.has, node.detail] }, 0] }] }
@@ -69,6 +95,29 @@
             - decl: [owner, ref<IrDecl>, { at: [info.decls, node.function_uid] }]
             - if: { condition: { eq: [owner.link_name, target.link_name] }, then: [{ return: "" }] }
       - return: target.link_name
+
+# A call fact from IrNode.call_args ("P;line;col;type;arg|arg").
+- def:
+    name: export_call
+    args: [[unit, IrUnit], [node, ref<IrNode>]]
+    return: ExportCall
+    body:
+      - decl: [out, ExportCall]
+      - decl: [target, ref<IrDecl>, { at: [unit.info.decls, node.ref_uid] }]
+      - set: [out.link_name, target.link_name]
+      - set: [out.name, target.name]
+      - set: [out.file_path, { call: [finding_file, unit, node.pos.expansion.file_uid] }]
+      - decl: [parts, list<string>, { call: [node.call_args.split, ";"] }]
+      - if: { condition: { lt: [parts.len, 5] }, then: [{ return: out }] }
+      - set: [out.prototype, { eq: [{ at: [parts, 0] }, "P"] }]
+      - decl: [line_text, string, { at: [parts, 1] }]
+      - decl: [column_text, string, { at: [parts, 2] }]
+      - set: [out.line, { call: [line_text.parse_i32] }]
+      - set: [out.column, { call: [column_text.parse_i32] }]
+      - set: [out.callee_type, { at: [parts, 3] }]
+      - decl: [arg_text, string, { at: [parts, 4] }]
+      - if: { condition: { gt: [arg_text.len, 0] }, then: [{ set: [out.args, { call: [arg_text.split, "|"] }] }] }
+      - return: out
 
 - def:
     name: export_decl
@@ -125,6 +174,8 @@
       - decl: [use_count, map<string:i32>]
       - decl: [use_unit, map<string:i32>]
       - decl: [unbound, map<string:i32>]
+      - decl: [template_at, map<string:i32>]
+      - decl: [base_at, map<string:i32>]
       - decl: [uix, i32, 0]
       - while:
           condition: { lt: [uix, exports.len] }
@@ -142,6 +193,11 @@
                 body:
                   - decl: [one, ref<ExportDecl>, { at: [facts.decls, dix] }]
                   - decl: [where, string, "${one.file_path}:${one.line}:${one.column}:${one.link_name}"]
+                  - if:
+                      condition: { gt: [{ call: [positions.has, where] }, 0] }
+                      then:
+                        - decl: [again, ref<ExportDecl>, { at: [project.decls, { call: [positions.get, where, 0] }] }]
+                        - set: [again.seen_units, { "+": [again.seen_units, 1] }]
                   - if:
                       condition: { eq: [{ call: [positions.has, where] }, 0] }
                       then:
@@ -178,6 +234,43 @@
                   - call: [use_count.set, link, { "+": [{ call: [use_count.get, link, 0] }, 1] }]
                   - call: [use_unit.set, link, uix]
                   - set: [kix, { "+": [kix, 1] }]
+            - decl: [tix, i32, 0]
+            - while:
+                condition: { lt: [tix, facts.templates.len] }
+                body:
+                  - decl: [shape, ref<ExportTemplate>, { at: [facts.templates, tix] }]
+                  - decl: [spot, string, "${shape.file_path}:${shape.line}:${shape.column}"]
+                  - decl: [known, i32, { call: [template_at.get, spot, -1] }]
+                  - if:
+                      condition: { lt: [known, 0] }
+                      then:
+                        - call: [template_at.set, spot, project.templates.len]
+                        - call: [project.templates.push, shape]
+                      else:
+                        - decl: [seen, ref<ExportTemplate>, { at: [project.templates, known] }]
+                        - if: { condition: shape.used, then: [{ set: [seen.used, true] }] }
+                  - set: [tix, { "+": [tix, 1] }]
+            - decl: [bix, i32, 0]
+            - while:
+                condition: { lt: [bix, facts.bases.len] }
+                body:
+                  - decl: [link, ref<ExportBase>, { at: [facts.bases, bix] }]
+                  - decl: [spot, string, "${link.file_path}:${link.line}:${link.column}:${link.derived}"]
+                  - if:
+                      condition: { eq: [{ call: [base_at.has, spot] }, 0] }
+                      then:
+                        - call: [base_at.set, spot, 1]
+                        - call: [project.bases.push, link]
+                  - set: [bix, { "+": [bix, 1] }]
+            - decl: [cix, i32, 0]
+            - while:
+                condition: { lt: [cix, facts.calls.len] }
+                body:
+                  - decl: [ccount, i32, project.calls.len]
+                  - call: [project.calls.push, { at: [facts.calls, cix] }]
+                  - decl: [placed, ref<ExportCall>, { at: [project.calls, ccount] }]
+                  - set: [placed.unit_index, uix]
+                  - set: [cix, { "+": [cix, 1] }]
             - decl: [nix, i32, 0]
             - while:
                 condition: { lt: [nix, facts.unresolved.len] }

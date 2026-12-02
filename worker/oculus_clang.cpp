@@ -181,6 +181,7 @@ void write_document(llvm::raw_ostream &stream, const UnitResult &unit) {
                     out.attribute("is_weak", decl.is_weak);
                     out.attribute("outside_use", decl.outside_use);
                     out.attribute("tentative", decl.tentative);
+                    out.attribute("template_state", decl.template_state);
                     out.attribute("shape", decl.shape);
                     write_pos(out, "default_arg_pos", decl.default_arg_pos);
                     write_pos(out, "type_pos", decl.type_pos);
@@ -219,6 +220,7 @@ void write_document(llvm::raw_ostream &stream, const UnitResult &unit) {
                     out.attribute("side_effect", node.side_effect);
                     out.attribute("errno_write", node.errno_write);
                     out.attribute("shape", node.shape);
+                    out.attribute("call_args", node.call_args);
                 });
             }
         });

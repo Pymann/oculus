@@ -1,0 +1,26 @@
+# Phase 2 facts about templates and class hierarchies (doc/ir.md section 8).
+
+# A function template, class template or member function of a class template
+# (OC-0295): where its name is, and whether the unit instantiates it.
+- model:
+    name: ExportTemplate
+    fields:
+      - [name, string, ""]
+      - [file_path, string, ""]
+      - [line, i32, 0]
+      - [column, i32, 0]
+      - [in_header, bool, false]
+      - [used, bool, false]
+
+# A base specifier of a class definition (OC-0278): the derived and the base class
+# by qualified name without template arguments ("?" for a base that depends on a
+# template parameter), and where it is written.
+- model:
+    name: ExportBase
+    fields:
+      - [derived, string, ""]
+      - [base, string, ""]
+      - [is_virtual, bool, false]
+      - [file_path, string, ""]
+      - [line, i32, 0]
+      - [column, i32, 0]

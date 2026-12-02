@@ -45,3 +45,7 @@
       - [unit_paths, list<string>]
       - [decls, list<ExportDecl>]
       - [entities, list<ProjectEntity>]
+      - [calls, list<ExportCall>]
+      # each source position once; a template is used when any unit uses it
+      - [templates, list<ExportTemplate>]
+      - [bases, list<ExportBase>]

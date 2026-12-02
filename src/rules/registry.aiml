@@ -4,6 +4,8 @@
 - import: "src/rules/project_rule.aiml"
 - import: "src/rules/project_declarations.aiml"
 - import: "src/rules/project_uses.aiml"
+- import: "src/rules/project_calls.aiml"
+- import: "src/rules/project_shapes.aiml"
 - import: "src/rules/file_length.aiml"
 - import: "src/rules/bitfield_type.aiml"
 - import: "src/rules/unions.aiml"
@@ -1061,6 +1063,14 @@
             - call: [<.project_rules.push, p0237]
             - decl: [p0367, ptr<ProjectRule>, { new: PairedGlobalDeleteRule }]
             - call: [<.project_rules.push, p0367]
+            - decl: [p0425, ptr<ProjectRule>, { new: MatchingCallArgumentsRule }]
+            - call: [<.project_rules.push, p0425]
+            - decl: [p0245, ptr<ProjectRule>, { new: HeaderOdrSafeRule }]
+            - call: [<.project_rules.push, p0245]
+            - decl: [p0295, ptr<ProjectRule>, { new: TemplateInstantiatedRule }]
+            - call: [<.project_rules.push, p0295]
+            - decl: [p0278, ptr<ProjectRule>, { new: VirtualBaseOnlyForDiamondRule }]
+            - call: [<.project_rules.push, p0278]
       - def:
           name: rule_count
           args: []

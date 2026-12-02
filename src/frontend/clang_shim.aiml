@@ -110,6 +110,7 @@
       - pos_macro
       - link_name
       - type_key
+      - template_state
 
 - enum:
     name: ClangDeclNum
@@ -193,6 +194,7 @@
       - before
       - shape
       - pos_macro
+      - call_args
 
 - enum:
     name: ClangNodeNum

@@ -1,0 +1,195 @@
+# OC-0425 matching_call_arguments (catalogue in Pymann/coding-rules), phase 2:
+# a C call passes as many arguments as the definition takes, each of a type
+# compatible with its parameter after the default promotions.  Read from the call
+# facts of every unit (IrNode.call_args) against the entity's definition.
+#
+# The types a call passes: with a visible prototype the prototype's parameter
+# types (the arguments were converted to them), after it the promoted arguments;
+# without one the promoted arguments.  A call through a prototype equal to the
+# definition's type is fine.  Types are compared by class (pointer, the record by
+# its tag, each floating type, int-sized and long-sized integers), signedness
+# not counted: pointers to different types and same-sized integers of other
+# names are not reported.  Definitions without a prototype (K&R) are not judged.
+
+- import: "src/ir/project_information.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/project_rule.aiml"
+
+- class:
+    name: MatchingCallArgumentsRule
+    implements: [ProjectRule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 425, "safety.c90-.11.1.matching_call_arguments", "A call passes the arguments the definition takes", "error", "c"] }
+      - def:
+          name: per_program
+          args: []
+          return: bool
+          body:
+            - return: true
+      - def:
+          name: check_project
+          args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - if: { condition: { "||": [{ eq: [project.complete, false] }, { gt: [project.main_units, 1] }] }, then: [{ return: null }] }
+            # link name -> the type of its one strong definition
+            - decl: [defined, map<string:string>]
+            - decl: [where, map<string:string>]
+            - decl: [eix, i32, 0]
+            - while:
+                condition: { lt: [eix, project.entities.len] }
+                body:
+                  - decl: [ent, ref<ProjectEntity>, { at: [project.entities, eix] }]
+                  - if:
+                      condition: { "&&": [{ eq: [ent.kind, "function"] }, { eq: [ent.definitions.len, 1] }, { eq: [ent.is_weak, false] }] }
+                      then:
+                        - decl: [one, ref<ExportDecl>, { at: [project.decls, { at: [ent.definitions, 0] }] }]
+                        - if:
+                            condition: one.strong
+                            then:
+                              - call: [defined.set, ent.link_name, one.type_key]
+                              - call: [where.set, ent.link_name, "${one.file_path}:${one.name_line}"]
+                  - set: [eix, { "+": [eix, 1] }]
+            - decl: [cix, i32, 0]
+            - while:
+                condition: { lt: [cix, project.calls.len] }
+                body:
+                  - decl: [call, ref<ExportCall>, { at: [project.calls, cix] }]
+                  - decl: [def_type, string, { call: [defined.get, call.link_name, ""] }]
+                  - decl: [judged, bool, { gt: [def_type.len, 0] }]
+                  - if: { condition: { "&&": [call.prototype, { eq: [call.callee_type, def_type] }] }, then: [{ set: [judged, false] }] }
+                  - if:
+                      condition: judged
+                      then:
+                        - decl: [message, string, { call: [call_mismatch, call, def_type] }]
+                        - if:
+                            condition: { gt: [message.len, 0] }
+                            then:
+                              - decl: [hit, Finding]
+                              - set: [hit.file_name, call.file_path]
+                              - set: [hit.line, call.line]
+                              - set: [hit.column, call.column]
+                              - set: [hit.rule_id, 425]
+                              - decl: [site, string, { call: [where.get, call.link_name, ""] }]
+                              - set: [hit.message, "${message} (definition at ${site})"]
+                              - call: [out.push, hit]
+                  - set: [cix, { "+": [cix, 1] }]
+
+# What is wrong with the call ("" if nothing).
+- def:
+    name: call_mismatch
+    args: [[call, ref<ExportCall>], [def_type, string]]
+    return: string
+    body:
+      - decl: [params, list<string>, { call: [param_types, def_type] }]
+      - if: { condition: { "&&": [{ eq: [params.len, 1] }, { eq: [{ at: [params, 0] }, "?"] }] }, then: [{ return: "" }] }
+      - decl: [variadic, bool, { "&&": [{ gt: [params.len, 0] }, { eq: [{ at: [params, { "-": [params.len, 1] }] }, "..."] }] }]
+      - decl: [fixed, i32, params.len]
+      - if: { condition: variadic, then: [{ set: [fixed, { "-": [params.len, 1] }] }] }
+      # the types the call passes
+      - decl: [passed, list<string>]
+      - decl: [skip, i32, 0]
+      - if:
+          condition: call.prototype
+          then:
+            - decl: [proto, list<string>, { call: [param_types, call.callee_type] }]
+            - decl: [pix, i32, 0]
+            - while:
+                condition: { lt: [pix, proto.len] }
+                body:
+                  - decl: [ptype, string, { at: [proto, pix] }]
+                  - if:
+                      condition: { lt: [{ call: [regex.search, "^(\\.\\.\\.|\\?)$", ptype] }, 0] }
+                      then:
+                        - call: [passed.push, ptype]
+                        - set: [skip, { "+": [skip, 1] }]
+                  - set: [pix, { "+": [pix, 1] }]
+      - decl: [aix, i32, skip]
+      - while:
+          condition: { lt: [aix, call.args.len] }
+          body:
+            - call: [passed.push, { at: [call.args, aix] }]
+            - set: [aix, { "+": [aix, 1] }]
+      - decl: [count_wrong, bool, { neq: [passed.len, fixed] }]
+      - if: { condition: variadic, then: [{ set: [count_wrong, { lt: [passed.len, fixed] }] }] }
+      - if:
+          condition: count_wrong
+          then:
+            - return: "'${call.name}' is defined with ${fixed} parameter(s) but called with ${passed.len} argument(s)"
+      - decl: [tix, i32, 0]
+      - while:
+          condition: { lt: [tix, fixed] }
+          body:
+            - decl: [want, string, { at: [params, tix] }]
+            - decl: [have, string, { at: [passed, tix] }]
+            - if:
+                condition: { neq: [{ call: [type_class, want] }, { call: [type_class, have] }] }
+                then:
+                  - decl: [ordinal, i32, { "+": [tix, 1] }]
+                  - return: "argument ${ordinal} of '${call.name}' is passed as '${have}' but the definition takes '${want}'"
+            - set: [tix, { "+": [tix, 1] }]
+      - return: ""
+
+# The parameter types of a function type written out ("int (int, char *)");
+# ["?"] when the type has no prototype or cannot be read, [] for (void).
+- def:
+    name: param_types
+    args: [[type_key, string]]
+    return: list<string>
+    body:
+      - decl: [out, list<string>]
+      - decl: [unknown, list<string>]
+      - call: [unknown.push, "?"]
+      - if: { condition: { eq: [{ call: [type_key.ends_with, ")"] }, false] }, then: [{ return: unknown }] }
+      # the parenthesis that opens the last group
+      - decl: [depth, i32, 0]
+      - decl: [open, i32, -1]
+      - decl: [deltas, map<string:i32>, { "(": 1, "[": 1, ")": -1, "]": -1 }]
+      - decl: [idx, i32, { "-": [type_key.len, 1] }]
+      - while:
+          condition: { "&&": [{ gte: [idx, 0] }, { lt: [open, 0] }] }
+          body:
+            - decl: [step, i32, { call: [deltas.get, { call: [type_key.substr, idx, 1] }, 0] }]
+            - set: [depth, { "-": [depth, step] }]
+            - if: { condition: { "&&": [{ eq: [step, 1] }, { eq: [depth, 0] }] }, then: [{ set: [open, idx] }] }
+            - set: [idx, { "-": [idx, 1] }]
+      - if: { condition: { lt: [open, 0] }, then: [{ return: unknown }] }
+      - decl: [inner, string, { call: [type_key.substr, { "+": [open, 1] }, { "-": [{ "-": [type_key.len, open] }, 2] }] }]
+      - if: { condition: { eq: [inner.len, 0] }, then: [{ return: unknown }] }
+      - if: { condition: { eq: [inner, "void"] }, then: [{ return: out }] }
+      # split at the commas outside parentheses
+      - decl: [level, i32, 0]
+      - decl: [start, i32, 0]
+      - decl: [pos, i32, 0]
+      - while:
+          condition: { lte: [pos, inner.len] }
+          body:
+            - decl: [glyph, string, ","]
+            - if: { condition: { lt: [pos, inner.len] }, then: [{ set: [glyph, { call: [inner.substr, pos, 1] }] }] }
+            - set: [level, { "+": [level, { call: [deltas.get, glyph, 0] }] }]
+            - if:
+                condition: { "&&": [{ eq: [glyph, ","] }, { eq: [level, 0] }] }
+                then:
+                  - decl: [piece, string, { call: [inner.substr, start, { "-": [pos, start] }] }]
+                  - call: [out.push, { call: [piece.trim] }]
+                  - set: [start, { "+": [pos, 1] }]
+            - set: [pos, { "+": [pos, 1] }]
+      - return: out
+
+# The class a passed type is compared by.
+- def:
+    name: type_class
+    args: [[type_text, string]]
+    return: string
+    body:
+      - if: { condition: { "||": [{ call: [type_text.contains, "*"] }, { call: [type_text.contains, "["] }] }, then: [{ return: "pointer" }] }
+      - if: { condition: { call: [type_text.starts_with, "enum "] }, then: [{ return: "int" }] }
+      - decl: [classes, map<string:string>, { "_Bool": "int", "char": "int", "signed char": "int", "unsigned char": "int", "short": "int", "unsigned short": "int", "int": "int", "unsigned int": "int", "long": "long", "unsigned long": "long", "long long": "long", "unsigned long long": "long", "float": "double", "double": "double" }]
+      - return: { call: [classes.get, type_text, type_text] }

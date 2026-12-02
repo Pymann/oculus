@@ -744,3 +744,8 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   `main` and no `programs` in `oculus.json` the per-program rules are skipped.
   Header declarations count as interface only with `library: true` or without
   `main`. Callers in assembly (Zephyr's start code) are not seen yet.
+- **Phase 2 (OC-0425, OC-0245, OC-0295, OC-0278)**: real projects: OC-0425 0
+  (sqlite), OC-0245 0, OC-0278 0. OC-0295 reports about 1000 header templates of
+  fmt unless `library: true` (then 2 true findings in the tests). Programs with
+  one `main` and no `library` count project headers as non-interface, so sqlite
+  gives 158 OC-0052 findings for API declared in `sqlite3.h`.

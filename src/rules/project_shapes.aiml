@@ -1,0 +1,206 @@
+# Phase 2 rules on headers, templates and class hierarchies (catalogue in
+# Pymann/coding-rules), read from the merged ProjectInformation:
+#   OC-0245 header_odr_safe: a header that several units of one program include
+#     defines a function or variable with external linkage that is not inline.
+#   OC-0295 template_instantiated: a function template, class template or member
+#     function of a class template that no unit of the project instantiates.
+#   OC-0278 virtual_base_only_for_diamond: a virtual base that no class of the
+#     project reaches through two different direct bases.
+
+- import: "src/ir/project_information.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/project_rule.aiml"
+
+# OC-0245.  A strong definition (not inline, templated, weak or tentative) in a
+# header that two or more units of the program include.  The unit rule OC-0331
+# reports such definitions in any header; this one reports the ones that break
+# the program.
+- class:
+    name: HeaderOdrSafeRule
+    implements: [ProjectRule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 245, "safety.cpp98-.6.3.header_odr_safe", "A header included by several units defines nothing a second time", "error", "c,c++"] }
+      - def:
+          name: per_program
+          args: []
+          return: bool
+          body:
+            - return: true
+      - def:
+          name: check_project
+          args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - if: { condition: { "||": [{ eq: [project.complete, false] }, { gt: [project.main_units, 1] }] }, then: [{ return: null }] }
+            - decl: [dix, i32, 0]
+            - while:
+                condition: { lt: [dix, project.decls.len] }
+                body:
+                  - decl: [one, ref<ExportDecl>, { at: [project.decls, dix] }]
+                  - if:
+                      condition: { "&&": [one.strong, one.in_header, { gte: [one.seen_units, 2] }, { eq: [one.from_macro, false] }] }
+                      then:
+                        - call: [out.push, { call: [project_finding, project, dix, true, 245, "'${one.name}' is defined in a header that ${one.seen_units} units include; each of them defines it again (make it inline, or define it in one source file)"] }]
+                  - set: [dix, { "+": [dix, 1] }]
+
+# OC-0295.  Templates by the position of their name; a template is instantiated
+# when any unit instantiates it.  A template whose name another, used template
+# shares (overloads chosen by enable_if, const and non-const members) is left
+# out.  Templates in project headers count as interface
+# (left out) with `library: true` or when no unit defines `main`.
+- class:
+    name: TemplateInstantiatedRule
+    implements: [ProjectRule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 295, "style.cpp98-.16.1.template_instantiated", "Every template is instantiated somewhere", "warn", "c++"] }
+      - def:
+          name: per_program
+          args: []
+          return: bool
+          body:
+            - return: false
+      - def:
+          name: check_project
+          args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - if: { condition: { eq: [project.complete, false] }, then: [{ return: null }] }
+            - decl: [interface, bool, { "||": [project.library, { eq: [project.main_units, 0] }] }]
+            # names some template uses: an overload left out by enable_if (the
+            # alternative of a used one) is not reported
+            - decl: [used_names, map<string:i32>]
+            - decl: [nix, i32, 0]
+            - while:
+                condition: { lt: [nix, project.templates.len] }
+                body:
+                  - decl: [any, ref<ExportTemplate>, { at: [project.templates, nix] }]
+                  - if: { condition: any.used, then: [{ call: [used_names.set, any.name, 1] }] }
+                  - set: [nix, { "+": [nix, 1] }]
+            - decl: [tix, i32, 0]
+            - while:
+                condition: { lt: [tix, project.templates.len] }
+                body:
+                  - decl: [shape, ref<ExportTemplate>, { at: [project.templates, tix] }]
+                  - if:
+                      condition: { "&&": [{ eq: [shape.used, false] }, { eq: [{ call: [used_names.has, shape.name] }, 0] }, { "||": [{ eq: [shape.in_header, false] }, { eq: [interface, false] }] }] }
+                      then:
+                        - decl: [hit, Finding]
+                        - set: [hit.file_name, shape.file_path]
+                        - set: [hit.line, shape.line]
+                        - set: [hit.column, shape.column]
+                        - set: [hit.rule_id, 295]
+                        - set: [hit.message, "the template '${shape.name}' is not instantiated anywhere in the project; it is never compiled in full"]
+                        - call: [out.push, hit]
+                  - set: [tix, { "+": [tix, 1] }]
+
+# OC-0278.  The hierarchy of all units by qualified class name (template
+# arguments dropped).  A virtual base B is justified when some class C reaches B
+# through two different direct bases, or might: a base that depends on a template
+# parameter might reach anything.  A class of a library cannot derive from the
+# project's B, so a class without facts reaches nothing.
+- class:
+    name: VirtualBaseOnlyForDiamondRule
+    implements: [ProjectRule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 278, "style.cpp98-.15.2.virtual_base_only_for_diamond", "A base is virtual only where a diamond needs it", "warn", "c++"] }
+      - def:
+          name: per_program
+          args: []
+          return: bool
+          body:
+            - return: false
+      - def:
+          name: check_project
+          args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - if: { condition: { eq: [project.complete, false] }, then: [{ return: null }] }
+            # class -> its direct bases, joined by newlines
+            - decl: [graph, map<string:string>]
+            - decl: [bix, i32, 0]
+            - while:
+                condition: { lt: [bix, project.bases.len] }
+                body:
+                  - decl: [link, ref<ExportBase>, { at: [project.bases, bix] }]
+                  - decl: [known, string, { call: [graph.get, link.derived, ""] }]
+                  - if: { condition: { gt: [known.len, 0] }, then: [{ set: [known, "${known}\n"] }] }
+                  - call: [graph.set, link.derived, "${known}${link.base}"]
+                  - set: [bix, { "+": [bix, 1] }]
+            - decl: [classes, list<string>, { call: [graph.keys] }]
+            - set: [bix, 0]
+            - while:
+                condition: { lt: [bix, project.bases.len] }
+                body:
+                  - decl: [link, ref<ExportBase>, { at: [project.bases, bix] }]
+                  - if:
+                      condition: { "&&": [link.is_virtual, { neq: [link.base, "?"] }, { eq: [{ call: [shared_somewhere, graph, classes, link.base] }, false] }] }
+                      then:
+                        - decl: [hit, Finding]
+                        - set: [hit.file_name, link.file_path]
+                        - set: [hit.line, link.line]
+                        - set: [hit.column, link.column]
+                        - set: [hit.rule_id, 278]
+                        - set: [hit.message, "'${link.base}' is a virtual base of '${link.derived}', but no class of the project reaches it through two paths; a plain base would do"]
+                        - call: [out.push, hit]
+                  - set: [bix, { "+": [bix, 1] }]
+
+# Some class reaches `target` (or might) through two different direct bases.
+- def:
+    name: shared_somewhere
+    args: [[graph, map<string:string>], [classes, list<string>], [target, string]]
+    return: bool
+    body:
+      - decl: [cix, i32, 0]
+      - while:
+          condition: { lt: [cix, classes.len] }
+          body:
+            - decl: [owner, string, { at: [classes, cix] }]
+            - decl: [joined, string, { call: [graph.get, owner, ""] }]
+            - decl: [direct, list<string>, { call: [joined.split, "\n"] }]
+            - decl: [paths, i32, 0]
+            - decl: [dix, i32, 0]
+            - while:
+                condition: { lt: [dix, direct.len] }
+                body:
+                  - if: { condition: { call: [base_reaches, graph, { at: [direct, dix] }, target, 0] }, then: [{ set: [paths, { "+": [paths, 1] }] }] }
+                  - set: [dix, { "+": [dix, 1] }]
+            - if: { condition: { gte: [paths, 2] }, then: [{ return: true }] }
+            - set: [cix, { "+": [cix, 1] }]
+      - return: false
+
+# The class `from` is `target`, derives from it, or might (a dependent base).
+- def:
+    name: base_reaches
+    args: [[graph, map<string:string>], [from, string], [target, string], [depth, i32]]
+    return: bool
+    body:
+      - if: { condition: { eq: [from, target] }, then: [{ return: true }] }
+      - if: { condition: { eq: [from, "?"] }, then: [{ return: true }] }
+      - if: { condition: { gt: [depth, 40] }, then: [{ return: true }] }
+      - if: { condition: { eq: [{ call: [graph.has, from] }, 0] }, then: [{ return: false }] }
+      - decl: [joined, string, { call: [graph.get, from, ""] }]
+      - decl: [direct, list<string>, { call: [joined.split, "\n"] }]
+      - decl: [dix, i32, 0]
+      - while:
+          condition: { lt: [dix, direct.len] }
+          body:
+            - if: { condition: { call: [base_reaches, graph, { at: [direct, dix] }, target, { "+": [depth, 1] }] }, then: [{ return: true }] }
+            - set: [dix, { "+": [dix, 1] }]
+      - return: false

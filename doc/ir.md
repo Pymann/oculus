@@ -362,8 +362,10 @@ LibFunction { name, headers: [string], languages, from_standard,
 
 ## 8. Layer `xtu`: phase 2 (project information)
 
-Implemented for the declaration rules OC-0050, OC-0051, OC-0052, OC-0237 (unit and
-project part) and OC-0367 (2026-12-02); OC-0425 follows with call arguments.
+Implemented (2026-12-02) for OC-0050, OC-0051, OC-0052, OC-0237 (unit and project
+part), OC-0367, OC-0425 (C call facts: `IrNode.call_args`), OC-0245 (`seen_units`),
+OC-0295 (`IrDecl.template_state`) and OC-0278 (base specifiers: `IrNode.spelling`
+"derived|base").
 Code: `src/ir/project_facts.aiml`, `src/ir/project_information.aiml`,
 `src/scan/project_export.aiml`, `src/rules/project_rule.aiml`; the shim fills
 `IrDecl.link_name`, `type_key`, `is_weak`, `outside_use`, `tentative` and names

@@ -55,3 +55,8 @@
       - [side_effect, bool, false]
       - [errno_write, bool, false]
       - [shape, string, ""]
+      # C calls of a function with linkage (phase 2, OC-0425): "P" or "N" (a
+      # prototype is visible or not), first argument line and column, the callee's
+      # type as declared in the unit, the promoted argument types joined by "|";
+      # the parts separated by ";"
+      - [call_args, string, ""]

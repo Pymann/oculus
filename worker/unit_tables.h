@@ -279,6 +279,10 @@ struct DeclRec {
     bool in_instantiation = false;  // inside a template instantiation (any enclosing context)
     bool array_size_literal = false;  // declared array bound is a plain integer literal
     bool is_mutated = false;    // static local: modified, or its address escapes, in its function
+    // templates (phase 2, OC-0295): "unused" or "used" for function and class
+    // templates and for the member functions of class templates, by whether this
+    // unit instantiates them; "" for everything else
+    std::string template_state;
 };
 
 // One statement or expression of a function body or initializer, outside system
@@ -326,6 +330,11 @@ struct NodeRec {
     // != of the address of a virtual member function with anything but a null
     // pointer constant)
     std::string shape;
+    // C calls of a function with linkage (phase 2, OC-0425): "P" (a prototype is
+    // visible) or "N", the line and column of the first argument, the callee's
+    // type as declared here, the argument types after the default promotions;
+    // separated by ';', the argument types by '|'
+    std::string call_args;
 };
 
 // Diagnostics that rules report (batch 38): the consumer keeps the ones listed
@@ -807,6 +816,7 @@ public:
         }
         rec.odr_definition = odr_definition(decl);
         if (rec.external_linkage || rec.internal_linkage) fill_link_facts(decl, rec);
+        rec.template_state = template_state(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             rec.is_deleted = fn->isDeleted();
             rec.is_defaulted = fn->isDefaulted();
@@ -2116,6 +2126,51 @@ public:
             ++count;
         }
         rec.body_tokens = count;
+    }
+
+    // OC-0295: whether this unit instantiates the template ("" for no template).
+    // Any specialisation counts for function and class templates; a member
+    // function of a class template counts when one of its instantiations has a
+    // definition.
+    static std::string template_state(const NamedDecl *decl) {
+        if (const auto *function = dyn_cast<FunctionTemplateDecl>(decl)) {
+            if (!function->isThisDeclarationADefinition()) return "";
+            const auto *call = dyn_cast<CXXMethodDecl>(function->getTemplatedDecl());
+            if (call != nullptr && call->getParent()->isLambda()) return "";
+            if (!function->specializations().empty()) return "used";
+            // a member template of a class template: its specialisations hang off
+            // the member templates of the class's instantiations
+            const ClassTemplateDecl *outer = call != nullptr ? call->getParent()->getDescribedClassTemplate() : nullptr;
+            if (outer == nullptr) return "unused";
+            for (const ClassTemplateSpecializationDecl *special : outer->specializations()) {
+                for (const Decl *member : special->decls()) {
+                    const auto *made = dyn_cast<FunctionTemplateDecl>(member);
+                    if (made == nullptr || made->specializations().empty()) continue;
+                    const FunctionTemplateDecl *origin = made->getInstantiatedFromMemberTemplate();
+                    if (origin != nullptr && origin->getCanonicalDecl() == function->getCanonicalDecl()) return "used";
+                }
+            }
+            return "unused";
+        }
+        if (const auto *klass = dyn_cast<ClassTemplateDecl>(decl)) {
+            if (!klass->isThisDeclarationADefinition()) return "";
+            return klass->specializations().empty() ? "unused" : "used";
+        }
+        const auto *method = dyn_cast<CXXMethodDecl>(decl);
+        if (method == nullptr || method->getDescribedFunctionTemplate() != nullptr || !method->doesThisDeclarationHaveABody()) return "";
+        const auto *owner = dyn_cast<CXXRecordDecl>(method->getParent());
+        if (owner == nullptr) return "";
+        const ClassTemplateDecl *described = owner->getDescribedClassTemplate();
+        if (described == nullptr) return "";
+        for (const ClassTemplateSpecializationDecl *special : described->specializations()) {
+            for (const Decl *member : special->decls()) {
+                const auto *made = dyn_cast<CXXMethodDecl>(member);
+                if (made == nullptr) continue;
+                const FunctionDecl *origin = made->getInstantiatedFromMemberFunction();
+                if (origin != nullptr && origin->getCanonicalDecl() == method->getCanonicalDecl() && made->isDefined()) return "used";
+            }
+        }
+        return "unused";
     }
 
     // Phase 2 facts of a function or variable with external linkage (doc/ir.md
@@ -14580,6 +14635,34 @@ public:
         for (const Stmt *child : stmt->children()) late_calls_in(child, defined);
     }
 
+    // OC-0425: what a C call passes, for the comparison with the definition in
+    // phase 2 (NodeRec::call_args).
+    std::string call_args(const CallExpr *call) {
+        const FunctionDecl *callee = call->getDirectCallee();
+        if (callee == nullptr || callee->getBuiltinID() != 0 || !callee->hasExternalFormalLinkage()) return "";
+        if (sm_.isInSystemHeader(sm_.getExpansionLoc(callee->getLocation()))) return "";
+        PrintingPolicy policy(context_.getLangOpts());
+        policy.SuppressTagKeyword = false;
+        std::string text = callee->hasPrototype() ? "P;" : "N;";
+        Pos first = call->getNumArgs() > 0 ? pos_of(sm_.getExpansionLoc(call->getArg(0)->getBeginLoc()))
+                                           : pos_of(sm_.getExpansionLoc(call->getBeginLoc()));
+        text += std::to_string(first.line) + ";" + std::to_string(first.column) + ";";
+        text += callee->getType().getCanonicalType().getAsString(policy) + ";";
+        for (unsigned index = 0; index < call->getNumArgs(); ++index) {
+            const Expr *arg = call->getArg(index)->IgnoreParenImpCasts();
+            QualType type = arg->getType();
+            if (type.isNull() || type->isDependentType()) return "";
+            if (type->isArrayType() || type->isFunctionType()) type = context_.getDecayedType(type);
+            if (context_.isPromotableIntegerType(type)) type = context_.getPromotedIntegerType(type);
+            if (const auto *builtin = type->getAs<BuiltinType>()) {
+                if (builtin->getKind() == BuiltinType::Float) type = context_.DoubleTy;
+            }
+            if (index > 0) text += "|";
+            text += type.getCanonicalType().getUnqualifiedType().getAsString(policy);
+        }
+        return text;
+    }
+
     // Interns one statement or expression (NodeCollector).
     int node_of(const Stmt *stmt, int parent_uid, int function_uid) {
         NodeRec rec;
@@ -14815,6 +14898,7 @@ public:
             rec.detail = known != default_order_.end() ? known->second : "";
         }
         if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+            if (!context_.getLangOpts().CPlusPlus) rec.call_args = call_args(call);
             if (rec.ref_uid < 0 && !isa<CXXMemberCallExpr>(call) && !isa<CXXOperatorCallExpr>(call) && call->getDirectCallee() != nullptr) {
                 rec.ref_uid = decl_of(call->getDirectCallee());
             }
@@ -15076,7 +15160,9 @@ public:
 
     // A base specifier of a class definition, as a node of kind CXXBaseSpecifier
     // (detail "virtual" for a virtual base), parented to nothing; ref_uid is the class.
-    void base_node(const CXXBaseSpecifier &base, int class_uid) {
+    // spelling: "derived|base", qualified names without template arguments ("?" for
+    // a dependent base), for the class hierarchy of phase 2 (OC-0278).
+    void base_node(const CXXBaseSpecifier &base, int class_uid, const CXXRecordDecl *record) {
         NodeRec rec;
         rec.uid = static_cast<int>(nodes.size());
         rec.kind = "CXXBaseSpecifier";
@@ -15086,6 +15172,18 @@ public:
         SourceLocation spelled = sm_.getSpellingLoc(base.getBeginLoc());
         rec.in_system_header = spelled.isValid() && sm_.isInSystemHeader(spelled);
         rec.ref_uid = class_uid;
+        QualType base_type = base.getType();
+        std::string base_name = "?";
+        if (!base_type.isNull() && !base_type->isDependentType()) {
+            if (const CXXRecordDecl *target = base_type->getAsCXXRecordDecl()) {
+                if (const auto *special = dyn_cast<ClassTemplateSpecializationDecl>(target)) {
+                    base_name = special->getSpecializedTemplate()->getQualifiedNameAsString();
+                } else {
+                    base_name = target->getQualifiedNameAsString();
+                }
+            }
+        }
+        if (!record->isLambda()) rec.spelling = record->getQualifiedNameAsString() + "|" + base_name;
         nodes.push_back(rec);
     }
 
@@ -15673,7 +15771,7 @@ public:
         if (record->isThisDeclarationADefinition() && record->hasDefinition()) {
             int class_uid = tables_.decl_of(record);
             for (const CXXBaseSpecifier &base : record->bases()) {
-                tables_.base_node(base, class_uid);
+                tables_.base_node(base, class_uid, record);
             }
         }
         return true;

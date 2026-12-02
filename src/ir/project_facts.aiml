@@ -7,6 +7,8 @@
 # declaration starts, `name_pos` its name, both as the user named the file.
 # `strong` is a definition that each unit repeating it would duplicate (not inline,
 # templated, weak or tentative); `tentative` a C `int x;` at file scope.
+- import: "src/ir/project_shapes.aiml"
+
 - model:
     name: ExportDecl
     fields:
@@ -32,7 +34,25 @@
       # a redeclaration of a function or object of the system headers
       - [system_name, bool, false]
       - [type_key, string, ""]
-      # the unit (index in the scan order) the declaration was seen in first
+      # the unit (index in the scan order) the declaration was seen in first, and
+      # how many units saw it (a header declaration: every including unit)
+      - [unit_index, i32, -1]
+      - [seen_units, i32, 1]
+
+# One C call of a function with linkage (OC-0425): where its first argument is,
+# whether a prototype was visible and the callee's type as declared in the unit,
+# and the argument types after the default promotions.
+- model:
+    name: ExportCall
+    fields:
+      - [link_name, string, ""]
+      - [name, string, ""]
+      - [file_path, string, ""]
+      - [line, i32, 0]
+      - [column, i32, 0]
+      - [prototype, bool, false]
+      - [callee_type, string, ""]
+      - [args, list<string>]
       - [unit_index, i32, -1]
 
 # One unit.  `used` holds the link names the unit refers to (calls, reads,
@@ -50,3 +70,6 @@
       - [decls, list<ExportDecl>]
       - [used, list<string>]
       - [unresolved, list<string>]
+      - [calls, list<ExportCall>]
+      - [templates, list<ExportTemplate>]
+      - [bases, list<ExportBase>]
