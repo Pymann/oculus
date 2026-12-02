@@ -251,7 +251,10 @@ Two facts every structural rule needs (built: `src/ir/nodes.aiml`):
   `macro_use_findings: false` (`--no-macro-uses`) folds the findings at the uses
   into one at the macro body, `count_macro_uses` counts the uses
   (`src/report/macro_uses.aiml`). Findings from marks of the shim learn their
-  macro from `IrFile.macro_marks` (`src/scan/macro_places.aiml`). A binary operator whose operator token is in the macro body and
+  macro from `IrFile.macro_marks` (`src/scan/macro_places.aiml`). A node or
+  declaration that begins in a macro expansion and ends outside it (`M(x) = 1`,
+  `utf8_printf(...)` with `#define utf8_printf fprintf`) is not code of the macro
+  body: no `macro`, reported at the use. Marks at such places are not folded. A binary operator whose operator token is in the macro body and
   whose operands are macro arguments sits at the operator.
 
 Expressions add:

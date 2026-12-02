@@ -121,6 +121,6 @@
                   - if:
                       condition: { call: [is_banned_directive, rec] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, rec.pos.expansion, 265, "using namespace ${rec.target}; name what is used instead (using std::name)"] }]
+                        - call: [out.push, { call: [expansion_finding, unit, rec.pos, 265, "using namespace ${rec.target}; name what is used instead (using std::name)"] }]
                   - set: [idx, { "+": [idx, 1] }]
 

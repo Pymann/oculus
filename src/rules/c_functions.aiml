@@ -59,7 +59,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_decl, rec] }, { eq: [{ call: [regex.search, "^Function$", rec.kind] }, 0] }, rec.is_inline, rec.external_linkage, rec.is_definition] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, rec.pos.expansion, 55, "inline function '${rec.name}' has external linkage; declare it static"] }]
+                        - call: [out.push, { call: [expansion_finding, unit, rec.pos, 55, "inline function '${rec.name}' has external linkage; declare it static"] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:

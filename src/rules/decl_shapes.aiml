@@ -153,5 +153,5 @@
                   - if:
                       condition: { "&&": [{ call: [user_decl, rec] }, { eq: [{ call: [regex.search, "^ParmVar$", rec.kind] }, 0] }, { call: [first_beyond_limit, info, rec, limit] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, rec.pos.expansion, 384, { call: [parameter_message, info, rec, limit] }] }]
+                        - call: [out.push, { call: [expansion_finding, unit, rec.pos, 384, { call: [parameter_message, info, rec, limit] }] }]
                   - set: [idx, { "+": [idx, 1] }]

@@ -33,5 +33,5 @@
                   - if:
                       condition: { "&&": [{ call: [user_decl, rec] }, { eq: [{ call: [regex.search, "^(Function|Var)$", rec.kind] }, 0] }, rec.internal_linkage, rec.first_decl_static, { neq: [{ call: [regex.search, "^static$", rec.storage] }, 0] }, { eq: [rec.is_local, false] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, rec.pos.expansion, 53, "'${rec.name}' has internal linkage; write static on this declaration too"] }]
+                        - call: [out.push, { call: [expansion_finding, unit, rec.pos, 53, "'${rec.name}' has internal linkage; write static on this declaration too"] }]
                   - set: [idx, { "+": [idx, 1] }]

@@ -156,6 +156,24 @@
             - return: hit
       - return: { call: [pos_finding, unit, { call: [written_pos, pos] }, rule_id, message] }
 
+# A finding at the expansion of a position (where a macro is used); when a user
+# macro body spells it, the finding knows the macro and its body, so that
+# macro_use_findings and count_macro_uses (src/report/macro_uses.aiml) can fold it.
+- def:
+    name: expansion_finding
+    args: [[unit, IrUnit], [pos, IrSrcPos], [rule_id, i32], [message, string]]
+    return: Finding
+    body:
+      - decl: [hit, Finding, { call: [pos_finding, unit, pos.expansion, rule_id, message] }]
+      - if:
+          condition: { "&&": [{ gt: [pos.macro.len, 0] }, pos.from_macro, { gte: [pos.spelling.file_uid, 0] }] }
+          then:
+            - set: [hit.macro, pos.macro]
+            - set: [hit.macro_file, { call: [finding_file, unit, pos.spelling.file_uid] }]
+            - set: [hit.macro_line, pos.spelling.line]
+            - set: [hit.macro_column, pos.spelling.column]
+      - return: hit
+
 # Reports a spelling finding at the place where the text is written and, when that
 # place is a macro body, also at every expansion of the macro ("(via macro NAME)").
 - def:

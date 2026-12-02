@@ -31,6 +31,6 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { eq: [{ call: [regex.search, "^CXXBaseSpecifier$", rec.kind] }, 0] }, { eq: [{ call: [regex.search, "^virtual$", rec.detail] }, 0] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, rec.pos.expansion, 277, "virtual base class; virtual inheritance changes layout, construction order and allowed casts"] }]
+                        - call: [out.push, { call: [expansion_finding, unit, rec.pos, 277, "virtual base class; virtual inheritance changes layout, construction order and allowed casts"] }]
                   - set: [idx, { "+": [idx, 1] }]
 

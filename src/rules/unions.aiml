@@ -50,7 +50,7 @@
                   - if:
                       condition: { "&&": [{ call: [user_decl, rec] }, { call: [is_union_definition, rec] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, rec.pos.expansion, 139, { call: [union_message, rec] }] }]
+                        - call: [out.push, { call: [expansion_finding, unit, rec.pos, 139, { call: [union_message, rec] }] }]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:

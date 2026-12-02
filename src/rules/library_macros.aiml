@@ -97,5 +97,5 @@
                   - if:
                       condition: { "&&": [rec.errno_write, { call: [expanded_in_user_file, info, rec.pos.expansion] }] }
                       then:
-                        - call: [out.push, { call: [pos_finding, unit, rec.pos.expansion, 370, "errno is set to a value other than 0; return the error instead"] }]
+                        - call: [out.push, { call: [expansion_finding, unit, rec.pos, 370, "errno is set to a value other than 0; return the error instead"] }]
                   - set: [idx, { "+": [idx, 1] }]

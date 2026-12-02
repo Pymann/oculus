@@ -509,6 +509,17 @@ public:
         return pos;
     }
 
+    // A node or declaration that begins in a macro expansion and ends outside it
+    // (`M(x) = 1`, `PRIVATE int v;`) is not code of the macro body.
+    SrcPos src_range_pos(SourceLocation begin, SourceLocation end) {
+        SrcPos pos = src_pos_of(begin);
+        if (!pos.macro.empty() && (!end.isMacroID() || sm_.getExpansionLoc(end) != sm_.getExpansionLoc(begin))) {
+            pos.macro.clear();
+            pos.spelling = pos.expansion;  // written at the use, reported there
+        }
+        return pos;
+    }
+
     SrcPos src_pos_of(SourceLocation loc) {
         SrcPos pos;
         pos.from_macro = loc.isMacroID();
@@ -634,7 +645,7 @@ public:
         rec.uid = uid;
         rec.kind = decl->getDeclKindName();
         rec.name = decl->getNameAsString();
-        rec.pos = src_pos_of(decl->getBeginLoc());
+        rec.pos = src_range_pos(decl->getBeginLoc(), decl->getEndLoc());
         rec.name_pos = pos_of(sm_.getExpansionLoc(decl->getLocation()));
         rec.origin = origin_of(decl);
         if (const auto *spec = dyn_cast<ClassTemplateSpecializationDecl>(decl->getDeclContext())) {
@@ -2866,6 +2877,7 @@ public:
         if (creates_threads_) {
             for (SourceLocation call : unsafe_calls_) add_ast_mark("unsafe_in_threads", call);
         }
+        finish_macro_marks();
         for (const auto &entry : file_ids_) {
             FileRec &rec = files[static_cast<size_t>(entry.second)];
             if (rec.kind == "system_header" || !sm_.getFileEntryRefForID(entry.first)) continue;
@@ -3311,13 +3323,33 @@ public:
     // spells: the macro and the place in its body, once per expansion place.
     void note_macro_place(SourceLocation loc, std::pair<FileID, unsigned> place) {
         std::string name = body_macro(loc);
+        SourceLocation spelled = sm_.getSpellingLoc(loc);
+        if (name.empty() && loc.isFileID()) {
+            // a rule moved the place to the file first: at the name of a user
+            // macro the code comes from its body (an argument starts later);
+            // the macro is then reported at its #define
+            auto expansion = user_expansions_.find(place);
+            if (expansion == user_expansions_.end()) return;
+            name = expansion->second.first;
+            spelled = expansion->second.second;
+        }
         if (name.empty()) return;
         if (!macro_place_seen_.insert({place.first, place.second}).second) return;
-        Pos body = pos_of(sm_.getSpellingLoc(loc));
-        if (body.file < 0) return;
-        macro_marks_[place.first] += std::to_string(sm_.getLineNumber(place.first, place.second)) + ":" +
-            std::to_string(sm_.getColumnNumber(place.first, place.second)) + ":" + name + ":" + std::to_string(body.file) + ":" +
-            std::to_string(body.line) + ":" + std::to_string(body.column) + ";";
+        macro_places_.push_back({place, name, spelled});
+    }
+
+    // FileRec.macro_marks, at the end: a place where a statement begins in the
+    // expansion and ends outside it (`M(x) + y`) is left out, a mark there may be
+    // about that statement and not about the macro body.
+    void finish_macro_marks() {
+        for (const MacroPlace &one : macro_places_) {
+            if (escaping_place_.count(one.place) != 0) continue;
+            Pos body = pos_of(one.spelled);
+            if (body.file < 0) continue;
+            macro_marks_[one.place.first] += std::to_string(sm_.getLineNumber(one.place.first, one.place.second)) + ":" +
+                std::to_string(sm_.getColumnNumber(one.place.first, one.place.second)) + ":" + one.name + ":" +
+                std::to_string(body.file) + ":" + std::to_string(body.line) + ":" + std::to_string(body.column) + ";";
+        }
     }
 
     // add_ast_mark with a name as fourth part (code:line:col:name), which
@@ -4632,6 +4664,19 @@ public:
     }
     void note_macro_use(const MacroDefinition &definition) {
         if (const MacroInfo *info = definition.getMacroInfo()) used_macros_.insert(info);
+    }
+    // A user macro expanded in the source text: at the place of its name, the
+    // macro and where it is defined (FileRec.macro_marks for marks a rule moved
+    // to the file before marking it).
+    std::map<std::pair<FileID, unsigned>, std::pair<std::string, SourceLocation>> user_expansions_;
+    void note_user_expansion(const Token &name, const MacroDefinition &definition) {
+        const MacroInfo *info = definition.getMacroInfo();
+        const IdentifierInfo *ident = name.getIdentifierInfo();
+        SourceLocation at = name.getLocation();
+        if (info == nullptr || ident == nullptr || info->tokens().empty() || !at.isFileID() || !user_location(sm_, at)) return;
+        SourceLocation defined = info->getDefinitionLoc();
+        if (!defined.isFileID() || !user_location(sm_, defined)) return;
+        user_expansions_[sm_.getDecomposedLoc(at)] = {ident->getName().str(), defined};
     }
     void note_ifndef(const Token &name, const MacroDefinition &definition) {
         if (definition.getMacroInfo() == nullptr) {
@@ -8209,6 +8254,8 @@ public:
     }
 
     void note_batch61_decl(const Decl *decl) {
+        note_macro_escape(decl->getBeginLoc(), decl->getEndLoc());
+        if (const auto *named = dyn_cast<NamedDecl>(decl)) note_macro_escape(named->getLocation(), decl->getEndLoc());
         if (context_.getLangOpts().CPlusPlus) return;
         if (const auto *declarator = dyn_cast<DeclaratorDecl>(decl)) {
             if (const TypeSourceInfo *written = declarator->getTypeSourceInfo()) {
@@ -8236,7 +8283,24 @@ public:
         return false;
     }
 
+    // Statements that begin in a macro expansion but end outside it (`M(x) + y`):
+    // a mark at their begin is not about the macro body.
+    struct MacroPlace {
+        std::pair<FileID, unsigned> place;
+        std::string name;
+        SourceLocation spelled;
+    };
+    std::vector<MacroPlace> macro_places_;
+    std::set<std::pair<FileID, unsigned>> escaping_place_;
+    void note_macro_escape(SourceLocation begin, SourceLocation end) {
+        if (!begin.isMacroID()) return;
+        SourceLocation from = sm_.getExpansionLoc(begin);
+        if (end.isMacroID() && sm_.getExpansionLoc(end) == from) return;
+        if (from.isValid()) escaping_place_.insert(sm_.getDecomposedLoc(from));
+    }
+
     void note_batch61(const Stmt *stmt) {
+        note_macro_escape(stmt->getBeginLoc(), stmt->getEndLoc());
         if (const auto *label = dyn_cast<CaseStmt>(stmt)) {
             if (!context_.getLangOpts().CPlusPlus) {
                 note_required_constant(label->getLHS());
@@ -14946,7 +15010,7 @@ public:
         NodeRec rec;
         rec.uid = static_cast<int>(nodes.size());
         rec.kind = stmt->getStmtClassName();
-        rec.pos = src_pos_of(stmt->getBeginLoc());
+        rec.pos = src_range_pos(stmt->getBeginLoc(), stmt->getEndLoc());
         rec.from_macro = stmt->getBeginLoc().isMacroID();
         SourceLocation spelled = sm_.getSpellingLoc(stmt->getBeginLoc());
         rec.in_system_header = spelled.isValid() && sm_.isInSystemHeader(spelled);
@@ -15969,6 +16033,7 @@ public:
     void MacroExpands(const Token &name, const MacroDefinition &definition, SourceRange range,
                       const MacroArgs *args) override {
         tables_->note_macro_use(definition);
+        tables_->note_user_expansion(name, definition);
         tables_->note_expansion(pp_, name, definition, args);
         tables_->note_argument_range(definition, range);
         tables_->note_fn_macro_use(pp_, definition, range, args);
