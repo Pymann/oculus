@@ -203,6 +203,8 @@
       # function and class templates and member functions of class templates:
       # "used" when this unit instantiates them, else "unused" (OC-0295)
       - [template_state, string, ""]
+      # function definitions: the flow facts of the call graph rules (doc/ir.md 8.3)
+      - [flow, string, ""]
       - [shape, string, ""]
       # overriders: a default argument that differs from the overridden function's
       - [default_arg_pos, IrPos]

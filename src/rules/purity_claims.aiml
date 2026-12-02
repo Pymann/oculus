@@ -1,0 +1,33 @@
+# OC-0418 unsequenced_attribute_truthful (catalogue in Pymann/coding-rules): a C
+# function declared [[reproducible]] or [[unsequenced]] has the property it claims.
+# Reads marks that the frontend sets (doc/ir.md): purity_write (a store into an
+# object of static storage), purity_read (in an [[unsequenced]] function, a read of
+# a non-const object of static storage) and purity_call (a call of a function that
+# does not claim as much; functions of system headers and calls through pointers
+# are not judged).  The attributes are read from the source text, so they count
+# also where Clang ignores them.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: PurityClaimRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 418, "safety.c23-.11.1.unsequenced_attribute_truthful", "A function declared [[unsequenced]] or [[reproducible]] has that property", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "purity_write", 418, "this stores into an object outside the function, which [[reproducible]] and [[unsequenced]] rule out; the compiler may drop or merge calls", out]
+            - call: [mark_findings, unit, "purity_read", 418, "this reads a modifiable object outside the function, which [[unsequenced]] rules out; the compiler may reorder calls around writes to it", out]
+            - call: [mark_findings, unit, "purity_call", 418, "the called function is not declared with the same property ([[reproducible]] or [[unsequenced]]), so this function cannot promise it either", out]

@@ -6,6 +6,10 @@
 - import: "src/rules/project_uses.aiml"
 - import: "src/rules/project_calls.aiml"
 - import: "src/rules/project_shapes.aiml"
+- import: "src/rules/project_exceptions.aiml"
+- import: "src/rules/project_locks.aiml"
+- import: "src/rules/project_races.aiml"
+- import: "src/rules/purity_claims.aiml"
 - import: "src/rules/file_length.aiml"
 - import: "src/rules/bitfield_type.aiml"
 - import: "src/rules/unions.aiml"
@@ -1046,6 +1050,10 @@
             - call: [<.rules.push, r0411]
             - decl: [r0237, ptr<Rule>, { new: UncalledStaticFunctionRule }]
             - call: [<.rules.push, r0237]
+            - decl: [r0313, ptr<Rule>, { new: ThrowWithinSpecUnitRule }]
+            - call: [<.rules.push, r0313]
+            - decl: [r0418, ptr<Rule>, { new: PurityClaimRule }]
+            - call: [<.rules.push, r0418]
             - call: [<.register_project]
       # The project rules (phase 2, doc/ir.md section 8).
       - def:
@@ -1071,6 +1079,14 @@
             - call: [<.project_rules.push, p0295]
             - decl: [p0278, ptr<ProjectRule>, { new: VirtualBaseOnlyForDiamondRule }]
             - call: [<.project_rules.push, p0278]
+            - decl: [p0385, ptr<ProjectRule>, { new: HandlerForEveryThrowRule }]
+            - call: [<.project_rules.push, p0385]
+            - decl: [p0313, ptr<ProjectRule>, { new: ThrowWithinSpecRule }]
+            - call: [<.project_rules.push, p0313]
+            - decl: [p0408, ptr<ProjectRule>, { new: LockOrderRule }]
+            - call: [<.project_rules.push, p0408]
+            - decl: [p0413, ptr<ProjectRule>, { new: NoDataRaceRule }]
+            - call: [<.project_rules.push, p0413]
       - def:
           name: rule_count
           args: []

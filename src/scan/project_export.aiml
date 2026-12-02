@@ -4,6 +4,7 @@
 - import: "src/ir/ir.aiml"
 - import: "src/ir/project_information.aiml"
 - import: "src/rules/rule_kit.aiml"
+- import: "src/scan/project_flow_export.aiml"
 
 # The declarations with external linkage the user wrote in this unit, and the
 # link names and unresolved template names it uses.
@@ -41,6 +42,9 @@
                   - set: [shape.in_header, { call: [in_header, info, rec.name_pos] }]
                   - set: [shape.used, { eq: [rec.template_state, "used"] }]
                   - call: [facts.templates.push, shape]
+            - if:
+                condition: { gt: [rec.flow.len, 0] }
+                then: [{ call: [export_flow, unit, rec, facts] }]
             - set: [idx, { "+": [idx, 1] }]
       - decl: [seen, map<string:i32>]
       - decl: [names, map<string:i32>]
@@ -292,4 +296,5 @@
                 condition: { "||": [{ call: [exported.contains, ent.name] }, { call: [exported.contains, ent.link_name] }] }
                 then: [{ set: [ent.outside_uses, true] }]
             - set: [eix, { "+": [eix, 1] }]
+      - call: [merge_flows, project, exports]
       - return: project

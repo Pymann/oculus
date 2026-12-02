@@ -364,8 +364,9 @@ LibFunction { name, headers: [string], languages, from_standard,
 
 Implemented (2026-12-02) for OC-0050, OC-0051, OC-0052, OC-0237 (unit and project
 part), OC-0367, OC-0425 (C call facts: `IrNode.call_args`), OC-0245 (`seen_units`),
-OC-0295 (`IrDecl.template_state`) and OC-0278 (base specifiers: `IrNode.spelling`
-"derived|base").
+OC-0295 (`IrDecl.template_state`), OC-0278 (base specifiers: `IrNode.spelling`
+"derived|base") and the call graph rules OC-0313, OC-0385, OC-0408, OC-0413 (flow
+facts, 8.3a).
 Code: `src/ir/project_facts.aiml`, `src/ir/project_information.aiml`,
 `src/scan/project_export.aiml`, `src/rules/project_rule.aiml`; the shim fills
 `IrDecl.link_name`, `type_key`, `is_weak`, `outside_use`, `tentative` and names
@@ -426,6 +427,41 @@ ExportUse    { link_name, pos, use: call|address|read|write, in_function }
   source (8.4).
 - `uses` holds only uses of entities with external linkage, at most one per
   (link name, function, use kind), to keep the export small.
+
+### 8.3a Flow facts per function (call graph rules)
+
+The call graph rules (OC-0313, OC-0385, OC-0408, OC-0413) read one summary per
+function definition, written by the frontend into `IrDecl.flow`
+(`worker/flow_facts.h`) and exported as `ExportFunction` and `ExportEvent`
+(`src/ir/project_flow.aiml`, `src/scan/project_flow_export.aiml`):
+
+```
+ExportFunction { key, name, spec: ""|nothrow|throws:T|U, file_path, line, column,
+                 unit_index, first_event, event_count }
+ExportEvent    { kind: FlowKind, target, line, column, handlers, held, extra, owner }
+FlowKind       = call | raise | lock | trylock | read | write | thread | join
+```
+
+- `key`: the link name (C++: mangled, constructors and destructors as their
+  complete-object variant). Without external linkage it carries "@" and the unit's
+  path, so a static function names the one of its unit. Template instantiations and
+  lambdas are functions of their own; a key repeated by several units (inline
+  functions, instantiations in headers) keeps the first unit's definition.
+- Events in source order: `call` (callee outside system headers, by key), `raise`
+  (a `throw` with an operand: the type and its public bases, as handlers name them),
+  `lock` and `trylock` (C11, POSIX and std mutexes, guards such as `lock_guard`;
+  a mutex is a static object or its field, or `@Class::field` when reached through a
+  pointer or `this`), `read` and `write` (scalar objects of static storage and their
+  fields reached with `.`; not atomic, const or thread-local), `thread` (the entry
+  that thrd_create, pthread_create, std::thread or std::jthread starts, "repeat" in a
+  loop) and `join`.
+- `handlers`: the handlers of the try blocks around the event in the function
+  ("..." for catch (...)); a handler that rethrows counts as none.
+- `held`: the mutexes held on every path to the event in the function (a
+  must-analysis over the CFG; guards release at the end of their scope). Calls are
+  assumed to leave them as they are.
+- Not followed: calls through pointers and virtual dispatch to overriders, arrays,
+  objects reached through pointers, blocks.
 
 ### 8.4 Uses and definitions outside the source (no false positives)
 
@@ -516,8 +552,9 @@ example OC-0237: static functions per TU, external functions per project.
 ### 8.8 Open
 
 - Cache of `UnitExport` files between runs (later).
-- The summaries for the call graph rules (throws, locks, accesses per function) are
-  the next step after the declaration rules.
+- Flow facts (8.3a): function pointers and virtual dispatch, arrays and objects
+  behind pointers, atomics used as flags (an acquire/release pair orders other
+  accesses) are not followed yet.
 
 ## 9. Check against representative rules
 

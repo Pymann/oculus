@@ -1,0 +1,133 @@
+# Phase 2 flow facts (doc/ir.md section 8.3): IrDecl.flow of a function definition
+# into the unit's export, and the merge into the ProjectInformation.
+
+- import: "src/ir/ir.aiml"
+- import: "src/ir/project_information.aiml"
+- import: "src/rules/rule_kit.aiml"
+
+# The function blocks and events of one definition (worker/flow_facts.h).
+- def:
+    name: export_flow
+    args: [[unit, IrUnit], [rec, ref<IrDecl>], [facts, ref<UnitExport>]]
+    return: void
+    body:
+      - decl: [file_path, string, { call: [finding_file, unit, rec.name_pos.file_uid] }]
+      - decl: [lines, list<string>, { call: [rec.flow.split, "\n"] }]
+      - decl: [blocks, i32, 0]
+      - decl: [current, i32, -1]
+      - decl: [codes, map<string:i32>]
+      - call: [codes.set, "call", FlowKind.call]
+      - call: [codes.set, "throw", FlowKind.raise]
+      - call: [codes.set, "lock", FlowKind.lock]
+      - call: [codes.set, "trylock", FlowKind.trylock]
+      - call: [codes.set, "read", FlowKind.read]
+      - call: [codes.set, "write", FlowKind.write]
+      - call: [codes.set, "thread", FlowKind.thread]
+      - call: [codes.set, "join", FlowKind.join]
+      - decl: [lix, i32, 0]
+      - while:
+          condition: { lt: [lix, lines.len] }
+          body:
+            - decl: [text, string, { at: [lines, lix] }]
+            - decl: [parts, list<string>, { call: [text.split, ";"] }]
+            - if:
+                condition: { "&&": [{ gte: [parts.len, 5] }, { eq: [{ at: [parts, 0] }, "F"] }] }
+                then:
+                  - decl: [fresh, ExportFunction]
+                  - set: [fresh.key, { call: [flow_key, { at: [parts, 1] }, unit.file_name] }]
+                  - set: [fresh.name, rec.name]
+                  - if: { condition: { gt: [blocks, 0] }, then: [{ set: [fresh.name, "a lambda in ${rec.name}"] }] }
+                  - set: [fresh.spec, { at: [parts, 2] }]
+                  - set: [fresh.file_path, file_path]
+                  - decl: [line_text, string, { at: [parts, 3] }]
+                  - decl: [column_text, string, { at: [parts, 4] }]
+                  - set: [fresh.line, { call: [line_text.parse_i32] }]
+                  - set: [fresh.column, { call: [column_text.parse_i32] }]
+                  - set: [fresh.first_event, facts.events.len]
+                  - set: [current, facts.functions.len]
+                  - call: [facts.functions.push, fresh]
+                  - set: [blocks, { "+": [blocks, 1] }]
+            - if:
+                condition: { "&&": [{ gte: [parts.len, 8] }, { eq: [{ at: [parts, 0] }, "E"] }, { gte: [current, 0] }] }
+                then:
+                  - decl: [happening, ExportEvent]
+                  - set: [happening.kind, { call: [codes.get, { at: [parts, 1] }, FlowKind.unknown] }]
+                  - set: [happening.target, { call: [flow_key, { at: [parts, 2] }, unit.file_name] }]
+                  - decl: [line_text, string, { at: [parts, 3] }]
+                  - decl: [column_text, string, { at: [parts, 4] }]
+                  - set: [happening.line, { call: [line_text.parse_i32] }]
+                  - set: [happening.column, { call: [column_text.parse_i32] }]
+                  - set: [happening.handlers, { at: [parts, 5] }]
+                  - set: [happening.held, { call: [flow_keys, { at: [parts, 6] }, unit.file_name] }]
+                  - set: [happening.extra, { at: [parts, 7] }]
+                  - set: [happening.owner, current]
+                  - call: [facts.events.push, happening]
+                  - decl: [owner, ref<ExportFunction>, { at: [facts.functions, current] }]
+                  - set: [owner.event_count, { "+": [owner.event_count, 1] }]
+            - set: [lix, { "+": [lix, 1] }]
+
+# A key without external linkage ("=name") names the one in this unit.
+- def:
+    name: flow_key
+    args: [[key, string], [unit_path, string]]
+    return: string
+    body:
+      - if: { condition: { call: [key.starts_with, "="] }, then: [{ return: "${key}@${unit_path}" }] }
+      - return: key
+
+- def:
+    name: flow_keys
+    args: [[keys, string], [unit_path, string]]
+    return: string
+    body:
+      - if: { condition: { eq: [keys.len, 0] }, then: [{ return: "" }] }
+      - decl: [parts, list<string>, { call: [keys.split, "|"] }]
+      - decl: [out, string, ""]
+      - decl: [pix, i32, 0]
+      - while:
+          condition: { lt: [pix, parts.len] }
+          body:
+            - decl: [one, string, { call: [flow_key, { at: [parts, pix] }, unit_path] }]
+            - if: { condition: { gt: [out.len, 0] }, then: [{ set: [out, "${out}|"] }] }
+            - set: [out, "${out}${one}"]
+            - set: [pix, { "+": [pix, 1] }]
+      - return: out
+
+# The functions of all units into the project: a key already there (an inline
+# function or template instantiation of a header) keeps its first definition.
+- def:
+    name: merge_flows
+    args: [[project, ref<ProjectInformation>], [exports, list<UnitExport>]]
+    return: void
+    body:
+      - decl: [known, map<string:i32>]
+      - decl: [uix, i32, 0]
+      - while:
+          condition: { lt: [uix, exports.len] }
+          body:
+            - decl: [facts, ref<UnitExport>, { at: [exports, uix] }]
+            - decl: [fix, i32, 0]
+            - while:
+                condition: { lt: [fix, facts.functions.len] }
+                body:
+                  - decl: [one, ref<ExportFunction>, { at: [facts.functions, fix] }]
+                  - if:
+                      condition: { eq: [{ call: [known.has, one.key] }, 0] }
+                      then:
+                        - decl: [placed, i32, project.functions.len]
+                        - call: [known.set, one.key, placed]
+                        - call: [project.functions.push, one]
+                        - decl: [stored, ref<ExportFunction>, { at: [project.functions, placed] }]
+                        - set: [stored.unit_index, uix]
+                        - set: [stored.first_event, project.events.len]
+                        - decl: [eix, i32, 0]
+                        - while:
+                            condition: { lt: [eix, one.event_count] }
+                            body:
+                              - decl: [moved, i32, project.events.len]
+                              - call: [project.events.push, { at: [facts.events, { "+": [one.first_event, eix] }] }]
+                              - decl: [copy, ref<ExportEvent>, { at: [project.events, moved] }]
+                              - set: [copy.owner, placed]
+                              - set: [eix, { "+": [eix, 1] }]
+                  - set: [fix, { "+": [fix, 1] }]
+            - set: [uix, { "+": [uix, 1] }]

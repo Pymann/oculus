@@ -1,0 +1,2 @@
+bad_bank.c:17:5
+bad_bank.c:24:20

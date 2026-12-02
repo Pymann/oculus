@@ -1,0 +1,42 @@
+# Phase 2 flow facts (doc/ir.md section 8.3): the functions a unit defines and what
+# happens in them that the call graph rules read (OC-0313, OC-0385, OC-0408,
+# OC-0413).  Read from IrDecl.flow (worker/flow_facts.h) by `export_flow`.
+
+# A function definition (a lambda is one of its own).  `key` is the link name; a
+# key without external linkage carries "@" and the unit's path, so that it names
+# the one function.  `spec`: "nothrow", "throws:T|U" (a dynamic exception
+# specification) or "".  Its events are `event_count` events from `first_event` on.
+- model:
+    name: ExportFunction
+    fields:
+      - [key, string, ""]
+      - [name, string, ""]
+      - [spec, string, ""]
+      - [file_path, string, ""]
+      - [line, i32, 0]
+      - [column, i32, 0]
+      - [unit_index, i32, -1]
+      - [first_event, i32, 0]
+      - [event_count, i32, 0]
+
+# What an event is (worker/flow_facts.h: call, throw, lock, trylock, read, write,
+# thread, join).
+- enum:
+    name: FlowKind
+    values: [unknown, call, raise, lock, trylock, read, write, thread, join]
+
+# One event of a function, in source order, `kind` a FlowKind.  `handlers` the handlers around it in
+# its function ("A|B", "..." for catch (...)), `held` the mutexes held there on
+# every path ("|"-joined keys), `extra` the mutex or object as written, or
+# "repeat" for a thread started in a loop.  `owner` indexes the functions.
+- model:
+    name: ExportEvent
+    fields:
+      - [kind, i32, 0]
+      - [target, string, ""]
+      - [line, i32, 0]
+      - [column, i32, 0]
+      - [handlers, string, ""]
+      - [held, string, ""]
+      - [extra, string, ""]
+      - [owner, i32, -1]

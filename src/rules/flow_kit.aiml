@@ -1,0 +1,205 @@
+# The call graph of the project rules over flow facts (OC-0313, OC-0385, OC-0408,
+# OC-0413): functions by key, the callee of each call and thread event, the
+# callers of each function, and sets of strings per function.
+
+- import: "src/ir/project_information.aiml"
+- import: "src/report/finding.aiml"
+
+# `callee` per event: the function a call or thread event names (-1: not defined
+# in the project, or another kind); `call_head` per function its last caller event
+# and `call_next` per event the caller event before it (a list through the events).
+- model:
+    name: FlowGraph
+    fields:
+      - [fn_at, map<string:i32>]
+      - [callee, list<i32>]
+      - [call_head, list<i32>]
+      - [call_next, list<i32>]
+
+# Strings per function, each once (`seen` "fn#item").  The entries are also the
+# work list: `owner` and `item` per entry, `head` per function its last entry and
+# `next` per entry the entry before it.
+- model:
+    name: FnSets
+    fields:
+      - [seen, map<string:i32>]
+      - [head, list<i32>]
+      - [next, list<i32>]
+      - [owner, list<i32>]
+      - [item, list<string>]
+
+- def:
+    name: flow_graph
+    args: [[project, ProjectInformation]]
+    return: FlowGraph
+    body:
+      - decl: [graph, FlowGraph]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, project.functions.len] }
+          body:
+            - decl: [one, ref<ExportFunction>, { at: [project.functions, fix] }]
+            - call: [graph.fn_at.set, one.key, fix]
+            - call: [graph.call_head.push, -1]
+            - set: [fix, { "+": [fix, 1] }]
+      - decl: [eix, i32, 0]
+      - while:
+          condition: { lt: [eix, project.events.len] }
+          body:
+            - decl: [happening, ref<ExportEvent>, { at: [project.events, eix] }]
+            - decl: [target, i32, -1]
+            - if:
+                condition: { "||": [{ eq: [happening.kind, FlowKind.call] }, { eq: [happening.kind, FlowKind.thread] }] }
+                then: [{ set: [target, { call: [graph.fn_at.get, happening.target, -1] }] }]
+            - call: [graph.callee.push, target]
+            - call: [graph.call_next.push, -1]
+            - if:
+                condition: { "&&": [{ gte: [target, 0] }, { eq: [happening.kind, FlowKind.call] }] }
+                then:
+                  - idx: [graph.call_next, eix, { at: [graph.call_head, target] }]
+                  - idx: [graph.call_head, target, eix]
+            - set: [eix, { "+": [eix, 1] }]
+      - return: graph
+
+- def:
+    name: fn_sets
+    args: [[count, i32]]
+    return: FnSets
+    body:
+      - decl: [sets, FnSets]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, count] }
+          body:
+            - call: [sets.head.push, -1]
+            - set: [fix, { "+": [fix, 1] }]
+      - return: sets
+
+# Adds `item` to the set of function `owner`; false if it was there.
+- def:
+    name: fn_set_add
+    args: [[sets, ref<FnSets>], [owner, i32], [item, string]]
+    return: bool
+    body:
+      - decl: [key, string, "${owner}#${item}"]
+      - if: { condition: { gt: [{ call: [sets.seen.has, key] }, 0] }, then: [{ return: false }] }
+      - call: [sets.seen.set, key, 1]
+      - decl: [entry, i32, sets.item.len]
+      - call: [sets.owner.push, owner]
+      - call: [sets.item.push, item]
+      - call: [sets.next.push, { at: [sets.head, owner] }]
+      - idx: [sets.head, owner, entry]
+      - return: true
+
+# Some handler of the list ("A|B", "..." catches everything) catches one of the
+# names a thrown type is caught by.
+- def:
+    name: handler_catches
+    args: [[handlers, string], [names, string]]
+    return: bool
+    body:
+      - if: { condition: { eq: [handlers.len, 0] }, then: [{ return: false }] }
+      - decl: [catching, list<string>, { call: [handlers.split, "|"] }]
+      - if: { condition: { call: [catching.contains, "..."] }, then: [{ return: true }] }
+      - decl: [caught, list<string>, { call: [names.split, "|"] }]
+      - decl: [nix, i32, 0]
+      - while:
+          condition: { lt: [nix, caught.len] }
+          body:
+            - if: { condition: { call: [catching.contains, { at: [caught, nix] }] }, then: [{ return: true }] }
+            - set: [nix, { "+": [nix, 1] }]
+      - return: false
+
+# A dynamic exception specification ("throws:A|B") allows the thrown type.
+- def:
+    name: spec_allows
+    args: [[spec, string], [names, string]]
+    return: bool
+    body:
+      - if: { condition: { eq: [{ call: [spec.starts_with, "throws:"] }, false] }, then: [{ return: true }] }
+      - decl: [listed, string, { call: [spec.substr, 7, { "-": [spec.len, 7] }] }]
+      - return: { call: [handler_catches, listed, names] }
+
+# Sets of keys written "a|b|c".
+- def:
+    name: key_set_has
+    args: [[keys, string], [key, string]]
+    return: bool
+    body:
+      - if: { condition: { eq: [keys.len, 0] }, then: [{ return: false }] }
+      - decl: [parts, list<string>, { call: [keys.split, "|"] }]
+      - return: { call: [parts.contains, key] }
+
+- def:
+    name: key_set_union
+    args: [[left, string], [right, string]]
+    return: string
+    body:
+      - if: { condition: { eq: [right.len, 0] }, then: [{ return: left }] }
+      - if: { condition: { eq: [left.len, 0] }, then: [{ return: right }] }
+      - decl: [out, string, left]
+      - decl: [parts, list<string>, { call: [right.split, "|"] }]
+      - decl: [pix, i32, 0]
+      - while:
+          condition: { lt: [pix, parts.len] }
+          body:
+            - decl: [one, string, { at: [parts, pix] }]
+            - if: { condition: { eq: [{ call: [key_set_has, out, one] }, false] }, then: [{ set: [out, "${out}|${one}"] }] }
+            - set: [pix, { "+": [pix, 1] }]
+      - return: out
+
+- def:
+    name: key_set_meet
+    args: [[left, string], [right, string]]
+    return: string
+    body:
+      - if: { condition: { "||": [{ eq: [left.len, 0] }, { eq: [right.len, 0] }] }, then: [{ return: "" }] }
+      - decl: [out, string, ""]
+      - decl: [parts, list<string>, { call: [left.split, "|"] }]
+      - decl: [pix, i32, 0]
+      - while:
+          condition: { lt: [pix, parts.len] }
+          body:
+            - decl: [one, string, { at: [parts, pix] }]
+            - if:
+                condition: { call: [key_set_has, right, one] }
+                then:
+                  - if: { condition: { gt: [out.len, 0] }, then: [{ set: [out, "${out}|"] }] }
+                  - set: [out, "${out}${one}"]
+            - set: [pix, { "+": [pix, 1] }]
+      - return: out
+
+# The first name of a thrown type's list (the type itself).
+- def:
+    name: first_key
+    args: [[keys, string]]
+    return: string
+    body:
+      - decl: [parts, list<string>, { call: [keys.split, "|"] }]
+      - if: { condition: { eq: [parts.len, 0] }, then: [{ return: keys }] }
+      - return: { at: [parts, 0] }
+
+# A finding at an event, in the file of its function.
+- def:
+    name: event_finding
+    args: [[project, ProjectInformation], [eix, i32], [rule_id, i32], [message, string]]
+    return: Finding
+    body:
+      - decl: [hit, Finding]
+      - decl: [happening, ref<ExportEvent>, { at: [project.events, eix] }]
+      - decl: [owner, ref<ExportFunction>, { at: [project.functions, happening.owner] }]
+      - set: [hit.file_name, owner.file_path]
+      - set: [hit.line, happening.line]
+      - set: [hit.column, happening.column]
+      - set: [hit.rule_id, rule_id]
+      - set: [hit.message, message]
+      - return: hit
+
+- def:
+    name: event_place
+    args: [[project, ProjectInformation], [eix, i32]]
+    return: string
+    body:
+      - decl: [happening, ref<ExportEvent>, { at: [project.events, eix] }]
+      - decl: [owner, ref<ExportFunction>, { at: [project.functions, happening.owner] }]
+      - return: "${owner.file_path}:${happening.line}"

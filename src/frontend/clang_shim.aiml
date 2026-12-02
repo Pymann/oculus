@@ -111,6 +111,7 @@
       - link_name
       - type_key
       - template_state
+      - flow
 
 - enum:
     name: ClangDeclNum

@@ -1,0 +1,402 @@
+# OC-0413 no_data_race (catalogue in Pymann/coding-rules), phase 2, from the flow
+# facts (doc/ir.md section 8.3).
+#
+# Threads: each function a thread start names (thrd_create, pthread_create,
+# std::thread, std::jthread) is one thread context, started more than once when
+# two starts name it or one start sits in a loop; the main thread is one more
+# context, for the code it runs while threads it started may run.  That window of
+# a function on main's sequential path runs from its first thread start (or a call
+# of a function that leaves a thread running) to its last join after it (or a call
+# of a function that joins); without such a join to the end of the function.
+# Code before the window and after it, and what it calls there, runs alone.
+#
+# A context reaches the functions its entry calls; the mutexes held on every call
+# path into a function (per context) count as held in it.  Accessed objects are
+# scalar objects of static storage and their fields, not atomic, const or
+# thread-local; arrays and objects reached through pointers are not followed.
+# Reported: a write that another access in another context (or in the same one,
+# started twice) races with: no mutex is held at both.  Once per written place.
+
+- import: "src/ir/project_information.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/project_rule.aiml"
+- import: "src/rules/flow_kit.aiml"
+
+# Per context the held mutexes per function ("ctx#fn"), and the work list of
+# (context, function) to visit; `reached_*` every pair once.
+- model:
+    name: ThreadContexts
+    fields:
+      - [held_in, map<string:string>]
+      - [work_ctx, list<i32>]
+      - [work_fn, list<i32>]
+      - [reached_ctx, list<i32>]
+      - [reached_fn, list<i32>]
+      # per function: it joins a thread (itself or by a call); it leaves one running
+      - [joining, list<i32>]
+      - [opening, list<i32>]
+
+# The accesses per object: `head` the last access of each object, `next` the one
+# before; per access its context, event and the mutexes held.
+- model:
+    name: ObjectAccesses
+    fields:
+      - [head, map<string:i32>]
+      - [next, list<i32>]
+      - [ctx, list<i32>]
+      - [event, list<i32>]
+      - [held, list<string>]
+
+- class:
+    name: NoDataRaceRule
+    implements: [ProjectRule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 413, "safety.c11-.18.2.no_data_race", "Objects shared between threads are accessed under synchronisation", "error", "c,c++"] }
+      - def:
+          name: per_program
+          args: []
+          return: bool
+          body:
+            - return: true
+      - def:
+          name: check_project
+          args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - if: { condition: { "||": [{ eq: [project.complete, false] }, { gt: [project.main_units, 1] }] }, then: [{ return: null }] }
+            - decl: [graph, FlowGraph, { call: [flow_graph, project] }]
+            # thread entries, how often each is started
+            - decl: [entries, list<i32>]
+            - decl: [starts, list<i32>]
+            - decl: [slot_of, map<string:i32>]
+            - decl: [eix, i32, 0]
+            - while:
+                condition: { lt: [eix, project.events.len] }
+                body:
+                  - decl: [happening, ref<ExportEvent>, { at: [project.events, eix] }]
+                  - decl: [entry, i32, { at: [graph.callee, eix] }]
+                  - if:
+                      condition: { "&&": [{ eq: [happening.kind, FlowKind.thread] }, { gte: [entry, 0] }] }
+                      then:
+                        - decl: [slot, i32, { call: [slot_of.get, "${entry}", -1] }]
+                        - if:
+                            condition: { lt: [slot, 0] }
+                            then:
+                              - set: [slot, entries.len]
+                              - call: [slot_of.set, "${entry}", slot]
+                              - call: [entries.push, entry]
+                              - call: [starts.push, 0]
+                        - decl: [count, i32, { "+": [{ at: [starts, slot] }, 1] }]
+                        - if: { condition: { eq: [happening.extra, "repeat"] }, then: [{ set: [count, { "+": [count, 1] }] }] }
+                        - idx: [starts, slot, count]
+                  - set: [eix, { "+": [eix, 1] }]
+            - if: { condition: { eq: [entries.len, 0] }, then: [{ return: null }] }
+            - decl: [state, ThreadContexts]
+            - set: [state.joining, { call: [joining_functions, project, graph] }]
+            - set: [state.opening, { call: [opening_functions, project, graph, state.joining] }]
+            - decl: [found, ObjectAccesses]
+            - decl: [cix, i32, 0]
+            - while:
+                condition: { lt: [cix, entries.len] }
+                body:
+                  - call: [seed_context, state, cix, { at: [entries, cix] }, ""]
+                  - set: [cix, { "+": [cix, 1] }]
+            - call: [main_windows, project, graph, state, found]
+            - call: [spread_contexts, project, graph, state]
+            - call: [collect_accesses, project, state, found]
+            - call: [report_races, project, found, starts, out]
+
+# A function joins a thread, itself or by a call.
+- def:
+    name: joining_functions
+    args: [[project, ProjectInformation], [graph, FlowGraph]]
+    return: list<i32>
+    body:
+      - decl: [flags, list<i32>]
+      - decl: [work, list<i32>]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, project.functions.len] }
+          body:
+            - call: [flags.push, 0]
+            - set: [fix, { "+": [fix, 1] }]
+      - decl: [eix, i32, 0]
+      - while:
+          condition: { lt: [eix, project.events.len] }
+          body:
+            - decl: [happening, ref<ExportEvent>, { at: [project.events, eix] }]
+            - if:
+                condition: { "&&": [{ eq: [happening.kind, FlowKind.join] }, { eq: [{ at: [flags, happening.owner] }, 0] }] }
+                then:
+                  - idx: [flags, happening.owner, 1]
+                  - call: [work.push, happening.owner]
+            - set: [eix, { "+": [eix, 1] }]
+      - decl: [wix, i32, 0]
+      - while:
+          condition: { lt: [wix, work.len] }
+          body:
+            - decl: [cix, i32, { at: [graph.call_head, { at: [work, wix] }] }]
+            - while:
+                condition: { gte: [cix, 0] }
+                body:
+                  - decl: [call, ref<ExportEvent>, { at: [project.events, cix] }]
+                  - if:
+                      condition: { eq: [{ at: [flags, call.owner] }, 0] }
+                      then:
+                        - idx: [flags, call.owner, 1]
+                        - call: [work.push, call.owner]
+                  - set: [cix, { at: [graph.call_next, cix] }]
+            - set: [wix, { "+": [wix, 1] }]
+      - return: flags
+
+# A function leaves a thread running: its window does not close.
+- def:
+    name: opening_functions
+    args: [[project, ProjectInformation], [graph, FlowGraph], [joining, list<i32>]]
+    return: list<i32>
+    body:
+      - decl: [flags, list<i32>]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, project.functions.len] }
+          body:
+            - call: [flags.push, 0]
+            - set: [fix, { "+": [fix, 1] }]
+      - decl: [round, i32, 0]
+      - decl: [changed, bool, true]
+      - while:
+          condition: { "&&": [changed, { lt: [round, 16] }] }
+          body:
+            - set: [changed, false]
+            - set: [fix, 0]
+            - while:
+                condition: { lt: [fix, project.functions.len] }
+                body:
+                  - decl: [window, list<i32>, { call: [thread_window, project, graph, fix, joining, flags] }]
+                  - decl: [open, i32, 0]
+                  - if: { condition: { "&&": [{ gte: [{ at: [window, 0] }, 0] }, { lt: [{ at: [window, 1] }, 0] }] }, then: [{ set: [open, 1] }] }
+                  - if:
+                      condition: { neq: [open, { at: [flags, fix] }] }
+                      then:
+                        - idx: [flags, fix, open]
+                        - set: [changed, true]
+                  - set: [fix, { "+": [fix, 1] }]
+            - set: [round, { "+": [round, 1] }]
+      - return: flags
+
+# The window of a function: [first start, last join after it] as event indices
+# (-1, -1 without a start; second -1 when no join follows).
+- def:
+    name: thread_window
+    args: [[project, ProjectInformation], [graph, FlowGraph], [fix, i32], [joining, list<i32>], [opening, list<i32>]]
+    return: list<i32>
+    body:
+      - decl: [one, ref<ExportFunction>, { at: [project.functions, fix] }]
+      - decl: [first, i32, -1]
+      - decl: [last, i32, -1]
+      - decl: [eix, i32, one.first_event]
+      - decl: [stop, i32, { "+": [one.first_event, one.event_count] }]
+      - while:
+          condition: { lt: [eix, stop] }
+          body:
+            - decl: [happening, ref<ExportEvent>, { at: [project.events, eix] }]
+            - decl: [callee, i32, { at: [graph.callee, eix] }]
+            - decl: [starts, bool, { eq: [happening.kind, FlowKind.thread] }]
+            - decl: [joins, bool, { eq: [happening.kind, FlowKind.join] }]
+            - if:
+                condition: { "&&": [{ eq: [happening.kind, FlowKind.call] }, { gte: [callee, 0] }] }
+                then:
+                  - set: [starts, { eq: [{ at: [opening, callee] }, 1] }]
+                  - set: [joins, { eq: [{ at: [joining, callee] }, 1] }]
+            - if: { condition: { "&&": [starts, { lt: [first, 0] }] }, then: [{ set: [first, eix] }] }
+            - if: { condition: { "&&": [joins, { gte: [first, 0] }, { gt: [eix, first] }] }, then: [{ set: [last, eix] }] }
+            - set: [eix, { "+": [eix, 1] }]
+      - return: [first, last]
+
+- def:
+    name: seed_context
+    args: [[state, ref<ThreadContexts>], [ctx, i32], [fix, i32], [held, string]]
+    return: void
+    body:
+      - decl: [key, string, "${ctx}#${fix}"]
+      - if:
+          condition: { eq: [{ call: [state.held_in.has, key] }, 0] }
+          then:
+            - call: [state.held_in.set, key, held]
+            - call: [state.work_ctx.push, ctx]
+            - call: [state.work_fn.push, fix]
+            - call: [state.reached_ctx.push, ctx]
+            - call: [state.reached_fn.push, fix]
+            - return: null
+      - decl: [old, string, { call: [state.held_in.get, key, ""] }]
+      - decl: [meet, string, { call: [key_set_meet, old, held] }]
+      - if:
+          condition: { neq: [meet.len, old.len] }
+          then:
+            - call: [state.held_in.set, key, meet]
+            - call: [state.work_ctx.push, ctx]
+            - call: [state.work_fn.push, fix]
+
+# main's sequential path: the windows seed main's context (the last one) and
+# record its accesses there.
+- def:
+    name: main_windows
+    args: [[project, ProjectInformation], [graph, FlowGraph], [state, ref<ThreadContexts>], [found, ref<ObjectAccesses>]]
+    return: void
+    body:
+      - decl: [main_at, i32, { call: [graph.fn_at.get, "main", -1] }]
+      - if: { condition: { lt: [main_at, 0] }, then: [{ return: null }] }
+      - decl: [main_ctx, i32, 1000000]
+      - decl: [sequence, list<i32>]
+      - decl: [seen, map<string:i32>]
+      - call: [sequence.push, main_at]
+      - call: [seen.set, "${main_at}", 1]
+      - decl: [six, i32, 0]
+      - while:
+          condition: { lt: [six, sequence.len] }
+          body:
+            - decl: [fix, i32, { at: [sequence, six] }]
+            - decl: [window, list<i32>, { call: [thread_window, project, graph, fix, state.joining, state.opening] }]
+            - decl: [first, i32, { at: [window, 0] }]
+            - decl: [last, i32, { at: [window, 1] }]
+            - decl: [one, ref<ExportFunction>, { at: [project.functions, fix] }]
+            - decl: [eix, i32, one.first_event]
+            - decl: [stop, i32, { "+": [one.first_event, one.event_count] }]
+            - while:
+                condition: { lt: [eix, stop] }
+                body:
+                  - decl: [happening, ref<ExportEvent>, { at: [project.events, eix] }]
+                  - decl: [inside, bool, { "&&": [{ gte: [first, 0] }, { gt: [eix, first] }, { "||": [{ lt: [last, 0] }, { lt: [eix, last] }] }] }]
+                  - decl: [callee, i32, { at: [graph.callee, eix] }]
+                  - if:
+                      condition: { "&&": [{ eq: [happening.kind, FlowKind.call] }, { gte: [callee, 0] }] }
+                      then:
+                        - if: { condition: inside, then: [{ call: [seed_context, state, main_ctx, callee, happening.held] }] }
+                        - if:
+                            condition: { "&&": [{ eq: [inside, false] }, { eq: [{ call: [seen.has, "${callee}"] }, 0] }] }
+                            then:
+                              - call: [seen.set, "${callee}", 1]
+                              - call: [sequence.push, callee]
+                  - if:
+                      condition: { "&&": [inside, { "||": [{ eq: [happening.kind, FlowKind.read] }, { eq: [happening.kind, FlowKind.write] }] }] }
+                      then: [{ call: [add_access, found, main_ctx, eix, happening.target, happening.held] }]
+                  - set: [eix, { "+": [eix, 1] }]
+            - set: [six, { "+": [six, 1] }]
+
+# Every context into the functions it calls, with the mutexes held on the way.
+- def:
+    name: spread_contexts
+    args: [[project, ProjectInformation], [graph, FlowGraph], [state, ref<ThreadContexts>]]
+    return: void
+    body:
+      - decl: [wix, i32, 0]
+      - while:
+          condition: { "&&": [{ lt: [wix, state.work_fn.len] }, { lt: [wix, 2000000] }] }
+          body:
+            - decl: [ctx, i32, { at: [state.work_ctx, wix] }]
+            - decl: [fix, i32, { at: [state.work_fn, wix] }]
+            - decl: [held, string, { call: [state.held_in.get, "${ctx}#${fix}", ""] }]
+            - decl: [one, ref<ExportFunction>, { at: [project.functions, fix] }]
+            - decl: [eix, i32, one.first_event]
+            - decl: [stop, i32, { "+": [one.first_event, one.event_count] }]
+            - while:
+                condition: { lt: [eix, stop] }
+                body:
+                  - decl: [happening, ref<ExportEvent>, { at: [project.events, eix] }]
+                  - decl: [callee, i32, { at: [graph.callee, eix] }]
+                  - if:
+                      condition: { "&&": [{ eq: [happening.kind, FlowKind.call] }, { gte: [callee, 0] }] }
+                      then: [{ call: [seed_context, state, ctx, callee, { call: [key_set_union, held, happening.held] }] }]
+                  - set: [eix, { "+": [eix, 1] }]
+            - set: [wix, { "+": [wix, 1] }]
+
+- def:
+    name: collect_accesses
+    args: [[project, ProjectInformation], [state, ref<ThreadContexts>], [found, ref<ObjectAccesses>]]
+    return: void
+    body:
+      - decl: [rix, i32, 0]
+      - while:
+          condition: { lt: [rix, state.reached_fn.len] }
+          body:
+            - decl: [ctx, i32, { at: [state.reached_ctx, rix] }]
+            - decl: [fix, i32, { at: [state.reached_fn, rix] }]
+            - decl: [held, string, { call: [state.held_in.get, "${ctx}#${fix}", ""] }]
+            - decl: [one, ref<ExportFunction>, { at: [project.functions, fix] }]
+            - decl: [eix, i32, one.first_event]
+            - decl: [stop, i32, { "+": [one.first_event, one.event_count] }]
+            - while:
+                condition: { lt: [eix, stop] }
+                body:
+                  - decl: [happening, ref<ExportEvent>, { at: [project.events, eix] }]
+                  - if:
+                      condition: { "||": [{ eq: [happening.kind, FlowKind.read] }, { eq: [happening.kind, FlowKind.write] }] }
+                      then: [{ call: [add_access, found, ctx, eix, happening.target, { call: [key_set_union, held, happening.held] }] }]
+                  - set: [eix, { "+": [eix, 1] }]
+            - set: [rix, { "+": [rix, 1] }]
+
+- def:
+    name: add_access
+    args: [[found, ref<ObjectAccesses>], [ctx, i32], [eix, i32], [object, string], [held, string]]
+    return: void
+    body:
+      - decl: [slot, i32, found.event.len]
+      - call: [found.next.push, { call: [found.head.get, object, -1] }]
+      - call: [found.ctx.push, ctx]
+      - call: [found.event.push, eix]
+      - call: [found.held.push, held]
+      - call: [found.head.set, object, slot]
+
+# A write races with an access of another context (or of its own, started more
+# than once) when no mutex is held at both.
+- def:
+    name: report_races
+    args: [[project, ProjectInformation], [found, ref<ObjectAccesses>], [starts, list<i32>], [out, list<Finding>]]
+    return: void
+    body:
+      - decl: [reported, map<string:i32>]
+      - decl: [aix, i32, 0]
+      - while:
+          condition: { lt: [aix, found.event.len] }
+          body:
+            - decl: [wix, i32, { at: [found.event, aix] }]
+            - decl: [written, ref<ExportEvent>, { at: [project.events, wix] }]
+            - decl: [place, string, "${written.owner}:${written.line}:${written.column}"]
+            - if:
+                condition: { "&&": [{ eq: [written.kind, FlowKind.write] }, { eq: [{ call: [reported.has, place] }, 0] }] }
+                then:
+                  - decl: [mine, i32, { at: [found.ctx, aix] }]
+                  - decl: [several, bool, { "&&": [{ lt: [mine, starts.len] }, { gte: [mine, 0] }] }]
+                  - if: { condition: several, then: [{ set: [several, { gte: [{ at: [starts, mine] }, 2] }] }] }
+                  - decl: [other, i32, { call: [found.head.get, written.target, -1] }]
+                  - decl: [budget, i32, 400]
+                  - while:
+                      condition: { "&&": [{ gte: [other, 0] }, { gt: [budget, 0] }] }
+                      body:
+                        - decl: [theirs, i32, { at: [found.ctx, other] }]
+                        - decl: [apart, bool, { neq: [theirs, mine] }]
+                        - if: { condition: { "&&": [{ eq: [theirs, mine] }, several] }, then: [{ set: [apart, true] }] }
+                        - decl: [shared, string, { call: [key_set_meet, { at: [found.held, aix] }, { at: [found.held, other] }] }]
+                        - if:
+                            condition: { "&&": [apart, { eq: [shared.len, 0] }] }
+                            then:
+                              - call: [reported.set, place, 1]
+                              - decl: [oix, i32, { at: [found.event, other] }]
+                              - decl: [seen_event, ref<ExportEvent>, { at: [project.events, oix] }]
+                              - decl: [verb, string, "read"]
+                              - if: { condition: { eq: [seen_event.kind, FlowKind.write] }, then: [{ set: [verb, "written"] }] }
+                              - decl: [site, string, { call: [event_place, project, oix] }]
+                              - decl: [message, string, "'${written.extra}' is written here and ${verb} at ${site} by another thread, with no mutex held at both; that is a data race (hold one mutex at both, or make it atomic)"]
+                              - if: { condition: { eq: [oix, wix] }, then: [{ set: [message, "'${written.extra}' is written here by more than one thread running this code, with no mutex held; that is a data race (hold a mutex here, or make it atomic)"] }] }
+                              - call: [out.push, { call: [event_finding, project, wix, 413, message] }]
+                              - set: [other, -1]
+                        - if: { condition: { gte: [other, 0] }, then: [{ set: [other, { at: [found.next, other] }] }] }
+                        - set: [budget, { "-": [budget, 1] }]
+            - set: [aix, { "+": [aix, 1] }]

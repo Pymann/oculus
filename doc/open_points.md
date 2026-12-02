@@ -749,3 +749,10 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   fmt unless `library: true` (then 2 true findings in the tests). Programs with
   one `main` and no `library` count project headers as non-interface, so sqlite
   gives 158 OC-0052 findings for API declared in `sqlite3.h`.
+- **Phase 2 call graph (OC-0313, OC-0385, OC-0408, OC-0413) and OC-0418**: flow
+  facts per function (doc/ir.md 8.3a). Calls through pointers, virtual dispatch to
+  overriders, arrays, objects behind pointers and atomic flags are not followed, so
+  races and throws reached only that way are not found. Real projects: no findings
+  in sqlite (mutexes reached through pointers), imgui (no threads); fmt and yyjson
+  have several `main` and no `programs`, so the per-program rules were skipped;
+  Zephyr not rerun. The flow facts add about 1 MB of text per fmt test unit.

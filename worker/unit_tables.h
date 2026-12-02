@@ -283,6 +283,9 @@ struct DeclRec {
     // templates and for the member functions of class templates, by whether this
     // unit instantiates them; "" for everything else
     std::string template_state;
+    // function definitions (phase 2, OC-0313, OC-0385, OC-0408, OC-0413): the flow
+    // facts of worker/flow_facts.h, "" for everything else
+    std::string flow;
 };
 
 // One statement or expression of a function body or initializer, outside system
@@ -455,6 +458,8 @@ inline bool format_diagnostic(unsigned id) {
 }
 
 // The tables of one TU, filled while the AST is alive.
+#include "flow_facts.h"
+
 class Tables {
 public:
     explicit Tables(ASTContext &context) : context_(context), sm_(context.getSourceManager()) {}
@@ -817,6 +822,7 @@ public:
         rec.odr_definition = odr_definition(decl);
         if (rec.external_linkage || rec.internal_linkage) fill_link_facts(decl, rec);
         rec.template_state = template_state(decl);
+        if (const auto *fn = dyn_cast<FunctionDecl>(decl)) rec.flow = flow_.function_flow(fn);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             rec.is_deleted = fn->isDeleted();
             rec.is_defaulted = fn->isDefaulted();
@@ -915,6 +921,7 @@ public:
         note_batch116_function(dyn_cast<FunctionDecl>(decl));
         note_batch117_function(dyn_cast<FunctionDecl>(decl));
         note_batch118_function(dyn_cast<FunctionDecl>(decl));
+        note_claimed_purity(decl);
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -14562,6 +14569,100 @@ public:
         return false;
     }
 
+    // OC-0418: [[reproducible]] and [[unsequenced]] (C23), written before the
+    // declaration or after its declarator.  Clang does not know them before
+    // version 21 (an ignored attribute), so the source text decides.  0 none,
+    // 1 reproducible, 2 unsequenced, the strongest of all declarations.
+    int claimed_purity(const FunctionDecl *fn) const {
+        static const llvm::Regex unsequenced("\\[\\[[[:space:]]*(__)?unsequenced(__)?[[:space:]]*\\]\\]");
+        static const llvm::Regex reproducible("\\[\\[[[:space:]]*(__)?reproducible(__)?[[:space:]]*\\]\\]");
+        int best = 0;
+        for (const FunctionDecl *redecl : fn->redecls()) {
+            SourceLocation name = sm_.getExpansionLoc(redecl->getLocation());
+            SourceLocation begin = sm_.getExpansionLoc(redecl->getBeginLoc());
+            if (name.isInvalid() || begin.isInvalid() || sm_.getFileID(begin) != sm_.getFileID(name)) continue;
+            bool invalid = false;
+            llvm::StringRef buffer = sm_.getBufferData(sm_.getFileID(name), &invalid);
+            if (invalid) continue;
+            unsigned start = sm_.getFileOffset(begin);
+            unsigned at = sm_.getFileOffset(name);
+            if (at < start || at > buffer.size()) continue;
+            unsigned from = start > 200 ? start - 200 : 0;
+            std::string before = buffer.substr(from, start - from).str();
+            size_t cut = before.find_last_of(";{}");
+            if (cut != std::string::npos) before = before.substr(cut + 1);
+            std::string after = buffer.substr(at, 400).str();
+            size_t stop = after.find_first_of(";{");
+            if (stop != std::string::npos) after = after.substr(0, stop);
+            std::string text = before + " " + buffer.substr(start, at - start).str() + " " + after;
+            if (unsequenced.match(text)) best = 2;
+            else if (reproducible.match(text) && best < 1) best = 1;
+        }
+        return best;
+    }
+
+    // In a function that claims one: a store into an object of static storage
+    // (purity_write), for [[unsequenced]] a read of a non-const one
+    // (purity_read), and a call of a function without the same claim
+    // (purity_call; functions of system headers and calls through pointers are
+    // not judged).
+    void note_claimed_purity(const Decl *decl) {
+        const auto *fn = dyn_cast<FunctionDecl>(decl);
+        if (fn == nullptr || context_.getLangOpts().CPlusPlus || !fn->doesThisDeclarationHaveABody() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        int claim = claimed_purity(fn);
+        if (claim == 0) return;
+        auto global_object = [](const Expr *expr) -> const VarDecl * {
+            expr = expr->IgnoreParenCasts();
+            while (true) {
+                if (const auto *member = dyn_cast<MemberExpr>(expr)) {
+                    if (member->isArrow()) return nullptr;
+                    expr = member->getBase()->IgnoreParenCasts();
+                } else if (const auto *element = dyn_cast<ArraySubscriptExpr>(expr)) {
+                    expr = element->getBase()->IgnoreParenCasts();
+                } else {
+                    break;
+                }
+            }
+            const auto *ref = dyn_cast<DeclRefExpr>(expr);
+            const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+            return var != nullptr && var->hasGlobalStorage() ? var : nullptr;
+        };
+        std::vector<std::pair<const Stmt *, bool>> work{{fn->getBody(), false}};
+        while (!work.empty()) {
+            auto [stmt, address] = work.back();
+            work.pop_back();
+            if (stmt == nullptr || isa<BlockExpr>(stmt) || isa<UnaryExprOrTypeTraitExpr>(stmt)) continue;
+            const Expr *target = nullptr;
+            if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
+                if (unary->isIncrementDecrementOp()) target = unary->getSubExpr();
+                if (unary->getOpcode() == UO_AddrOf) {
+                    work.push_back({unary->getSubExpr(), true});
+                    continue;
+                }
+            }
+            if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+                if (binary->isAssignmentOp()) target = binary->getLHS();
+            }
+            if (target != nullptr && global_object(target) != nullptr) add_ast_mark("purity_write", target->getBeginLoc());
+            if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
+                const auto *var = dyn_cast<VarDecl>(ref->getDecl());
+                if (claim == 2 && !address && var != nullptr && var->hasGlobalStorage() &&
+                    !context_.getBaseElementType(var->getType()).isConstQualified()) {
+                    add_ast_mark("purity_read", ref->getBeginLoc());
+                }
+            }
+            if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+                const FunctionDecl *callee = call->getDirectCallee();
+                if (callee != nullptr && callee->getBuiltinID() == 0 && callee->getCanonicalDecl() != fn->getCanonicalDecl() &&
+                    user_location(sm_, callee->getLocation()) && claimed_purity(callee) < claim) {
+                    add_ast_mark("purity_call", call->getBeginLoc());
+                }
+            }
+            for (const Stmt *child : stmt->children()) work.push_back({child, false});
+        }
+    }
+
     // C++ with exceptions: a main whose statements that can throw are not all
     // inside a try block with a catch (...) handler.
     bool unguarded_main(const Decl *decl) const {
@@ -15516,6 +15617,7 @@ private:
     ASTContext &context_;
     std::unique_ptr<MangleContext> mangler_;
     SourceManager &sm_;
+    FlowFacts flow_{context_};
     std::map<FileID, int> file_ids_;
     std::map<const Type *, int> type_ids_;
     std::map<const NamedDecl *, int> decl_ids_;

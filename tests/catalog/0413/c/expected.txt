@@ -1,0 +1,2 @@
+bad_main.c:12:5
+bad_worker.c:7:5

@@ -1,0 +1,227 @@
+# OC-0408 lock_order (catalogue in Pymann/coding-rules), phase 2, from the flow
+# facts (doc/ir.md section 8.3): two mutexes that one place locks in one order
+# and another place in the other order.
+#
+# An order a -> b: b is locked (blocking: not a trylock) while a is held on every
+# path to that point, in the function itself or by a call whose callee (or a
+# function it calls) locks b.  Mutexes are static objects or their fields, or a
+# field of a class reached through a pointer (by class and field); a mutex reached
+# through a plain pointer is not followed.  A pair is reported when both orders
+# exist at places that do not share a third mutex held at both (a gate lock that
+# keeps them apart), once, at the later of the two places.
+
+- import: "src/ir/project_information.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/project_rule.aiml"
+- import: "src/rules/flow_kit.aiml"
+
+- class:
+    name: LockOrderRule
+    implements: [ProjectRule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 408, "safety.c11-.18.2.lock_order", "Mutexes are always locked in the same order", "error", "c,c++"] }
+      - def:
+          name: per_program
+          args: []
+          return: bool
+          body:
+            - return: true
+      - def:
+          name: check_project
+          args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - if: { condition: { "||": [{ eq: [project.complete, false] }, { gt: [project.main_units, 1] }] }, then: [{ return: null }] }
+            - decl: [graph, FlowGraph, { call: [flow_graph, project] }]
+            - decl: [acquired, FnSets, { call: [locks_taken, project, graph] }]
+            # the mutexes as written
+            - decl: [shown, map<string:string>]
+            # "a\nb" -> the events that lock b while a is held ("1,5,9", at most 8)
+            - decl: [sites, map<string:string>]
+            - decl: [orders, list<string>]
+            - decl: [eix, i32, 0]
+            - while:
+                condition: { lt: [eix, project.events.len] }
+                body:
+                  - decl: [happening, ref<ExportEvent>, { at: [project.events, eix] }]
+                  - if:
+                      condition: { "&&": [{ "||": [{ eq: [happening.kind, FlowKind.lock] }, { eq: [happening.kind, FlowKind.trylock] }] }, { eq: [{ call: [shown.has, happening.target] }, 0] }] }
+                      then: [{ call: [shown.set, happening.target, happening.extra] }]
+                  - if:
+                      condition: { "&&": [{ eq: [happening.kind, FlowKind.lock] }, { gt: [happening.held.len, 0] }] }
+                      then: [{ call: [note_order, happening.held, happening.target, eix, sites, orders] }]
+                  - decl: [callee, i32, { at: [graph.callee, eix] }]
+                  - if:
+                      condition: { "&&": [{ eq: [happening.kind, FlowKind.call] }, { gte: [callee, 0] }, { gt: [happening.held.len, 0] }] }
+                      then:
+                        - decl: [entry, i32, { at: [acquired.head, callee] }]
+                        - while:
+                            condition: { gte: [entry, 0] }
+                            body:
+                              - decl: [inner, string, { at: [acquired.item, entry] }]
+                              - if:
+                                  condition: { eq: [{ call: [key_set_has, happening.held, inner] }, false] }
+                                  then: [{ call: [note_order, happening.held, inner, eix, sites, orders] }]
+                              - set: [entry, { at: [acquired.next, entry] }]
+                  - set: [eix, { "+": [eix, 1] }]
+            - decl: [done, map<string:i32>]
+            - decl: [oix, i32, 0]
+            - while:
+                condition: { lt: [oix, orders.len] }
+                body:
+                  - decl: [order, string, { at: [orders, oix] }]
+                  - decl: [pair, list<string>, { call: [order.split, "\n"] }]
+                  - decl: [first, string, { at: [pair, 0] }]
+                  - decl: [second, string, { at: [pair, 1] }]
+                  - decl: [reverse, string, "${second}\n${first}"]
+                  - if:
+                      condition: { "&&": [{ gt: [{ call: [sites.has, reverse] }, 0] }, { eq: [{ call: [done.has, order] }, 0] }] }
+                      then:
+                        - call: [done.set, order, 1]
+                        - call: [done.set, reverse, 1]
+                        - decl: [clash, string, { call: [ungated_pair, project, { call: [sites.get, order, ""] }, { call: [sites.get, reverse, ""] }, first, second] }]
+                        - if:
+                            condition: { gt: [clash.len, 0] }
+                            then: [{ call: [out.push, { call: [order_finding, project, clash, shown, first, second] }] }]
+                  - set: [oix, { "+": [oix, 1] }]
+
+# Notes that `inner` is locked at event `eix` while each mutex of `held` is held.
+- def:
+    name: note_order
+    args: [[held, string], [inner, string], [eix, i32], [sites, map<string:string>], [orders, list<string>]]
+    return: void
+    body:
+      - decl: [outer, list<string>, { call: [held.split, "|"] }]
+      - decl: [hix, i32, 0]
+      - while:
+          condition: { lt: [hix, outer.len] }
+          body:
+            - decl: [first, string, { at: [outer, hix] }]
+            - if:
+                condition: { neq: [first, inner] }
+                then:
+                  - decl: [order, string, "${first}\n${inner}"]
+                  - decl: [known, string, { call: [sites.get, order, ""] }]
+                  - if: { condition: { eq: [known.len, 0] }, then: [{ call: [orders.push, order] }] }
+                  - decl: [listed, list<string>, { call: [known.split, ","] }]
+                  - decl: [count, i32, listed.len]
+                  - if: { condition: { eq: [known.len, 0] }, then: [{ set: [count, 0] }] }
+                  - if:
+                      condition: { lt: [count, 8] }
+                      then:
+                        - if: { condition: { gt: [known.len, 0] }, then: [{ set: [known, "${known},"] }] }
+                        - call: [sites.set, order, "${known}${eix}"]
+            - set: [hix, { "+": [hix, 1] }]
+
+# Two places, one of each order, that share no third held mutex: "a,b" (event
+# indices, the later second), or "".
+- def:
+    name: ungated_pair
+    args: [[project, ProjectInformation], [ahead, string], [behind, string], [first, string], [second, string]]
+    return: string
+    body:
+      - decl: [lefts, list<string>, { call: [ahead.split, ","] }]
+      - decl: [rights, list<string>, { call: [behind.split, ","] }]
+      - decl: [lix, i32, 0]
+      - while:
+          condition: { lt: [lix, lefts.len] }
+          body:
+            - decl: [left_text, string, { at: [lefts, lix] }]
+            - decl: [left, i32, { call: [left_text.parse_i32] }]
+            - decl: [rix, i32, 0]
+            - while:
+                condition: { lt: [rix, rights.len] }
+                body:
+                  - decl: [right_text, string, { at: [rights, rix] }]
+                  - decl: [right, i32, { call: [right_text.parse_i32] }]
+                  - decl: [one, ref<ExportEvent>, { at: [project.events, left] }]
+                  - decl: [other, ref<ExportEvent>, { at: [project.events, right] }]
+                  - decl: [shared, string, { call: [key_set_meet, one.held, other.held] }]
+                  - decl: [gated, bool, false]
+                  - if:
+                      condition: { gt: [shared.len, 0] }
+                      then:
+                        - decl: [common, list<string>, { call: [shared.split, "|"] }]
+                        - decl: [cix, i32, 0]
+                        - while:
+                            condition: { lt: [cix, common.len] }
+                            body:
+                              - decl: [gate, string, { at: [common, cix] }]
+                              - if: { condition: { "&&": [{ neq: [gate, first] }, { neq: [gate, second] }] }, then: [{ set: [gated, true] }] }
+                              - set: [cix, { "+": [cix, 1] }]
+                  - if:
+                      condition: { eq: [gated, false] }
+                      then:
+                        - if: { condition: { gt: [left, right] }, then: [{ return: "${right},${left}" }] }
+                        - return: "${left},${right}"
+                  - set: [rix, { "+": [rix, 1] }]
+            - set: [lix, { "+": [lix, 1] }]
+      - return: ""
+
+- def:
+    name: order_finding
+    args: [[project, ProjectInformation], [clash, string], [shown, map<string:string>], [first, string], [second, string]]
+    return: Finding
+    body:
+      - decl: [pair, list<string>, { call: [clash.split, ","] }]
+      - decl: [early_text, string, { at: [pair, 0] }]
+      - decl: [late_text, string, { at: [pair, 1] }]
+      - decl: [early, i32, { call: [early_text.parse_i32] }]
+      - decl: [late, i32, { call: [late_text.parse_i32] }]
+      - decl: [here, ref<ExportEvent>, { at: [project.events, late] }]
+      # the order at the later place: `inner` locked while `outer` is held
+      - decl: [outer, string, first]
+      - decl: [inner, string, second]
+      - if:
+          condition: { "&&": [{ eq: [here.kind, FlowKind.lock] }, { eq: [here.target, first] }] }
+          then:
+            - set: [outer, second]
+            - set: [inner, first]
+      - if:
+          condition: { "&&": [{ eq: [here.kind, FlowKind.call] }, { eq: [{ call: [key_set_has, here.held, first] }, false] }] }
+          then:
+            - set: [outer, second]
+            - set: [inner, first]
+      - decl: [outer_name, string, { call: [shown.get, outer, outer] }]
+      - decl: [inner_name, string, { call: [shown.get, inner, inner] }]
+      - decl: [how, string, "is locked here"]
+      - if: { condition: { eq: [here.kind, FlowKind.call] }, then: [{ set: [how, "is locked by this call"] }] }
+      - decl: [site, string, { call: [event_place, project, early] }]
+      - return: { call: [event_finding, project, late, 408, "'${inner_name}' ${how} while '${outer_name}' is held, and ${site} takes them in the other order; two threads doing both can deadlock (lock them in one order everywhere)"] }
+
+# The mutexes each function locks (blocking), itself or by its callees.
+- def:
+    name: locks_taken
+    args: [[project, ProjectInformation], [graph, FlowGraph]]
+    return: FnSets
+    body:
+      - decl: [sets, FnSets, { call: [fn_sets, project.functions.len] }]
+      - decl: [eix, i32, 0]
+      - while:
+          condition: { lt: [eix, project.events.len] }
+          body:
+            - decl: [happening, ref<ExportEvent>, { at: [project.events, eix] }]
+            - if: { condition: { eq: [happening.kind, FlowKind.lock] }, then: [{ call: [fn_set_add, sets, happening.owner, happening.target] }] }
+            - set: [eix, { "+": [eix, 1] }]
+      - decl: [wix, i32, 0]
+      - while:
+          condition: { lt: [wix, sets.item.len] }
+          body:
+            - decl: [from, i32, { at: [sets.owner, wix] }]
+            - decl: [mutex, string, { at: [sets.item, wix] }]
+            - decl: [cix, i32, { at: [graph.call_head, from] }]
+            - while:
+                condition: { gte: [cix, 0] }
+                body:
+                  - decl: [call, ref<ExportEvent>, { at: [project.events, cix] }]
+                  - call: [fn_set_add, sets, call.owner, mutex]
+                  - set: [cix, { at: [graph.call_next, cix] }]
+            - set: [wix, { "+": [wix, 1] }]
+      - return: sets

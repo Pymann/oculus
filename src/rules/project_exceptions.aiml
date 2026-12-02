@@ -1,0 +1,248 @@
+# Exceptions over the call graph (catalogue in Pymann/coding-rules), read from the
+# flow facts (doc/ir.md section 8.3):
+#   OC-0385 handler_for_every_throw (phase 2): a `throw` that some path of calls
+#     carries up to `main` or a thread function without a handler for its type.
+#   OC-0313 throw_within_spec: a function with a dynamic exception specification
+#     (`throw(A, B)`, before C++17) that lets another exception escape.  Unit part:
+#     a `throw` in the function itself; project part: a call whose callee lets one
+#     escape.  noexcept and throw() are OC-0361.
+#
+# What escapes a function: each `throw` with an operand not caught by a handler
+# around it, and what escapes a callee and no handler around the call catches.  A
+# handler catches the thrown type or a public base of it (classes by qualified
+# name, template arguments left out), `catch (...)` everything; a handler that
+# rethrows (`throw;`) counts as none.  Nothing escapes a noexcept function or a
+# destructor (OC-0361, OC-0312 report those), and from a function with a dynamic
+# specification only what it allows.  Calls through pointers and virtual dispatch
+# to an overrider are not followed.
+
+- import: "src/ir/ir.aiml"
+- import: "src/ir/project_information.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/project_rule.aiml"
+- import: "src/rules/flow_kit.aiml"
+
+- class:
+    name: HandlerForEveryThrowRule
+    implements: [ProjectRule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 385, "safety.cpp98-.17.2.handler_for_every_throw", "Every thrown exception has a handler", "error", "c++"] }
+      - def:
+          name: per_program
+          args: []
+          return: bool
+          body:
+            - return: true
+      - def:
+          name: check_project
+          args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - if: { condition: { "||": [{ eq: [project.complete, false] }, { gt: [project.main_units, 1] }] }, then: [{ return: null }] }
+            - decl: [graph, FlowGraph, { call: [flow_graph, project] }]
+            - decl: [sets, FnSets, { call: [throw_escapes, project, graph] }]
+            # main and the thread functions
+            - decl: [roots, list<i32>]
+            - decl: [root_kind, list<string>]
+            - decl: [main_at, i32, { call: [graph.fn_at.get, "main", -1] }]
+            - if:
+                condition: { gte: [main_at, 0] }
+                then:
+                  - call: [roots.push, main_at]
+                  - call: [root_kind.push, "main"]
+            - decl: [eix, i32, 0]
+            - while:
+                condition: { lt: [eix, project.events.len] }
+                body:
+                  - decl: [entry, i32, { at: [graph.callee, eix] }]
+                  - decl: [happening, ref<ExportEvent>, { at: [project.events, eix] }]
+                  - if:
+                      condition: { "&&": [{ eq: [happening.kind, FlowKind.thread] }, { gte: [entry, 0] }, { eq: [{ call: [roots.contains, entry] }, false] }] }
+                      then:
+                        - decl: [starter, ref<ExportFunction>, { at: [project.functions, entry] }]
+                        - call: [roots.push, entry]
+                        - call: [root_kind.push, "the thread function '${starter.name}'"]
+                  - set: [eix, { "+": [eix, 1] }]
+            - decl: [reported, map<string:i32>]
+            - decl: [rix, i32, 0]
+            - while:
+                condition: { lt: [rix, roots.len] }
+                body:
+                  - decl: [root, i32, { at: [roots, rix] }]
+                  - decl: [what, string, { at: [root_kind, rix] }]
+                  - decl: [entry, i32, { at: [sets.head, root] }]
+                  - while:
+                      condition: { gte: [entry, 0] }
+                      body:
+                        - decl: [throw_text, string, { at: [sets.item, entry] }]
+                        - decl: [tix, i32, { call: [throw_text.parse_i32] }]
+                        - if:
+                            condition: { eq: [{ call: [reported.has, throw_text] }, 0] }
+                            then:
+                              - call: [reported.set, throw_text, 1]
+                              - decl: [raised, ref<ExportEvent>, { at: [project.events, tix] }]
+                              - decl: [type_name, string, { call: [first_key, raised.target] }]
+                              - call: [out.push, { call: [event_finding, project, tix, 385, "'${type_name}' thrown here can leave ${what} with no handler on the way that catches it; std::terminate ends the program (catch it on the path)"] }]
+                        - set: [entry, { at: [sets.next, entry] }]
+                  - set: [rix, { "+": [rix, 1] }]
+
+- class:
+    name: ThrowWithinSpecRule
+    implements: [ProjectRule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 313, "safety.cpp98-.17.3.throw_within_spec", "A function throws only what its exception specification allows", "error", "c++"] }
+      - def:
+          name: per_program
+          args: []
+          return: bool
+          body:
+            - return: true
+      - def:
+          name: check_project
+          args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - if: { condition: { "||": [{ eq: [project.complete, false] }, { gt: [project.main_units, 1] }] }, then: [{ return: null }] }
+            - decl: [graph, FlowGraph, { call: [flow_graph, project] }]
+            - decl: [sets, FnSets, { call: [throw_escapes, project, graph] }]
+            - decl: [eix, i32, 0]
+            - while:
+                condition: { lt: [eix, project.events.len] }
+                body:
+                  - decl: [call, ref<ExportEvent>, { at: [project.events, eix] }]
+                  - decl: [owner, ref<ExportFunction>, { at: [project.functions, call.owner] }]
+                  - decl: [callee, i32, { at: [graph.callee, eix] }]
+                  - if:
+                      condition: { "&&": [{ eq: [call.kind, FlowKind.call] }, { gte: [callee, 0] }, { call: [owner.spec.starts_with, "throws:"] }] }
+                      then:
+                        - decl: [entry, i32, { at: [sets.head, callee] }]
+                        - while:
+                            condition: { gte: [entry, 0] }
+                            body:
+                              - decl: [throw_text, string, { at: [sets.item, entry] }]
+                              - decl: [tix, i32, { call: [throw_text.parse_i32] }]
+                              - decl: [raised, ref<ExportEvent>, { at: [project.events, tix] }]
+                              - set: [entry, { at: [sets.next, entry] }]
+                              - if:
+                                  condition: { "&&": [{ eq: [{ call: [handler_catches, call.handlers, raised.target] }, false] }, { eq: [{ call: [spec_allows, owner.spec, raised.target] }, false] }] }
+                                  then:
+                                    - decl: [type_name, string, { call: [first_key, raised.target] }]
+                                    - decl: [site, string, { call: [event_place, project, tix] }]
+                                    - call: [out.push, { call: [event_finding, project, eix, 313, "this call can let '${type_name}' (thrown at ${site}) escape, which the exception specification of '${owner.name}' does not allow; std::unexpected ends the program"] }]
+                                    - set: [entry, -1]
+                  - set: [eix, { "+": [eix, 1] }]
+
+# Unit part of OC-0313: a `throw` in a function with a dynamic exception
+# specification that no handler around it catches and the specification does not
+# allow.  Read from the function's own flow facts, so it also works for a unit
+# that a newer standard does not compile.
+- class:
+    name: ThrowWithinSpecUnitRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 313, "safety.cpp98-.17.3.throw_within_spec", "A function throws only what its exception specification allows", "error", "c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - decl: [info, RuleInformation, unit.info]
+            - decl: [dix, i32, 0]
+            - while:
+                condition: { lt: [dix, info.decls.len] }
+                body:
+                  - decl: [rec, ref<IrDecl>, { at: [info.decls, dix] }]
+                  - if:
+                      condition: { call: [rec.flow.contains, ";throws:"] }
+                      then: [{ call: [spec_throw_findings, unit, rec, out] }]
+                  - set: [dix, { "+": [dix, 1] }]
+
+- def:
+    name: spec_throw_findings
+    args: [[unit, IrUnit], [rec, ref<IrDecl>], [out, list<Finding>]]
+    return: void
+    body:
+      - decl: [lines, list<string>, { call: [rec.flow.split, "\n"] }]
+      - decl: [spec, string, ""]
+      - decl: [lix, i32, 0]
+      - while:
+          condition: { lt: [lix, lines.len] }
+          body:
+            - decl: [text, string, { at: [lines, lix] }]
+            - decl: [parts, list<string>, { call: [text.split, ";"] }]
+            - if: { condition: { "&&": [{ gte: [parts.len, 3] }, { eq: [{ at: [parts, 0] }, "F"] }] }, then: [{ set: [spec, { at: [parts, 2] }] }] }
+            - if:
+                condition: { "&&": [{ gte: [parts.len, 8] }, { eq: [{ at: [parts, 1] }, "throw"] }, { call: [spec.starts_with, "throws:"] }] }
+                then:
+                  - decl: [names, string, { at: [parts, 2] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [handler_catches, { at: [parts, 5] }, names] }, false] }, { eq: [{ call: [spec_allows, spec, names] }, false] }] }
+                      then:
+                        - decl: [hit, Finding]
+                        - set: [hit.file_name, { call: [finding_file, unit, rec.name_pos.file_uid] }]
+                        - decl: [line_text, string, { at: [parts, 3] }]
+                        - decl: [column_text, string, { at: [parts, 4] }]
+                        - set: [hit.line, { call: [line_text.parse_i32] }]
+                        - set: [hit.column, { call: [column_text.parse_i32] }]
+                        - set: [hit.rule_id, 313]
+                        - decl: [type_name, string, { call: [first_key, names] }]
+                        - set: [hit.message, "'${type_name}' can leave '${rec.name}' here, but its exception specification does not allow it; std::unexpected ends the program"]
+                        - call: [out.push, hit]
+            - set: [lix, { "+": [lix, 1] }]
+
+# What escapes each function: entries are throw event indices (as text).
+- def:
+    name: throw_escapes
+    args: [[project, ProjectInformation], [graph, FlowGraph]]
+    return: FnSets
+    body:
+      - decl: [sets, FnSets, { call: [fn_sets, project.functions.len] }]
+      - decl: [eix, i32, 0]
+      - while:
+          condition: { lt: [eix, project.events.len] }
+          body:
+            - decl: [happening, ref<ExportEvent>, { at: [project.events, eix] }]
+            - if:
+                condition: { "&&": [{ eq: [happening.kind, FlowKind.raise] }, { eq: [{ call: [handler_catches, happening.handlers, happening.target] }, false] }] }
+                then:
+                  - decl: [owner, ref<ExportFunction>, { at: [project.functions, happening.owner] }]
+                  - if:
+                      condition: { "&&": [{ neq: [owner.spec, "nothrow"] }, { call: [spec_allows, owner.spec, happening.target] }] }
+                      then: [{ call: [fn_set_add, sets, happening.owner, "${eix}"] }]
+            - set: [eix, { "+": [eix, 1] }]
+      - decl: [wix, i32, 0]
+      - while:
+          condition: { lt: [wix, sets.item.len] }
+          body:
+            - decl: [from, i32, { at: [sets.owner, wix] }]
+            - decl: [throw_text, string, { at: [sets.item, wix] }]
+            - decl: [raised, ref<ExportEvent>, { at: [project.events, { call: [throw_text.parse_i32] }] }]
+            - decl: [cix, i32, { at: [graph.call_head, from] }]
+            - while:
+                condition: { gte: [cix, 0] }
+                body:
+                  - decl: [call, ref<ExportEvent>, { at: [project.events, cix] }]
+                  - decl: [caller, ref<ExportFunction>, { at: [project.functions, call.owner] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [handler_catches, call.handlers, raised.target] }, false] }, { neq: [caller.spec, "nothrow"] }, { call: [spec_allows, caller.spec, raised.target] }] }
+                      then: [{ call: [fn_set_add, sets, call.owner, throw_text] }]
+                  - set: [cix, { at: [graph.call_next, cix] }]
+            - set: [wix, { "+": [wix, 1] }]
+      - return: sets

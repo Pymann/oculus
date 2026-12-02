@@ -8,6 +8,7 @@
 # `strong` is a definition that each unit repeating it would duplicate (not inline,
 # templated, weak or tentative); `tentative` a C `int x;` at file scope.
 - import: "src/ir/project_shapes.aiml"
+- import: "src/ir/project_flow.aiml"
 
 - model:
     name: ExportDecl
@@ -73,3 +74,5 @@
       - [calls, list<ExportCall>]
       - [templates, list<ExportTemplate>]
       - [bases, list<ExportBase>]
+      - [functions, list<ExportFunction>]
+      - [events, list<ExportEvent>]

@@ -49,3 +49,6 @@
       # each source position once; a template is used when any unit uses it
       - [templates, list<ExportTemplate>]
       - [bases, list<ExportBase>]
+      # each function key once (the first unit's definition), its events after it
+      - [functions, list<ExportFunction>]
+      - [events, list<ExportEvent>]
