@@ -402,7 +402,7 @@ RuleInformation.
 
 ```
 UnitExport   { unit_path, language, complete, programs_hint,
-               decls: list<ExportDecl>, uses: list<ExportUse>, opaque: list<string> }
+               decls: list<ExportDecl>, uses: list<ExportUse>, outside_uses: list<string> }
 ExportDecl   { link_name, kind: function|object, pos, file_path, in_header,
                storage_written, is_definition,
                definition_kind: full|tentative|inline|template|weak|none,
@@ -412,30 +412,35 @@ ExportUse    { link_name, pos, use: call|address|read|write, in_function }
 
 - `complete` is false when the TU had a frontend problem or compile errors: Clang
   may then have dropped declarations or uses.
-- `opaque` lists link names whose callers or definition Oculus cannot see from C or
-  C++ source (8.4).
+- `outside_uses` lists link names whose callers Oculus cannot see from C or C++
+  source (8.4).
 - `uses` holds only uses of entities with external linkage, at most one per
   (link name, function, use kind), to keep the export small.
 
-### 8.4 Opaque entities (no false positives)
+### 8.4 Uses and definitions outside the source (no false positives)
 
-An entity is opaque when its definition or its uses may live outside the scanned
-C and C++ source. Project rules skip opaque entities. A declaration makes its
-entity opaque when it
+Every entity is checked by every project rule. Two flags only narrow the two
+questions that ask whether something is *missing*, because the answer may lie outside
+the scanned C and C++ source:
 
-- is `__attribute__((weak))` or `alias`, or defined in a `section(...)` (Zephyr's
-  `__weak` hooks, init tables collected by the linker);
-- carries `used`, `constructor`, `destructor`, `visibility("default")` on a shared
-  library build, or `dllexport`;
-- is named in inline assembly or an `asm` label of the TU;
-- is declared somewhere but defined nowhere in the project (linker script symbols
-  such as `__bss_start`, assembly functions, external libraries);
-- is in the `exported` list of `oculus.json`;
-- is the public API of a library: `library: true` in `oculus.json` (decided) makes
-  every external function and object that is declared in a project header opaque for
-  OC-0052 and OC-0237, since its callers are outside the project. External entities
-  not declared in any header, static functions and `visibility("hidden")` ones are
-  still checked.
+- `outside_uses`: callers may exist that Oculus cannot see. Affects only "is it used"
+  (OC-0052, OC-0237). Set when a declaration
+  - carries `used`, `constructor`, `destructor` or `dllexport`, is in a
+    `section(...)`, or is named in inline assembly or an `asm` label;
+  - is in the `exported` list of `oculus.json`;
+  - is library API: `library: true` in `oculus.json` (decided) sets it for every
+    external function and object declared in a project header. External entities
+    not declared in any header, static functions and `visibility("hidden")` ones
+    keep it unset.
+- `outside_definition`: the definition may be outside (linker script symbols such as
+  `__bss_start`, assembly functions, external libraries): declared, but defined
+  nowhere in the project. Affects only "is it defined" and arithmetic on its address.
+
+Neither flag excludes an entity from any other check: declarations against
+definitions, types across units, duplicate definitions and every TU rule still see
+library API, `used` functions and linker symbols alike. A weak or alias definition is
+not excluded either; it is simply not a second *strong* definition for OC-0051, since
+the linker picks the strong one.
 
 ### 8.5 Merged: `ProjectInformation`
 
@@ -443,7 +448,7 @@ entity opaque when it
 ProjectInformation { complete, programs: list<ProjectProgram>,
                      entities: list<ProjectEntity>, decls: list<ExportDecl>,
                      uses: list<ExportUse> }
-ProjectEntity      { link_name, kind, opaque, decl_uids, definition_uids,
+ProjectEntity      { link_name, kind, outside_uses, outside_definition, decl_uids, definition_uids,
                      using_units, type_keys }
 ProjectProgram     { name, unit_paths }
 ```
@@ -492,10 +497,10 @@ example OC-0237: static functions per TU, external functions per project.
 
 | rule | reads | stays silent for |
 |---|---|---|
-| OC-0050 | external decls not in a header, per entity | opaque entities, a single declaration |
-| OC-0051 | `definition_uids` of one program, `definition_kind == full` | inline, template, weak, tentative definitions (C), opaque |
-| OC-0052 | `using_units == 1` and decl not in a header | opaque, `exported`, `main`, several programs without a list |
-| OC-0237 | functions with no `call` or `address` use in the program | opaque, `main`, library builds, virtual functions |
+| OC-0050 | external decls not in a header, per entity | a single declaration |
+| OC-0051 | `definition_uids` of one program, `definition_kind == full` | inline, template, weak, tentative definitions (C): legal repetitions, not exclusions |
+| OC-0052 | `using_units == 1` and decl not in a header | `outside_uses`, `main`, several programs without a list |
+| OC-0237 | functions with no `call` or `address` use in the program | `outside_uses`, `main`, virtual functions (called through the vtable) |
 | OC-0367 | `replaces_operator` over the program | nothing replaced, or both forms replaced |
 
 ### 8.8 Open
