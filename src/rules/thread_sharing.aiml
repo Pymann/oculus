@@ -1,0 +1,59 @@
+# OC-0221, OC-0405, OC-0407 (catalogue in Pymann/coding-rules). Read the marks
+# destroyed_while_used, bitfield_race and local_given_to_thread (doc/ir.md).
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/lexical_comments.aiml"
+
+- class:
+    name: SyncObjectOutlivesThreadsRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 221, "safety.c11-.18.2.sync_object_outlives_threads", "Synchronization objects are destroyed only after all their threads ended", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "destroyed_while_used", 221, "this object is destroyed while a thread that uses it may still run; join the thread first", out]
+
+- class:
+    name: BitfieldRaceRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 405, "safety.c11-.18.2.no_bitfield_race", "Bit-fields that share a storage unit are not written by different threads without a lock", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "bitfield_race", 405, "another thread writes a bit-field of the same storage unit without a lock; the writes can undo each other", out]
+
+- class:
+    name: SharedObjectLifetimeRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 407, "safety.c11-.18.2.shared_object_lifetime", "Objects shared with another thread live as long as that thread uses them", "error", "c"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [mark_findings, unit, "local_given_to_thread", 407, "this local object is given to a thread that is not joined in this function; the thread may use it after it is gone", out]

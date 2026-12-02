@@ -896,6 +896,7 @@ public:
         note_batch114_function(dyn_cast<FunctionDecl>(decl));
         note_batch116_function(dyn_cast<FunctionDecl>(decl));
         note_batch117_function(dyn_cast<FunctionDecl>(decl));
+        note_batch118_function(dyn_cast<FunctionDecl>(decl));
         note_function_paths(decl);
         note_obsolescent(decl);
         note_batch42_decl(decl);
@@ -11941,7 +11942,237 @@ public:
         }
     }
 
+    // Thread rules over one unit (OC-0221, OC-0405, OC-0407, OC-0411).
+    // A thread start: thrd_create(&t, fn, arg) or pthread_create(&t, attr, fn, arg).
+    struct ThreadStart {
+        const CallExpr *call;
+        const VarDecl *handle;
+        const FunctionDecl *entry;
+        const Expr *argument;
+    };
+    static bool thread_start(const CallExpr *call, ThreadStart &start) {
+        unsigned entry_at = 0;
+        if (library_callee(call, {"thrd_create"}) != nullptr && call->getNumArgs() == 3) entry_at = 1;
+        else if (library_callee(call, {"pthread_create"}) != nullptr && call->getNumArgs() == 4) entry_at = 2;
+        else return false;
+        start.call = call;
+        start.handle = nullptr;
+        if (const auto *unary = dyn_cast<UnaryOperator>(call->getArg(0)->IgnoreParenImpCasts())) {
+            if (unary->getOpcode() == UO_AddrOf) {
+                if (const auto *ref = dyn_cast<DeclRefExpr>(unary->getSubExpr()->IgnoreParenImpCasts())) start.handle = dyn_cast<VarDecl>(ref->getDecl());
+            }
+        }
+        start.entry = nullptr;
+        if (const auto *ref = dyn_cast<DeclRefExpr>(call->getArg(entry_at)->IgnoreParenCasts())) {
+            if (const auto *fn = dyn_cast<FunctionDecl>(ref->getDecl())) start.entry = fn->getDefinition();
+        }
+        start.argument = call->getArg(entry_at + 1);
+        return true;
+    }
+    static const VarDecl *handle_of(const Expr *expr) {
+        const auto *ref = dyn_cast<DeclRefExpr>(expr->IgnoreParenImpCasts());
+        return ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+    }
+    static bool body_refers_to(const Stmt *body, const ValueDecl *decl) {
+        std::vector<const Stmt *> scan{body};
+        while (!scan.empty()) {
+            const Stmt *here = scan.back();
+            scan.pop_back();
+            if (here == nullptr) continue;
+            if (const auto *ref = dyn_cast<DeclRefExpr>(here)) {
+                if (ref->getDecl()->getCanonicalDecl() == decl->getCanonicalDecl()) return true;
+            }
+            for (const Stmt *child : here->children()) scan.push_back(child);
+        }
+        return false;
+    }
+    void note_batch118_function(const FunctionDecl *fn) {
+        if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
+        if (!user_location(sm_, fn->getLocation())) return;
+        std::vector<ThreadStart> starts;
+        std::vector<const CallExpr *> joins;
+        std::vector<const CallExpr *> detaches;
+        std::vector<const CallExpr *> destroys;
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (const auto *call = dyn_cast<CallExpr>(stmt)) {
+                ThreadStart start;
+                if (thread_start(call, start)) {
+                    starts.push_back(start);
+                    thread_entries_.insert(start.entry);
+                }
+                if (library_callee(call, {"thrd_join", "pthread_join"}) != nullptr && call->getNumArgs() >= 1) joins.push_back(call);
+                if (library_callee(call, {"thrd_detach", "pthread_detach"}) != nullptr && call->getNumArgs() == 1) detaches.push_back(call);
+                if (library_callee(call, {"mtx_destroy", "cnd_destroy", "pthread_mutex_destroy", "pthread_cond_destroy"}) != nullptr && call->getNumArgs() == 1) destroys.push_back(call);
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        for (const ThreadStart &start : starts) {
+            if (start.handle == nullptr) continue;
+            auto joined_before = [&](const Stmt *point) {
+                for (const CallExpr *join : joins) {
+                    if (handle_of(join->getArg(0)) == start.handle && sequenced_before(statement_anchor(join), statement_anchor(point))) return true;
+                }
+                return false;
+            };
+            // OC-0221: destroying an object that the running thread's entry uses
+            if (start.entry != nullptr && start.entry->getBody() != nullptr) {
+                for (const CallExpr *destroy : destroys) {
+                    std::string key;
+                    const VarDecl *object = sync_object(destroy->getArg(0), true, key);
+                    if (object == nullptr || !body_refers_to(start.entry->getBody(), object)) continue;
+                    if (!sequenced_before(statement_anchor(start.call), statement_anchor(destroy)) || joined_before(destroy)) continue;
+                    SourceLocation place = sm_.getExpansionLoc(destroy->getBeginLoc());
+                    if (place.isValid() && user_location(sm_, place)) add_ast_mark("destroyed_while_used", place);
+                }
+            }
+            // OC-0407: the address of a local given to a thread that is detached or never joined
+            const Expr *given = start.argument->IgnoreParens();
+            while (const auto *cast = dyn_cast<CastExpr>(given)) {
+                if (cast->getCastKind() == CK_ArrayToPointerDecay) break;
+                given = cast->getSubExpr()->IgnoreParens();
+            }
+            const VarDecl *object = pointed_object(given);
+            if (object == nullptr || !object->hasLocalStorage() || object->isStaticLocal()) continue;
+            bool joined = false;
+            for (const CallExpr *join : joins) joined = joined || handle_of(join->getArg(0)) == start.handle;
+            bool detached = false;
+            for (const CallExpr *detach : detaches) detached = detached || handle_of(detach->getArg(0)) == start.handle;
+            if (joined && !detached) continue;
+            if (!start.handle->hasLocalStorage()) continue;    // a global handle may be joined elsewhere
+            SourceLocation place = sm_.getExpansionLoc(start.argument->IgnoreParenImpCasts()->getBeginLoc());
+            if (place.isValid() && user_location(sm_, place)) add_ast_mark("local_given_to_thread", place);
+        }
+    }
+    // OC-0405: writes in two different thread entries to different bit-fields of
+    // one storage unit of a static object, in entries that take no lock
+    // (mark bitfield_race at the earlier write); OC-0411: cnd_signal on a
+    // condition variable whose waits test predicates that differ between
+    // threads (a while condition that reads a parameter or a local, or two
+    // different conditions; mark signal_wrong_waiter at the signal).
+    static bool same_memory_location(const FieldDecl *one, const FieldDecl *two) {
+        if (one == two || one->getParent() != two->getParent() || !one->isBitField() || !two->isBitField()) return false;
+        bool inside = false;
+        for (const FieldDecl *field : one->getParent()->fields()) {
+            bool edge = field == one || field == two;
+            if (edge && inside) return true;
+            if (edge) {
+                inside = true;
+                continue;
+            }
+            if (inside && (!field->isBitField() || field->isZeroLengthBitField(field->getASTContext()))) return false;
+        }
+        return false;
+    }
+    void finish_threads() {
+        // OC-0405
+        struct BitWrite {
+            const FunctionDecl *entry;
+            const VarDecl *object;
+            const FieldDecl *field;
+            const Expr *at;
+        };
+        std::vector<BitWrite> writes;
+        for (const FunctionDecl *entry : thread_entries_) {
+            if (entry == nullptr || entry->getBody() == nullptr || !user_location(sm_, entry->getLocation())) continue;
+            bool locks = false;
+            std::vector<BitWrite> mine;
+            std::vector<const Stmt *> scan{entry->getBody()};
+            while (!scan.empty()) {
+                const Stmt *here = scan.back();
+                scan.pop_back();
+                if (here == nullptr) continue;
+                for (const Stmt *child : here->children()) scan.push_back(child);
+                if (const auto *call = dyn_cast<CallExpr>(here)) {
+                    if (library_callee(call, {"mtx_lock", "mtx_trylock", "mtx_timedlock", "pthread_mutex_lock", "pthread_mutex_trylock", "pthread_spin_lock"}) != nullptr) locks = true;
+                    if (call->getDirectCallee() == nullptr || !sm_.isInSystemHeader(sm_.getSpellingLoc(call->getDirectCallee()->getLocation()))) locks = true;    // a callee may lock
+                }
+                const Expr *target = nullptr;
+                if (const auto *store = dyn_cast<BinaryOperator>(here)) {
+                    if (store->isAssignmentOp()) target = store->getLHS();
+                } else if (const auto *step = dyn_cast<UnaryOperator>(here)) {
+                    if (step->isIncrementDecrementOp()) target = step->getSubExpr();
+                }
+                const auto *member = target != nullptr ? dyn_cast<MemberExpr>(target->IgnoreParenImpCasts()) : nullptr;
+                const auto *field = member != nullptr ? dyn_cast<FieldDecl>(member->getMemberDecl()) : nullptr;
+                if (field == nullptr || !field->isBitField() || member->isArrow()) continue;
+                const auto *ref = dyn_cast<DeclRefExpr>(member->getBase()->IgnoreParenImpCasts());
+                const auto *object = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+                if (object == nullptr || !object->hasGlobalStorage()) continue;
+                mine.push_back({entry, object, field, target});
+            }
+            if (!locks) writes.insert(writes.end(), mine.begin(), mine.end());
+        }
+        std::set<const Expr *> marked;
+        for (const BitWrite &one : writes) {
+            for (const BitWrite &two : writes) {
+                if (one.entry == two.entry || one.object->getCanonicalDecl() != two.object->getCanonicalDecl() || !same_memory_location(one.field, two.field)) continue;
+                const Expr *first = sm_.isBeforeInTranslationUnit(one.at->getBeginLoc(), two.at->getBeginLoc()) ? one.at : two.at;
+                if (marked.count(first) > 0) continue;
+                marked.insert(first);
+                SourceLocation place = sm_.getExpansionLoc(first->getBeginLoc());
+                if (place.isValid() && user_location(sm_, place)) add_ast_mark("bitfield_race", place);
+            }
+        }
+        // OC-0411
+        std::map<std::string, std::set<std::string>> predicates;
+        std::set<std::string> per_thread;
+        for (const auto &wait : waits_by_condition_) {
+            const WhileStmt *loop = wait.second;
+            std::string text = loop != nullptr ? expansion_text(loop->getCond()) : std::string();
+            predicates[wait.first].insert(text);
+            if (loop == nullptr) continue;
+            std::vector<const Stmt *> scan{loop->getCond()};
+            while (!scan.empty()) {
+                const Stmt *here = scan.back();
+                scan.pop_back();
+                if (here == nullptr) continue;
+                if (const auto *ref = dyn_cast<DeclRefExpr>(here)) {
+                    const auto *var = dyn_cast<VarDecl>(ref->getDecl());
+                    if (var != nullptr && var->hasLocalStorage()) per_thread.insert(wait.first);
+                }
+                for (const Stmt *child : here->children()) scan.push_back(child);
+            }
+        }
+        for (const auto &signal : signals_) {
+            auto known = predicates.find(signal.first);
+            if (known == predicates.end()) continue;
+            bool differ = known->second.size() > 1 || per_thread.count(signal.first) > 0;
+            if (!differ || known->second.count(std::string()) > 0) continue;    // a wait outside a while loop: unknown
+            SourceLocation place = sm_.getExpansionLoc(signal.second->getBeginLoc());
+            if (place.isValid() && user_location(sm_, place)) add_ast_mark("signal_wrong_waiter", place);
+        }
+    }
+    // waits and signals on static condition variables (for OC-0411)
+    void note_batch119(const Stmt *stmt) {
+        const auto *call = dyn_cast<CallExpr>(stmt);
+        if (call == nullptr || call->getNumArgs() < 1) return;
+        bool wait = library_callee(call, {"cnd_wait", "cnd_timedwait", "pthread_cond_wait", "pthread_cond_timedwait"}) != nullptr;
+        bool signal = library_callee(call, {"cnd_signal", "pthread_cond_signal"}) != nullptr;
+        if (!wait && !signal) return;
+        std::string key;
+        if (sync_object(call->getArg(0), true, key) == nullptr) return;
+        if (signal) {
+            signals_.push_back({key, call});
+            return;
+        }
+        const WhileStmt *loop = nullptr;
+        std::vector<const Stmt *> chain = stmt_chain(call);
+        for (const Stmt *item : chain) {
+            if (const auto *found = dyn_cast<WhileStmt>(item)) {
+                loop = found;
+                break;
+            }
+            if (isa<ForStmt>(item) || isa<DoStmt>(item)) break;
+        }
+        waits_by_condition_.push_back({key, loop});
+    }
+
     void finish_tss() {
+        finish_threads();
         for (const auto &[key, at] : tss_without_destructor_) {
             if (tss_allocated_.count(key) > 0) {
                 SourceLocation place = sm_.getExpansionLoc(at);
@@ -14381,6 +14612,7 @@ public:
             note_batch109(stmt);
             note_batch110(stmt);
             note_batch115(stmt);
+            note_batch119(stmt);
         }
         if (const auto *compare = dyn_cast<BinaryOperator>(stmt)) note_eof_compare(compare);
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
@@ -15228,6 +15460,9 @@ private:
         bool key_use;
     };
     std::vector<SyncUse> sync_uses_;
+    std::set<const FunctionDecl *> thread_entries_;
+    std::vector<std::pair<std::string, const WhileStmt *>> waits_by_condition_;
+    std::vector<std::pair<std::string, const CallExpr *>> signals_;
     std::set<std::string> sync_initialized_;
     std::vector<std::pair<const ValueDecl *, const Stmt *>> path_opens_;
     struct PositionUse {

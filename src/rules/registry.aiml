@@ -170,6 +170,7 @@
 - import: "src/rules/condition_waits.aiml"
 - import: "src/rules/arithmetic_domains.aiml"
 - import: "src/rules/pointer_objects.aiml"
+- import: "src/rules/thread_sharing.aiml"
 
 - class:
     name: RuleRegistry
@@ -1029,6 +1030,14 @@
             - call: [<.rules.push, r0335]
             - decl: [r0416, ptr<Rule>, { new: PaddingLeakRule }]
             - call: [<.rules.push, r0416]
+            - decl: [r0221, ptr<Rule>, { new: SyncObjectOutlivesThreadsRule }]
+            - call: [<.rules.push, r0221]
+            - decl: [r0405, ptr<Rule>, { new: BitfieldRaceRule }]
+            - call: [<.rules.push, r0405]
+            - decl: [r0407, ptr<Rule>, { new: SharedObjectLifetimeRule }]
+            - call: [<.rules.push, r0407]
+            - decl: [r0411, ptr<Rule>, { new: ConditionSignalLivenessRule }]
+            - call: [<.rules.push, r0411]
       - def:
           name: rule_count
           args: []

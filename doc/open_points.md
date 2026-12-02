@@ -710,6 +710,9 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **OC-0203, OC-0335, OC-0416**: known shapes only (literal copies and constant
   lengths; plain nested blocks; boundary functions fixed, not configurable). No
   finding in the real projects.
+- **OC-0221, OC-0405, OC-0407, OC-0411**: one unit, direct uses only; call graph,
+  paths of joins and threads started in other units wait for phase 2. No finding in
+  the real projects.
 - `src/rules/registry.aiml` is over 1000 lines (compiler warning); split it when
   the next rules are registered.
 - **OC-0376**: only algorithms with predicate, comparator or equality

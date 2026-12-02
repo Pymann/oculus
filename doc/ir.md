@@ -1184,6 +1184,11 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   after the block, OC-0335). Batch 117 mark: `padding_leak` (an uninitialised local
   structure with padding passed to write, send, sendto, fwrite or copy_to_user,
   OC-0416).
+  Batch 118 marks: `destroyed_while_used` (destroy of a static sync object that a
+  started thread's entry names, before its join, OC-0221) and
+  `local_given_to_thread` (a local's address given to a detached or unjoined
+  thread, OC-0407). Batch 119 and finish_threads marks: `bitfield_race` (OC-0405)
+  and `signal_wrong_waiter` (OC-0411).
   IrDecl shape `unused_static` (C): a static object of
   the main file, file scope with internal linkage or a static local, that is
   never referenced (not volatile, not `used`, `unused` or in a section).
