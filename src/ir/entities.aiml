@@ -25,6 +25,9 @@
       # counting: b blank, c comment only, x code only, m code and comment
       - [line_classes, string, ""]
       - [lexical_marks, string, ""]
+      # marks of the AST in a user macro body, at their expansion:
+      # "line:col:MACRO:file_uid:line:col;" each, the last three the place in the body
+      - [macro_marks, string, ""]
 
 # One type without qualifiers.  `sugar_uid` is the next step of the typedef or
 # alias chain (-1 at its end), `canonical_uid` the type with all sugar removed.

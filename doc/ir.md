@@ -247,7 +247,11 @@ Two facts every structural rule needs (built: `src/ir/nodes.aiml`):
   it is expanded. Rules about how characters are written (OC-0042, OC-0043,
   OC-0044, OC-0328, OC-0109, OC-0258, OC-0229 and OC-0234) report at the spelling
   (the `#define`), once, and in addition at every use with `(via macro NAME)`
-  (`push_spelled`), so that an unused macro is still reported and every use shows. A binary operator whose operator token is in the macro body and
+  (`push_spelled`), so that an unused macro is still reported and every use shows.
+  `macro_use_findings: false` (`--no-macro-uses`) folds the findings at the uses
+  into one at the macro body, `count_macro_uses` counts the uses
+  (`src/report/macro_uses.aiml`). Findings from marks of the shim learn their
+  macro from `IrFile.macro_marks` (`src/scan/macro_places.aiml`). A binary operator whose operator token is in the macro body and
   whose operands are macro arguments sits at the operator.
 
 Expressions add:

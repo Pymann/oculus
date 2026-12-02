@@ -9,6 +9,14 @@
       - [rule_id, i32, 0]
       - [severity, string, "warn"]
       - [message, string, ""]
+      # found at a use of a user macro whose body holds the code: the macro and
+      # the place in its body (the `#define`), empty when the code is not in a macro
+      - [macro, string, ""]
+      - [macro_file, string, ""]
+      - [macro_line, i32, 0]
+      - [macro_column, i32, 0]
+      # uses of the macro folded into this finding (macro_use_findings, count_macro_uses)
+      - [uses, i32, 0]
 
 # The displayed form of a rule id: 7 -> "OC-0007".  The id itself is the number.
 - def:

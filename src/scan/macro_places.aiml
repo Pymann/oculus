@@ -1,0 +1,62 @@
+# The places of a unit where a mark of the AST comes from a user macro body
+# (IrFile.macro_marks): a finding there gets the macro and the place in its body,
+# so that fold_macro_uses (src/report/macro_uses.aiml) can report it at the macro.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule_kit.aiml"
+
+# "path:line:col" of the expansion -> "MACRO:file_uid:line:col" of the body.
+- def:
+    name: macro_body_places
+    args: [[unit, IrUnit]]
+    return: map<string:string>
+    body:
+      - decl: [places, map<string:string>]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, unit.info.files.len] }
+          body:
+            - decl: [file, ref<IrFile>, { at: [unit.info.files, fix] }]
+            - if:
+                condition: { gt: [file.macro_marks.len, 0] }
+                then:
+                  - decl: [path, string, { call: [finding_file, unit, fix] }]
+                  - decl: [entries, list<string>, { call: [file.macro_marks.split, ";"] }]
+                  - decl: [eix, i32, 0]
+                  - while:
+                      condition: { lt: [eix, entries.len] }
+                      body:
+                        - decl: [entry, string, { at: [entries, eix] }]
+                        - decl: [parts, list<string>, { call: [entry.split, ":"] }]
+                        - if:
+                            condition: { eq: [parts.len, 6] }
+                            then:
+                              - decl: [line_text, string, { at: [parts, 0] }]
+                              - decl: [column_text, string, { at: [parts, 1] }]
+                              - decl: [name, string, { at: [parts, 2] }]
+                              - decl: [body_file, string, { at: [parts, 3] }]
+                              - decl: [body_line, string, { at: [parts, 4] }]
+                              - decl: [body_column, string, { at: [parts, 5] }]
+                              - call: [places.set, "${path}:${line_text}:${column_text}", "${name}:${body_file}:${body_line}:${body_column}"]
+                        - set: [eix, { "+": [eix, 1] }]
+            - set: [fix, { "+": [fix, 1] }]
+      - return: places
+
+# A finding of a mark at the expansion of a user macro: the macro and its body.
+- def:
+    name: attach_macro
+    args: [[unit, IrUnit], [places, map<string:string>], [hit, ref<Finding>]]
+    return: void
+    body:
+      - if: { condition: { gt: [hit.macro.len, 0] }, then: [{ return: null }] }
+      - decl: [found, string, { call: [places.get, "${hit.file_name}:${hit.line}:${hit.column}", ""] }]
+      - if: { condition: { eq: [found.len, 0] }, then: [{ return: null }] }
+      - decl: [parts, list<string>, { call: [found.split, ":"] }]
+      - decl: [uid_text, string, { at: [parts, 1] }]
+      - decl: [line_text, string, { at: [parts, 2] }]
+      - decl: [column_text, string, { at: [parts, 3] }]
+      - set: [hit.macro, { at: [parts, 0] }]
+      - set: [hit.macro_file, { call: [finding_file, unit, { call: [uid_text.parse_i32] }] }]
+      - set: [hit.macro_line, { call: [line_text.parse_i32] }]
+      - set: [hit.macro_column, { call: [column_text.parse_i32] }]

@@ -189,6 +189,14 @@ oculus [-p BUILD_DIR] [PATHS ...]
     OC-0367 then run per program). `-k` / `--keep-going` runs the project rules
     although units had compile errors.
 
+    Findings in a user macro body (doc/ir.md section 5, "(via macro NAME)"):
+    `macro_use_findings` (default true; `--no-macro-uses` sets it false) reports
+    them at every use of the macro; false reports each once, at the place in the
+    macro body, with "(in macro NAME)". `count_macro_uses` (`--count-macro-uses`)
+    adds "(macro NAME used N times)" to the finding at the macro body, for a
+    report of how often a violation is applied; with uses still reported it is an
+    extra finding at the body. A finding whose code `##` builds stays at its use.
+
 - Language per TU: from the compilation database (`-x`, `-std`, `clang` versus
   `clang++`). Fallback by suffix: `.c` is C; `.cc`, `.cpp`, `.cxx` are C++;
   a header takes the language of the TU that includes it. `--lang` overrides.

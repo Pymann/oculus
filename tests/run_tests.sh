@@ -80,6 +80,13 @@ for fe in inproc json; do
     expect "programs-237/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe -p $PGDB --config $PG/oculus.json --single-rule 237 2>/dev/null); echo \"\$out\" | grep -q 'b/main.c:9:5: OC-0237' || exit 3; echo \"\$out\" | grep -q helper && exit 4; exit 0"
     rm -rf "$PGDB"
 
+    # Findings in a macro body: at each use by default; once at the macro with
+    # --no-macro-uses, and with the number of uses with --count-macro-uses or oculus.json.
+    MU="$(realpath tests/e2e/macro_uses)"
+    expect "macro-uses-each/$fe" 0 - sh -c "[ \$(\"$OCULUS\" --frontend $fe --single-rule 103 $MU/flags.c 2>/dev/null | wc -l) -eq 3 ]"
+    expect "macro-uses-once/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --single-rule 103 --no-macro-uses $MU/flags.c 2>/dev/null); [ \"\$out\" = \"$MU/flags.c:2:21: OC-0103: this condition is not Boolean; compare it explicitly, for example with != 0 or != NULL (in macro FLAG_ON)\" ]"
+    expect "macro-uses-count/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --single-rule 103 --config $MU/oculus.json $MU/flags.c 2>/dev/null); [ \"\$out\" = \"$MU/flags.c:2:21: OC-0103: this condition is not Boolean; compare it explicitly, for example with != 0 or != NULL (macro FLAG_ON used 3 times)\" ]"
+
     if tests/run_catalog.sh "$OCULUS" $fe; then :; else fails=$((fails + 1)); fi
 done
 

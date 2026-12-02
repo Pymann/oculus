@@ -52,6 +52,7 @@
       - kind
       - line_classes
       - lexical_marks
+      - macro_marks
 
 - enum:
     name: ClangFileNum

@@ -22,6 +22,10 @@
       - [frontend, string, ""]
       # -k: phase 2 runs although units had compile errors
       - [keep_going, bool, false, { alias: "k" }]
+      # --no-macro-uses: a violation in a user macro body only at the macro, not at
+      # each use; --count-macro-uses: the finding at the macro counts the uses
+      - [no_macro_uses, bool, false]
+      - [count_macro_uses, bool, false]
       - [version, bool, false]
       - [help, bool, false]
       - [positional, list<string>]
@@ -42,6 +46,10 @@
       - [library, bool, false]
       - [exported, list<string>]
       - [programs, list<ProgramSources>]
+      # findings in a user macro body at every use of the macro (false: once, at
+      # the macro), and the number of uses at the macro's finding
+      - [macro_use_findings, bool, true]
+      - [count_macro_uses, bool, false]
 
 - model:
     name: ScanOptions
@@ -61,3 +69,5 @@
       - [library, bool, false]
       - [exported, list<string>]
       - [programs, list<ProgramSources>]
+      - [macro_use_findings, bool, true]
+      - [count_macro_uses, bool, false]

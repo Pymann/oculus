@@ -141,7 +141,19 @@
     args: [[unit, IrUnit], [pos, IrSrcPos], [rule_id, i32], [message, string]]
     return: Finding
     body:
-      - if: { condition: { gt: [pos.macro.len, 0] }, then: [{ return: { call: [pos_finding, unit, pos.expansion, rule_id, "${message} (via macro ${pos.macro})"] } }] }
+      - if:
+          condition: { gt: [pos.macro.len, 0] }
+          then:
+            - decl: [hit, Finding, { call: [pos_finding, unit, pos.expansion, rule_id, "${message} (via macro ${pos.macro})"] }]
+            - set: [hit.macro, pos.macro]
+            - decl: [spelled, IrPos, { call: [written_pos, pos] }]
+            - if:
+                condition: { "&&": [pos.from_macro, { gte: [pos.spelling.file_uid, 0] }] }
+                then:
+                  - set: [hit.macro_file, { call: [finding_file, unit, spelled.file_uid] }]
+                  - set: [hit.macro_line, spelled.line]
+                  - set: [hit.macro_column, spelled.column]
+            - return: hit
       - return: { call: [pos_finding, unit, { call: [written_pos, pos] }, rule_id, message] }
 
 # Reports a spelling finding at the place where the text is written and, when that

@@ -56,6 +56,9 @@
             - set: [opts.single_rule, cli.single_rule]
             - set: [opts.keep_going, cli.keep_going]
             - set: [opts.library, project.library]
+            - set: [opts.macro_use_findings, project.macro_use_findings]
+            - if: { condition: cli.no_macro_uses, then: [{ set: [opts.macro_use_findings, false] }] }
+            - set: [opts.count_macro_uses, { "||": [project.count_macro_uses, cli.count_macro_uses] }]
             - set: [opts.exported, project.exported]
             - set: [opts.programs, project.programs]
             - set: [opts.paths, cli.positional]

@@ -55,6 +55,7 @@ void write_document(llvm::raw_ostream &stream, const UnitResult &unit) {
                     out.attribute("included_in_declaration", file.included_in_declaration);
                     out.attribute("line_classes", file.line_classes);
                     out.attribute("lexical_marks", file.lexical_marks);
+                    out.attribute("macro_marks", file.macro_marks);
                 });
             }
         });

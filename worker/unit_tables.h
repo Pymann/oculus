@@ -113,6 +113,9 @@ struct FileRec {
     // source files and headers: lexical marks, "code:line:col;" each (comment_open,
     // comment_splice, trigraph, open_escape, odd_escape, digraph)
     std::string lexical_marks;
+    // marks of the AST found in the body of a user macro, at their expansion:
+    // "line:col:MACRO:file:line:col;" each, the last three the place in the body
+    std::string macro_marks;
 };
 
 // One #define, #undef or #pragma (or _Pragma) outside system headers, in source
@@ -936,6 +939,7 @@ public:
         note_batch56_decl(decl);
         note_batch58_decl(decl);
         note_batch60_decl(decl);
+        note_batch61_decl(decl);
         note_batch63_decl(decl);
         note_batch64_decl(decl);
         note_batch65_decl(decl);
@@ -2869,6 +2873,8 @@ public:
             rec.lexical_marks = lexical_marks(entry.first, lang);
             auto ast = ast_marks_.find(entry.first);
             if (ast != ast_marks_.end()) rec.lexical_marks += ast->second;
+            auto in_macro = macro_marks_.find(entry.first);
+            if (in_macro != macro_marks_.end()) rec.macro_marks = in_macro->second;
         }
     }
 
@@ -3290,6 +3296,28 @@ public:
         std::pair<FileID, unsigned> place = sm_.getDecomposedLoc(at);
         if (!ast_mark_seen_.insert({code, place.first, place.second}).second) return;
         add_mark(ast_marks_[place.first], code, place.first, place.second);
+        note_macro_place(origin_of_mark(loc), place);
+    }
+
+    // A file location a rule took from a macro expansion (used_at): the location
+    // in the expansion, which knows the macro.
+    SourceLocation origin_of_mark(SourceLocation loc) const {
+        if (loc.isMacroID()) return loc;
+        auto found = macro_origin_.find(loc.getRawEncoding());
+        return found != macro_origin_.end() ? found->second : loc;
+    }
+
+    // A mark at `place` (the expansion of `loc`) whose code a user macro body
+    // spells: the macro and the place in its body, once per expansion place.
+    void note_macro_place(SourceLocation loc, std::pair<FileID, unsigned> place) {
+        std::string name = body_macro(loc);
+        if (name.empty()) return;
+        if (!macro_place_seen_.insert({place.first, place.second}).second) return;
+        Pos body = pos_of(sm_.getSpellingLoc(loc));
+        if (body.file < 0) return;
+        macro_marks_[place.first] += std::to_string(sm_.getLineNumber(place.first, place.second)) + ":" +
+            std::to_string(sm_.getColumnNumber(place.first, place.second)) + ":" + name + ":" + std::to_string(body.file) + ":" +
+            std::to_string(body.line) + ":" + std::to_string(body.column) + ";";
     }
 
     // add_ast_mark with a name as fourth part (code:line:col:name), which
@@ -3303,6 +3331,7 @@ public:
         add_mark(out, code, place.first, place.second);
         out.pop_back();
         out += ":" + name.str() + ";";
+        note_macro_place(origin_of_mark(loc), place);
     }
 
     // A function declared in a system header with this name.
@@ -8166,7 +8195,54 @@ public:
     std::set<std::pair<unsigned, unsigned>> constant_ranges_;  // C: uses that are constant expressions
     std::map<std::string, const MacroInfo *> fn_by_name_;
 
+    // C: places that need a constant expression (case labels, array sizes, static
+    // initializers, enumerators, bit-field widths, static assertions), as file ranges
+    std::vector<std::tuple<FileID, unsigned, unsigned>> required_constant_;
+
+    void note_required_constant(const Expr *expr) {
+        if (expr == nullptr) return;
+        SourceLocation begin = sm_.getFileLoc(expr->getBeginLoc()), end = sm_.getFileLoc(expr->getEndLoc());
+        if (begin.isInvalid() || end.isInvalid()) return;
+        std::pair<FileID, unsigned> first = sm_.getDecomposedLoc(begin), last = sm_.getDecomposedLoc(end);
+        if (first.first != last.first) return;
+        required_constant_.emplace_back(first.first, first.second, last.second);
+    }
+
+    void note_batch61_decl(const Decl *decl) {
+        if (context_.getLangOpts().CPlusPlus) return;
+        if (const auto *declarator = dyn_cast<DeclaratorDecl>(decl)) {
+            if (const TypeSourceInfo *written = declarator->getTypeSourceInfo()) {
+                for (TypeLoc loc = written->getTypeLoc(); !loc.isNull(); loc = loc.getNextTypeLoc())
+                    if (auto array = loc.getAs<ArrayTypeLoc>()) note_required_constant(array.getSizeExpr());
+            }
+        }
+        if (const auto *var = dyn_cast<VarDecl>(decl)) {
+            if (var->hasGlobalStorage() && var->hasInit()) note_required_constant(var->getInit());
+        }
+        if (const auto *field = dyn_cast<FieldDecl>(decl)) {
+            if (field->isBitField()) note_required_constant(field->getBitWidth());
+        }
+        if (const auto *enumerator = dyn_cast<EnumConstantDecl>(decl)) note_required_constant(enumerator->getInitExpr());
+        if (const auto *assertion = dyn_cast<StaticAssertDecl>(decl)) note_required_constant(assertion->getAssertExpr());
+    }
+
+    // A use (raw expansion range) inside a place that needs a constant.
+    bool needs_constant(const std::pair<unsigned, unsigned> &use) const {
+        SourceLocation begin = sm_.getFileLoc(SourceLocation::getFromRawEncoding(use.first));
+        if (begin.isInvalid()) return false;
+        std::pair<FileID, unsigned> at = sm_.getDecomposedLoc(begin);
+        for (const auto &place : required_constant_)
+            if (std::get<0>(place) == at.first && std::get<1>(place) <= at.second && at.second <= std::get<2>(place)) return true;
+        return false;
+    }
+
     void note_batch61(const Stmt *stmt) {
+        if (const auto *label = dyn_cast<CaseStmt>(stmt)) {
+            if (!context_.getLangOpts().CPlusPlus) {
+                note_required_constant(label->getLHS());
+                note_required_constant(label->getRHS());
+            }
+        }
         SourceLocation begin = stmt->getBeginLoc(), end = stmt->getEndLoc();
         const LangOptions &lang = context_.getLangOpts();
         if (!begin.isMacroID()) return;
@@ -8195,6 +8271,7 @@ public:
 
     std::map<std::string, std::vector<std::string>> macro_words_;  // identifiers of each macro body
     std::set<std::string> paste_macros_;                            // function-like macros with # or ##
+    std::map<std::string, const MacroInfo *> any_fn_macros_;        // every function-like macro, system headers too
 
     void note_fn_macro(const Token &name, const MacroInfo *info) {
         const IdentifierInfo *macro_name = name.getIdentifierInfo();
@@ -8205,6 +8282,7 @@ public:
             if (info->isFunctionLike() && token.isOneOf(tok::hash, tok::hashhash, tok::hashat)) paste_macros_.insert(macro_name->getName().str());
             if (token.getIdentifierInfo() != nullptr) list.push_back(token.getIdentifierInfo()->getName().str());
         }
+        if (info->isFunctionLike()) any_fn_macros_[macro_name->getName().str()] = info;
         if (!info->isFunctionLike() || !user_location(sm_, name.getLocation())) return;
         if (const IdentifierInfo *ident = name.getIdentifierInfo()) fn_macros_.push_back({info, name.getLocation(), ident->getName().str()});
     }
@@ -8263,13 +8341,30 @@ public:
             const IdentifierInfo *ident = body[at].getIdentifierInfo();
             if (ident == nullptr || !body[at + 1].is(tok::l_paren)) continue;
             auto callee = fn_by_name_.find(ident->getName().str());
-            if (callee != fn_by_name_.end() && callee->second != info) {
+            if (callee == fn_by_name_.end()) {
+                // a macro of a system header that drops an argument (assert
+                // with NDEBUG): the argument is never evaluated
+                auto other = any_fn_macros_.find(ident->getName().str());
+                if (other != any_fn_macros_.end() && other->second != info && drops_argument(other->second)) return 1;
+                continue;
+            }
+            if (callee->second != info) {
                 int inner = macro_need(callee->second, pp_names, depth + 1);
                 if (inner == 1) return 1;
                 need = std::max(need, inner);
             }
         }
         return need;
+    }
+
+    static bool drops_argument(const MacroInfo *info) {
+        for (const IdentifierInfo *param : info->params()) {
+            if (param->getName() == "__VA_ARGS__") continue;
+            bool used = false;
+            for (const Token &token : info->tokens()) used = used || token.getIdentifierInfo() == param;
+            if (!used) return true;
+        }
+        return false;
     }
 
     int macro_need_own(const MacroInfo *info, const std::set<std::string> &pp_names) const {
@@ -8332,7 +8427,7 @@ public:
         if (!context_.getLangOpts().CPlusPlus) {
             auto uses = fn_uses_.find(info);
             if (uses != fn_uses_.end()) {
-                for (const auto &use : uses->second) if (constant_ranges_.count(use) != 0) return 1;
+                for (const auto &use : uses->second) if (constant_ranges_.count(use) != 0 && needs_constant(use)) return 1;
             }
         }
         // the macro writes to an argument (`a = b`, `A++`, `&A`): a function
@@ -8369,12 +8464,27 @@ public:
             bool scoped = (at > 0 && body[at - 1].is(tok::coloncolon)) || (at + 1 < body.size() && body[at + 1].is(tok::coloncolon));
             if (scoped && is_param(body[at])) return 1;  // ::call builds a qualified name
         }
-        // (void)(x)
+        // markers for unused names: (void)(x), (void)x, (void)x; and (void)sizeof(x)
         {
+            auto wraps = [&](size_t first, size_t last) {  // body[first] is a '(' matched by body[last - 1]
+                if (last - first < 2 || !body[first].is(tok::l_paren) || !body[last - 1].is(tok::r_paren)) return false;
+                int depth = 0;
+                for (size_t at = first; at < last; ++at) {
+                    if (body[at].is(tok::l_paren)) ++depth;
+                    if (body[at].is(tok::r_paren) && --depth == 0) return at == last - 1;
+                }
+                return false;
+            };
             size_t first = 0, last = body.size();
-            while (last - first > 6 && body[first].is(tok::l_paren) && body[last - 1].is(tok::r_paren)) { ++first; --last; }
-            if (last - first == 6 && body[first].is(tok::l_paren) && body[first + 1].is(tok::kw_void) && body[first + 2].is(tok::r_paren) &&
-                body[first + 3].is(tok::l_paren) && is_param(body[first + 4]) && body[first + 5].is(tok::r_paren)) return 1;
+            if (last > first && body[last - 1].is(tok::semi)) --last;
+            while (wraps(first, last)) { ++first; --last; }
+            if (last - first >= 4 && body[first].is(tok::l_paren) && body[first + 1].is(tok::kw_void) && body[first + 2].is(tok::r_paren)) {
+                size_t at = first + 3;
+                if (body[at].is(tok::kw_sizeof)) ++at;
+                size_t end = last;
+                while (wraps(at, end)) { ++at; --end; }
+                if (end - at == 1 && is_param(body[at])) return 1;
+            }
         }
         // only __VA_ARGS__, perhaps in parentheses
         {
@@ -8415,17 +8525,13 @@ public:
                 body[at + 1].getIdentifierInfo() != nullptr) return 1;
             if (is_param(token) && token.getIdentifierInfo()->getName() != "__VA_ARGS__") {
                 bool called = at + 1 < body.size() && body[at + 1].is(tok::l_paren);
-                bool as_type = at > 0 && at + 1 < body.size() && body[at - 1].is(tok::l_paren) && body[at + 1].is(tok::r_paren) && at + 2 < body.size() &&
-                               (body[at + 2].is(tok::l_paren) || body[at + 2].getIdentifierInfo() != nullptr || body[at + 2].isLiteral()) &&
-                               !(at >= 2 && body[at - 2].is(tok::kw_sizeof));
                 bool declares = at + 1 < body.size() && body[at + 1].getIdentifierInfo() != nullptr;
-                bool sized = at >= 2 && body[at - 1].is(tok::l_paren) && body[at - 2].is(tok::kw_sizeof);
-                if (at >= 1 && body[at - 1].is(tok::kw_sizeof)) sized = true;
                 if (declares) return 1;  // `T name`: a parameter is a type of a declaration
                 // a C++ use must have passed something a function can take
                 if (called) need = (macro_param_seen_.count(info) != 0 || macro_param_plain_.count(info) == 0) ? std::max(need, 1) : std::max(need, 2);
                 if (need == 1) return 1;
-                if (as_type || sized) need = std::max(need, 2);
+                // a parameter as the type of a cast or given to sizeof is reported in C too
+                // (decided 2026-12-02): a function with a fixed type or an explicit length replaces it
             }
         }
         return need;
@@ -9073,7 +9179,9 @@ public:
         if (!begin.isMacroID()) return begin;
         SourceLocation spelled = sm_.getSpellingLoc(begin);
         if (spelled.isValid() && sm_.isInSystemHeader(spelled)) return SourceLocation();
-        return sm_.getFileLoc(begin);
+        SourceLocation at = sm_.getFileLoc(begin);
+        if (at.isValid()) macro_origin_.emplace(at.getRawEncoding(), begin);
+        return at;
     }
 
     // OC-0074: the essential type category of a C expression (CONCEPTS.md):
@@ -15699,6 +15807,9 @@ private:
     std::set<const Stmt *> shadowed_handlers_;
     std::map<const Stmt *, std::string> pending_shape_;
     std::map<FileID, std::string> ast_marks_;
+    std::map<FileID, std::string> macro_marks_;           // FileRec.macro_marks
+    mutable std::map<unsigned, SourceLocation> macro_origin_;  // used_at: file location -> macro location
+    std::set<std::pair<FileID, unsigned>> macro_place_seen_;
     std::map<unsigned, SourceLocation> decl_begins_;
     std::set<std::pair<const void *, std::string>> long_names_;
     std::vector<const UsingDecl *> usings_;

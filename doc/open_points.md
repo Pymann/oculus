@@ -430,10 +430,12 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   writes. Volatile reads are reported (no configuration key yet). OC-0094 is C
   only: C++ evaluates braced lists in order.
 - **OC-0316**: decided 2026-11-29 (rule text, `coding-rules/internal/DECISIONS.md`):
-  macros that cannot be a function are not reported; a cast type, a called
-  parameter and `sizeof` of a parameter are exempt in C only. Open: the split
-  makes code shared by C and C++ (headers) write a cast differently, where a
-  macro like `CAST_TO` could keep it the same; to be taken up again.
+  macros that cannot be a function are not reported; a called parameter is
+  exempt in C only. Decided 2026-12-02 with Nikolai: a cast type and `sizeof` of a
+  parameter are reported in C too, and the C exemption for constant uses holds
+  only where C needs a constant (case label, array size, static initializer,
+  enumerator, bit-field width, static assertion). MIN/MAX, likely/unlikely and
+  `#ifndef` defaults stay reported (Nikolai content with the decisions).
   Within one unit: a header macro is judged only by units that use it, so a
   header macro nobody uses is not reported (phase 2 could combine the units).
   Findings in the real projects: yyjson 11, fmt 4, sqlite 142, imgui 47,

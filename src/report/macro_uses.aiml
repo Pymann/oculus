@@ -1,0 +1,78 @@
+# Findings at the uses of a user macro (`(via macro NAME)`, doc/ir.md),
+# folded into one finding at the place in the macro body (the `#define`).
+#
+# macro_use_findings false: the findings at the uses are left out; the macro is
+# reported once, at its body.  count_macro_uses true: the finding at the body says
+# how often the macro was used with the violation ("macro NAME used N times").
+# A finding whose macro body has no place of its own (a token made by `##`) stays
+# at its use.
+
+- import: "src/report/finding.aiml"
+
+- def:
+    name: fold_macro_uses
+    args: [[findings, list<Finding>], [each_use, bool], [count, bool]]
+    return: list<Finding>
+    body:
+      - if: { condition: { "&&": [each_use, { eq: [count, false] }] }, then: [{ return: findings }] }
+      - decl: [out, list<Finding>]
+      # file:line:col:rule -> index in out
+      - decl: [placed, map<string:i32>]
+      # indices of out made here from the uses (no finding at the body before)
+      - decl: [made, map<string:i32>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, findings.len] }
+          body:
+            - decl: [hit, Finding, { at: [findings, idx] }]
+            - if:
+                condition: { eq: [hit.macro.len, 0] }
+                then:
+                  - call: [placed.set, "${hit.file_name}:${hit.line}:${hit.column}:${hit.rule_id}", out.len]
+                  - call: [out.push, hit]
+            - set: [idx, { "+": [idx, 1] }]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, findings.len] }
+          body:
+            - decl: [hit, Finding, { at: [findings, idx] }]
+            - decl: [foldable, bool, { "&&": [{ gt: [hit.macro.len, 0] }, { gt: [hit.macro_file.len, 0] }] }]
+            - if: { condition: { "&&": [{ gt: [hit.macro.len, 0] }, { "||": [each_use, { eq: [foldable, false] }] }] }, then: [{ call: [out.push, hit] }] }
+            - if:
+                condition: foldable
+                then:
+                  - decl: [where, string, "${hit.macro_file}:${hit.macro_line}:${hit.macro_column}:${hit.rule_id}"]
+                  - decl: [slot, i32, { call: [placed.get, where, -1] }]
+                  - if:
+                      condition: { lt: [slot, 0] }
+                      then:
+                        - decl: [body, Finding, hit]
+                        - set: [body.file_name, hit.macro_file]
+                        - set: [body.line, hit.macro_line]
+                        - set: [body.column, hit.macro_column]
+                        - set: [body.message, { call: [hit.message.replace, " (via macro ${hit.macro})", ""] }]
+                        - set: [body.uses, 0]
+                        - set: [slot, out.len]
+                        - call: [made.set, "${slot}", 1]
+                        - call: [placed.set, where, slot]
+                        - call: [out.push, body]
+                  - decl: [target, ref<Finding>, { at: [out, slot] }]
+                  - set: [target.uses, { "+": [target.uses, 1] }]
+                  - if: { condition: { eq: [target.macro.len, 0] }, then: [{ set: [target.macro, hit.macro] }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, out.len] }
+          body:
+            - decl: [one, ref<Finding>, { at: [out, idx] }]
+            - decl: [tag, string, "times"]
+            - if: { condition: { eq: [one.uses, 1] }, then: [{ set: [tag, "time"] }] }
+            - decl: [at_body, bool, { "&&": [{ gt: [one.uses, 0] }, { lt: [{ call: [regex.search, "\\(via macro ", one.message] }, 0] }] }]
+            - if:
+                condition: { "&&": [at_body, count] }
+                then: [{ set: [one.message, "${one.message} (macro ${one.macro} used ${one.uses} ${tag})"] }]
+            - if:
+                condition: { "&&": [at_body, { eq: [count, false] }, { gt: [{ call: [made.has, "${idx}"] }, 0] }] }
+                then: [{ set: [one.message, "${one.message} (in macro ${one.macro})"] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - return: out

@@ -1,3 +1,5 @@
+#define NDEBUG
+#include <assert.h>
 #include <stddef.h>
 
 #define DECLARE_COUNTER(name) static int name = 0
@@ -7,9 +9,10 @@
 #define IS_0_EQ_0(...) ,
 #define FORWARD(...) __VA_ARGS__
 #define UNUSED(x) (void)(x)
-#define CAST_TO(T, x) ((T)(x))
+#define UNUSED_STATEMENT(x) (void)x;
+#define NOT_EVALUATED(x) (void)sizeof(x)
+#define CHECKED(c) assert(c)
 #define APPLY(f, x) f(x)
-#define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 #define TWICE(m, x) m(m(x))
 #define LIKELY(x) (x)
 #define SET(a, b) a = b
@@ -27,11 +30,13 @@ static int twice(int value)
 
 int run(int *p)
 {
-    int items[4] = { 0 };
     DECLARE(int, local) = 1;
     RETURN_IF_NULL(p);
     NOTHING(*p);
     UNUSED(local);
+    UNUSED_STATEMENT(local)
+    NOT_EVALUATED(*p);
+    CHECKED(local == 1);
     TWICE(NOTHING, *p);
     SET(local, 2);
     switch (*p) {
@@ -41,5 +46,5 @@ int run(int *p)
         break;
     }
     if (LIKELY(local > 0)) local += CHECK(local, "negative");
-    return CAST_TO(int, 2.5) + APPLY(twice, *p) + (int)ARRAY_LEN(items) + hits + FORWARD(1);
+    return APPLY(twice, *p) + hits + FORWARD(1);
 }

@@ -13,6 +13,7 @@
 - import: "src/scan/planner.aiml"
 - import: "src/scan/project_export.aiml"
 - import: "src/rules/project_rule.aiml"
+- import: "src/scan/macro_places.aiml"
 
 - groupmethods:
     group: ScanRuntime
@@ -201,6 +202,7 @@
               return: void
               body:
                 - decl: [floor, i32, { call: [severity_rank, opts.threshold] }]
+                - decl: [places, map<string:string>, { call: [macro_body_places, unit] }]
                 - decl: [rix, i32, 0]
                 - while:
                     condition: { lt: [rix, <.registry.rules.len] }
@@ -246,6 +248,7 @@
                                       body:
                                         - decl: [hit, Finding, { at: [hits, hix] }]
                                         - set: [hit.severity, sev]
+                                        - call: [attach_macro, unit, places, hit]
                                         # a C++-only rule does not judge a C source a C++
                                         # unit includes (C code compiled for compatibility)
                                         - decl: [c_file, bool, { gte: [{ call: [regex.search, "\\.c$", hit.file_name] }, 0] }]
