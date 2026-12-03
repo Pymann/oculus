@@ -18,7 +18,7 @@ libdir="$("$LLVM_CONFIG" --libdir)"
 resource_dir="$("$bindir/clang" -print-resource-dir)"
 CXX="${CXX:-$bindir/clang++}"
 mkdir -p out/gen out/lib
-python3 tools/gen_shim_header.py out/gen/oculus_shim.h src/frontend/clang_shim.aiml src/frontend/inproc_frontend.aiml
+"${AIML:-aiml}" tools/gen_shim_header.aiml -- out/gen/oculus_shim.h src/frontend/clang_shim.aiml src/frontend/inproc_frontend.aiml
 
 cxxflags=(-std=c++17 -O2 -fno-rtti -fPIC -DOCULUS_RESOURCE_DIR="\"$resource_dir\"" -Iworker -Iout/gen)
 # shellcheck disable=SC2207

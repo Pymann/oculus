@@ -66,7 +66,7 @@ for fe in inproc json; do
 
     # Phase 2 programs (tests/e2e/programs): a compilation database holds one
     # program; two `main` in it are reported by OC-0051 and noted on stderr.
-    # tools/split_compile_db.py splits it by the link edges of build.ninja
+    # `oculus split-db` splits it by the link edges of build.ninja
     # (tests/e2e/split), one database per program.
     PG="$(realpath tests/e2e/programs)"
     PGDB="$(mktemp -d)"
@@ -80,7 +80,7 @@ for fe in inproc json; do
     printf ']\n' >> "$PGDB/compile_commands.json"
     cp tests/e2e/split/build.ninja "$PGDB/"
     expect "programs-main/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe -p $PGDB --single-rule 51 2>&1 | grep -q 'b/main.c:14:5: OC-0051: a second .main.' || exit 3; \"$OCULUS\" --frontend $fe -p $PGDB --single-rule 51 2>&1 | grep -q 'note: 2 units define main' || exit 4"
-    expect "programs-split/$fe" 0 - sh -c "python3 tools/split_compile_db.py $PGDB $PGDB/split >/dev/null || exit 2; out=\$(\"$OCULUS\" --frontend $fe -p $PGDB/split/app_a --single-rule 51 2>&1); echo \"\$out\" | grep -q 'lib/helper.c:1:5: OC-0051' || exit 3; echo \"\$out\" | grep -q main && exit 4; out=\$(\"$OCULUS\" --frontend $fe -p $PGDB/split/app_b --single-rule 237 2>/dev/null); echo \"\$out\" | grep -q 'b/main.c:9:5: OC-0237' || exit 5; exit 0"
+    expect "programs-split/$fe" 0 - sh -c "\"$OCULUS\" split-db -p $PGDB -o $PGDB/split >/dev/null || exit 2; out=\$(\"$OCULUS\" --frontend $fe -p $PGDB/split/app_a --single-rule 51 2>&1); echo \"\$out\" | grep -q 'lib/helper.c:1:5: OC-0051' || exit 3; echo \"\$out\" | grep -q main && exit 4; out=\$(\"$OCULUS\" --frontend $fe -p $PGDB/split/app_b --single-rule 237 2>/dev/null); echo \"\$out\" | grep -q 'b/main.c:9:5: OC-0237' || exit 5; exit 0"
     rm -rf "$PGDB"
 
     # Findings in a macro body: at each use by default; once at the macro with
@@ -97,7 +97,7 @@ for fe in inproc json; do
     expect "loc-stats/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --loc $MU/flags.c 2>/dev/null | grep -q '^complexity per function, SUM: 1 1.00 1 1 1.00 0.00\$'"
     OUTDIR="$(mktemp -d)"
     expect "output-file/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 103 -o $OUTDIR/f.txt $MU/flags.c 2>/dev/null; [ \$? -eq 1 ] && [ \$(wc -l < $OUTDIR/f.txt) -eq 3 ]"
-    expect "sarif/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 103 --format sarif $MU/flags.c 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); r=d[\"runs\"][0]; sys.exit(0 if d[\"version\"]==\"2.1.0\" and len(r[\"results\"])==3 and r[\"results\"][0][\"ruleId\"]==\"OC-0103\" else 1)'"
+    expect "sarif/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 103 --format sarif $MU/flags.c 2>/dev/null > $OUTDIR/r.sarif; grep -q '\"version\": \"2.1.0\"' $OUTDIR/r.sarif && [ \$(grep -c '\"ruleId\": \"OC-0103\"' $OUTDIR/r.sarif) -eq 3 ]"
     expect "html/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 103 --format html $MU/flags.c 2>/dev/null > $OUTDIR/r.html; grep -q '<table class=\"sortable\" id=\"findings\">' $OUTDIR/r.html && [ \$(grep -o '<td>OC-0103</td>' $OUTDIR/r.html | wc -l) -ge 3 ]"
     expect "loc-html/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --loc --format html $MU/flags.c 2>/dev/null | grep -q 'id=\"files\"'"
     rm -rf "$OUTDIR"

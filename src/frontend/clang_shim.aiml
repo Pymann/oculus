@@ -2,7 +2,7 @@
 # (worker/oculus_shim.cpp, doc/inprocess_frontend.md).
 #
 # This file and the `extern: "C"` block of src/frontend/inproc_frontend.aiml are
-# the specification: tools/gen_shim_header.py generates the C header the shim is
+# the specification: tools/gen_shim_header.aiml (run through the JIT) generates the C header the shim is
 # compiled against (out/gen/oculus_shim.h) from the enums here and that block, so
 # the two sides cannot drift apart.  (The block lives there because an `extern`
 # declaration is visible only in its own file.)  Keep one enum value per line and

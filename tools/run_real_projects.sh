@@ -5,13 +5,12 @@
 #
 # Usage: tools/run_real_projects.sh [WORK_DIR] [RULE_ID]    (default /tmp/oculus-real, 40)
 #   CMake projects are split into one compilation database per program
-#   (tools/split_compile_db.py), each with one `main`; the findings of all
+#   (`oculus split-db`), each with one `main`; the findings of all
 #   programs are merged, a unit shared by several programs counted once.
 #   ZEPHYR=1 also builds the Zephyr synchronization sample for native_sim/native/64
 #   (needs gcc, device-tree-compiler, gperf and Zephyr's Python requirements).
 set -u
 OCULUS="$(realpath out/oculus/oculus)"
-SPLIT="$(realpath tools/split_compile_db.py)"
 WORK="${1:-/tmp/oculus-real}"
 RULE="${2:-40}"
 mkdir -p "$WORK"
@@ -39,7 +38,7 @@ run() {     # run <name> <dir> <oculus args...>
 programs() {    # programs <name> <build dir>: one run per program of the database
     local name="$1" build="$2" db rc=0 start end
     rm -rf "$WORK/split/$name"
-    python3 "$SPLIT" "$build" "$WORK/split/$name" > /dev/null || return
+    "$OCULUS" split-db -p "$build" -o "$WORK/split/$name" > /dev/null || return
     start=$(date +%s)
     : > "$WORK/$name.all" ; : > "$WORK/$name.err"
     for db in "$WORK/split/$name"/*/; do

@@ -12,13 +12,14 @@
 - import: "src/report/macro_uses.aiml"
 - import: "src/report/html_report.aiml"
 - import: "src/runtime.aiml"
+- import: "src/scan/program_split.aiml"
 
 - def:
     name: usage_text
     args: []
     return: string
     body:
-      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv|sarif|html]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\n              [-k|--keep-going]   (project rules also when units had compile errors)\n              [--no-macro-uses]   (a violation in a macro body once at the macro, not at each use)\n              [--count-macro-uses]   (the finding at the macro says how often the macro is used)\n              [--loc]   (lines per file and language, function sizes and their statistics, no findings)\n              [-o|--output FILE]   (the report to FILE instead of stdout)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings, 2 error\n"
+      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv|sarif|html]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\n              [-k|--keep-going]   (project rules also when units had compile errors)\n              [--no-macro-uses]   (a violation in a macro body once at the macro, not at each use)\n              [--count-macro-uses]   (the finding at the macro says how often the macro is used)\n              [--loc]   (lines per file and language, function sizes and their statistics, no findings)\n              [-o|--output FILE]   (the report to FILE instead of stdout)\n       oculus split-db -p BUILD_DIR -o OUT_DIR   (one compilation database per program of a CMake/Ninja build)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings, 2 error\n"
 
 # The translation units of this scan: the compilation database, else the paths.
 - def:
@@ -75,6 +76,25 @@
           then:
             - call: [io.write, io.stdout, { call: [usage_text] }]
             - return: 0
+      # `oculus split-db -p BUILD_DIR -o OUT_DIR` (src/scan/program_split.aiml)
+      - if:
+          condition: { "&&": [{ gt: [cli.positional.len, 0] }, { eq: [{ call: [regex.search, "^split-db$", { at: [cli.positional, 0] }] }, 0] }] }
+          then:
+            - if:
+                condition: { "||": [{ eq: [cli.build_dir.len, 0] }, { eq: [cli.output.len, 0] }, { gt: [cli.positional.len, 1] }] }
+                then:
+                  - call: [io.write, io.stderr, "oculus: usage: oculus split-db -p BUILD_DIR -o OUT_DIR\n"]
+                  - return: 2
+            - decl: [said, list<string>]
+            - decl: [split_code, i32, { call: [split_compile_db, cli.build_dir, cli.output, said] }]
+            - decl: [sid, i32, 0]
+            - while:
+                condition: { lt: [sid, said.len] }
+                body:
+                  - decl: [text, string, { at: [said, sid] }]
+                  - if: { condition: { eq: [split_code, 0] }, then: [{ call: [io.write, io.stdout, "${text}\n"] }], else: [{ call: [io.write, io.stderr, "oculus: ${text}\n"] }] }
+                  - set: [sid, { "+": [sid, 1] }]
+            - return: split_code
       - decl: [runtime, ptr<ScanRuntime>, { new: ScanRuntime }]
       - decl: [opts, ScanOptions, { call: [runtime.config_io.resolve, cli] }]
       - if:

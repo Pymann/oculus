@@ -21,7 +21,7 @@ LibTooling. The interface is specified in AIML. The C header is generated from i
   `ClangDeclNum`, `ClangPosWhich`, ...), and the ABI version `ClangShimAbi.version`.
 - `src/frontend/inproc_frontend.aiml`: the `extern: "C"` block with the 19 functions.
   It lives there because an `extern` declaration is visible only in its own file.
-- `tools/gen_shim_header.py` turns both into `out/gen/oculus_shim.h`.
+- `tools/gen_shim_header.aiml` (run through the JIT: `aiml tools/gen_shim_header.aiml -- OUT.h SPEC.aiml...`) turns both into `out/gen/oculus_shim.h`.
   `worker/oculus_shim.cpp` includes that header, so a definition that differs from
   the specification does not compile. A `static_assert` ties the ABI version to the
   shim.

@@ -1,0 +1,268 @@
+# `oculus split-db -p BUILD_DIR -o OUT_DIR`: one compilation database per program.
+#
+# A compilation database holds one program (doc/compile_commands.md).  A CMake
+# build tree with tests, examples or tools writes all of its executables into one
+# compile_commands.json.  This reads the link edges of BUILD_DIR/build.ninja,
+# follows the static and shared libraries built in the same tree, and writes
+# OUT_DIR/<program>/compile_commands.json with the units of each executable.  A
+# tree without executables (a library) is written whole to OUT_DIR/library.
+
+- import: "src/scan/compile_db.aiml"
+- import: "src/report/sarif.aiml"
+
+# One link step of build.ninja: its first output, whether it links an
+# executable, and its explicit and implicit inputs.
+- model:
+    name: LinkTarget
+    fields:
+      - [name, string, ""]
+      - [executable, bool, false]
+      - [inputs, list<string>]
+
+# The link steps of a build.ninja text (`$` at the end of a line continues it).
+- def:
+    name: ninja_links
+    args: [[text, string]]
+    return: list<LinkTarget>
+    body:
+      - decl: [found, list<LinkTarget>]
+      - decl: [joined, string, { call: [text.replace, "$\n", ""] }]
+      - decl: [lines, list<string>, { call: [joined.split, "\n"] }]
+      - decl: [lix, i32, 0]
+      - while:
+          condition: { lt: [lix, lines.len] }
+          body:
+            - decl: [line, string, { at: [lines, lix] }]
+            - set: [lix, { "+": [lix, 1] }]
+            - decl: [colon, i32, { call: [line.index_of, ": "] }]
+            - if:
+                condition: { "&&": [{ call: [line.starts_with, "build "] }, { gt: [colon, 6] }] }
+                then:
+                  - decl: [head, string, { call: [line.substr, 6, { "-": [colon, 6] }] }]
+                  - decl: [rest, string, { call: [line.substr, { "+": [colon, 2] }, { "-": [line.len, { "+": [colon, 2] }] }] }]
+                  - decl: [words, list<string>, { call: [rest.split, " "] }]
+                  - decl: [rule, string, { at: [words, 0] }]
+                  - decl: [kind, i32, { call: [regex.search, "^(C|CXX)_(EXECUTABLE|STATIC_LIBRARY|SHARED_LIBRARY|SHARED_MODULE)_LINKER", rule] }]
+                  - if:
+                      condition: { eq: [kind, 0] }
+                      then:
+                        - decl: [step, LinkTarget]
+                        - decl: [outs, list<string>, { call: [head.split, " "] }]
+                        - set: [step.name, { at: [outs, 0] }]
+                        - set: [step.executable, { call: [rule.starts_with, "C_EXECUTABLE"] }]
+                        - if: { condition: { call: [rule.starts_with, "CXX_EXECUTABLE"] }, then: [{ set: [step.executable, true] }] }
+                        - decl: [wix, i32, 1]
+                        - while:
+                            condition: { lt: [wix, words.len] }
+                            body:
+                              - decl: [word, string, { at: [words, wix] }]
+                              - set: [wix, { "+": [wix, 1] }]
+                              # `|` starts the implicit inputs; order-only inputs
+                              # (after `||`) are not linked
+                              - decl: [bars, i32, { call: [regex.search, "^[|]+$", word] }]
+                              - if: { condition: { "&&": [{ eq: [bars, 0] }, { eq: [word.len, 2] }] }, then: [{ set: [wix, words.len] }] }
+                              - if:
+                                  condition: { "&&": [{ gt: [word.len, 0] }, { neq: [bars, 0] }] }
+                                  then: [{ call: [step.inputs.push, word] }]
+                        - call: [found.push, step]
+      - return: found
+
+# The object files linked into `target`, through the libraries of the same tree.
+- def:
+    name: linked_objects
+    args: [[links, list<LinkTarget>], [target, string]]
+    return: list<string>
+    body:
+      - decl: [index, map<string:i32>]
+      - decl: [tix, i32, 0]
+      - while:
+          condition: { lt: [tix, links.len] }
+          body:
+            - decl: [one, LinkTarget, { at: [links, tix] }]
+            - call: [index.set, one.name, { "+": [tix, 1] }]
+            - set: [tix, { "+": [tix, 1] }]
+      - decl: [objects, list<string>]
+      - decl: [seen, map<string:i32>]
+      - decl: [todo, list<string>, [target]]
+      - call: [seen.set, target, 1]
+      - decl: [next, i32, 0]
+      - while:
+          condition: { lt: [next, todo.len] }
+          body:
+            - decl: [name, string, { at: [todo, next] }]
+            - set: [next, { "+": [next, 1] }]
+            - decl: [slot, i32, { call: [index.get, name, 0] }]
+            - if:
+                condition: { gt: [slot, 0] }
+                then:
+                  - decl: [step, LinkTarget, { at: [links, { "-": [slot, 1] }] }]
+                  - decl: [iix, i32, 0]
+                  - while:
+                      condition: { lt: [iix, step.inputs.len] }
+                      body:
+                        - decl: [input, string, { at: [step.inputs, iix] }]
+                        - set: [iix, { "+": [iix, 1] }]
+                        - if:
+                            condition: { gt: [{ call: [index.get, input, 0] }, 0] }
+                            then:
+                              - if:
+                                  condition: { eq: [{ call: [seen.has, input] }, 0] }
+                                  then:
+                                    - call: [seen.set, input, 1]
+                                    - call: [todo.push, input]
+                            else:
+                              - if:
+                                  condition: { gte: [{ call: [regex.search, "\\.(o|obj)$", input] }, 0] }
+                                  then: [{ call: [objects.push, input] }]
+      - return: objects
+
+# An object path without "./" and "dir/../" parts, as CMake writes `output`.
+- def:
+    name: plain_object_path
+    args: [[raw, string]]
+    return: string
+    body:
+      - decl: [out, string, raw]
+      - while:
+          condition: { call: [out.starts_with, "./"] }
+          body:
+            - set: [out, { call: [out.substr, 2, { "-": [out.len, 2] }] }]
+      - return: out
+
+# One entry of compile_commands.json, with `arguments` or `command` as given.
+- def:
+    name: compile_entry_json
+    args: [[cmd, CompileCommand]]
+    return: string
+    body:
+      - decl: [parts, list<string>]
+      - call: [parts.push, "\"directory\": ${{ call: [json_text, cmd.directory] }}"]
+      - call: [parts.push, "\"file\": ${{ call: [json_text, cmd.file] }}"]
+      - if:
+          condition: { gt: [cmd.arguments.len, 0] }
+          then:
+            - decl: [args, list<string>]
+            - decl: [aix, i32, 0]
+            - while:
+                condition: { lt: [aix, cmd.arguments.len] }
+                body:
+                  - call: [args.push, { call: [json_text, { at: [cmd.arguments, aix] }] }]
+                  - set: [aix, { "+": [aix, 1] }]
+            - decl: [listed, string, { call: [args.join, ", "] }]
+            - call: [parts.push, "\"arguments\": [${listed}]"]
+          else:
+            - call: [parts.push, "\"command\": ${{ call: [json_text, cmd.command] }}"]
+      - if: { condition: { gt: [cmd.output.len, 0] }, then: [{ call: [parts.push, "\"output\": ${{ call: [json_text, cmd.output] }}"] }] }
+      - decl: [inner, string, { call: [parts.join, ", "] }]
+      - return: "{${inner}}"
+
+# Creates `dir` and its missing parents; false if it is not a directory after.
+- def:
+    name: make_dirs
+    args: [[dir, string]]
+    return: bool
+    body:
+      - decl: [pieces, list<string>, { call: [dir.split, "/"] }]
+      - decl: [sofar, string, ""]
+      - if: { condition: { call: [dir.starts_with, "/"] }, then: [{ set: [sofar, "/"] }] }
+      - decl: [pix, i32, 0]
+      - while:
+          condition: { lt: [pix, pieces.len] }
+          body:
+            - decl: [piece, string, { at: [pieces, pix] }]
+            - set: [pix, { "+": [pix, 1] }]
+            - if:
+                condition: { gt: [piece.len, 0] }
+                then:
+                  - if: { condition: { "&&": [{ gt: [sofar.len, 0] }, { eq: [{ call: [sofar.ends_with, "/"] }, false] }] }, then: [{ set: [sofar, "${sofar}/"] }] }
+                  - set: [sofar, "${sofar}${piece}"]
+                  - decl: [where, path, { call: [path.from_string, sofar] }]
+                  - if: { condition: { eq: [{ call: [io.is_dir, where] }, false] }, then: [{ call: [io.mkdir, where] }] }
+      - decl: [final, path, { call: [path.from_string, dir] }]
+      - return: { call: [io.is_dir, final] }
+
+# Writes one database; false if it cannot be written.
+- def:
+    name: write_program_db
+    args: [[dir, string], [entries, list<CompileCommand>]]
+    return: bool
+    body:
+      - if: { condition: { eq: [{ call: [make_dirs, dir] }, false] }, then: [{ return: false }] }
+      - decl: [rows, list<string>]
+      - decl: [eix, i32, 0]
+      - while:
+          condition: { lt: [eix, entries.len] }
+          body:
+            - call: [rows.push, { call: [compile_entry_json, { at: [entries, eix] }] }]
+            - set: [eix, { "+": [eix, 1] }]
+      - decl: [inner, string, { call: [rows.join, ",\n"] }]
+      - decl: [body, string, "[\n${inner}\n]\n"]
+      - decl: [target, path, { call: [path.from_string, "${dir}/compile_commands.json"] }]
+      - return: { eq: [{ call: [io.write_file, target, body] }, 0] }
+
+# The whole split.  Lines for the user go to `lines`; the result is the exit
+# code (0 written, 2 a problem, named in the last line).
+- def:
+    name: split_compile_db
+    args: [[build_dir, string], [out_dir, string], [lines, list<string>]]
+    return: i32
+    body:
+      - decl: [database, CompileDb, { call: [load_compile_db, build_dir] }]
+      - if:
+          condition: { gt: [database.problem.len, 0] }
+          then:
+            - call: [lines.push, database.problem]
+            - return: 2
+      - decl: [ninja, path, { call: [path.from_string, "${build_dir}/build.ninja"] }]
+      - if:
+          condition: { eq: [{ call: [io.is_file, ninja] }, false] }
+          then:
+            - call: [lines.push, "${build_dir}/build.ninja: no such file (split-db reads the link steps of a CMake build with the Ninja generator)"]
+            - return: 2
+      - decl: [links, list<LinkTarget>, { call: [ninja_links, { call: [io.read_file, ninja] }] }]
+      - decl: [by_output, map<string:i32>]
+      - decl: [cix, i32, 0]
+      - while:
+          condition: { lt: [cix, database.commands.len] }
+          body:
+            - decl: [cmd, CompileCommand, { at: [database.commands, cix] }]
+            - set: [cix, { "+": [cix, 1] }]
+            - if: { condition: { gt: [cmd.output.len, 0] }, then: [{ call: [by_output.set, { call: [plain_object_path, cmd.output] }, cix] }] }
+      - decl: [programs, i32, 0]
+      - decl: [lix, i32, 0]
+      - while:
+          condition: { lt: [lix, links.len] }
+          body:
+            - decl: [step, LinkTarget, { at: [links, lix] }]
+            - set: [lix, { "+": [lix, 1] }]
+            - if:
+                condition: step.executable
+                then:
+                  - set: [programs, { "+": [programs, 1] }]
+                  - decl: [objects, list<string>, { call: [linked_objects, links, step.name] }]
+                  - decl: [entries, list<CompileCommand>]
+                  - decl: [oix, i32, 0]
+                  - while:
+                      condition: { lt: [oix, objects.len] }
+                      body:
+                        - decl: [slot, i32, { call: [by_output.get, { call: [plain_object_path, { at: [objects, oix] }] }, 0] }]
+                        - if: { condition: { gt: [slot, 0] }, then: [{ call: [entries.push, { at: [database.commands, { "-": [slot, 1] }] }] }] }
+                        - set: [oix, { "+": [oix, 1] }]
+                  - decl: [segments, list<string>, { call: [step.name.split, "/"] }]
+                  - decl: [name, string, { at: [segments, { "-": [segments.len, 1] }] }]
+                  - if:
+                      condition: { eq: [{ call: [write_program_db, "${out_dir}/${name}", entries] }, false] }
+                      then:
+                        - call: [lines.push, "cannot write ${out_dir}/${name}/compile_commands.json"]
+                        - return: 2
+                  - call: [lines.push, "${name}: ${entries.len} unit(s)"]
+      - if:
+          condition: { eq: [programs, 0] }
+          then:
+            - if:
+                condition: { eq: [{ call: [write_program_db, "${out_dir}/library", database.commands] }, false] }
+                then:
+                  - call: [lines.push, "cannot write ${out_dir}/library/compile_commands.json"]
+                  - return: 2
+            - call: [lines.push, "library: ${database.commands.len} unit(s)"]
+      - return: 0

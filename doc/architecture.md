@@ -171,7 +171,14 @@ oculus [-p BUILD_DIR] [PATHS ...]
     --single-rule ID
     -o, --output FILE    the report to FILE instead of stdout
     --loc                line counts and function sizes instead of findings
+
+oculus split-db -p BUILD_DIR -o OUT_DIR
 ```
+
+`split-db` (`src/scan/program_split.aiml`) writes one compilation database per
+program of a CMake/Ninja build tree, `OUT_DIR/<program>/compile_commands.json`, from
+the link steps of `build.ninja` (doc/compile_commands.md, "One program per
+database").
 
 `--loc` (`src/metrics/loc_report.aiml`) runs only the frontend, no rules. For
 every user source file and header of the database (each header once): language

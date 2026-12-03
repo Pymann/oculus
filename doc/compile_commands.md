@@ -23,11 +23,11 @@ all of them into one `compile_commands.json`. Oculus then reports each further
 `main` (OC-0051) and prints a note. Split such a database first, one per program:
 
 ```
-tools/split_compile_db.py build split      # CMake with Ninja: reads build.ninja
+oculus split-db -p build -o split      # CMake with Ninja: reads build.ninja
 oculus -p split/my_app
 ```
 
-The script follows the link edges of `build.ninja` (static and shared libraries
+`split-db` follows the link edges of `build.ninja` (static and shared libraries
 of the same tree included) and writes `split/<program>/compile_commands.json`;
 a tree without executables (a library) becomes `split/library`. For other
 generators, configure a build that holds one program (tests and examples off,

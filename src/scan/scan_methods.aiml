@@ -123,7 +123,7 @@
                 - if:
                     condition: { gt: [project.main_units, 1] }
                     then:
-                      - set: [<.project_note, "${project.main_units} units define main, but a compilation database holds one program; OC-0051 reports each further main (split the database per program, tools/split_compile_db.py)"]
+                      - set: [<.project_note, "${project.main_units} units define main, but a compilation database holds one program; OC-0051 reports each further main (split the database per program: oculus split-db)"]
                 - if: { condition: { eq: [project.complete, false] }, then: [{ return: null }] }
                 - call: [<.run_project_rules, project, opts, found]
 

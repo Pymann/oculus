@@ -1,0 +1,197 @@
+# Generates the C header of the in-process Clang shim from its AIML specification.
+# Run through the JIT:
+#
+#   aiml tools/gen_shim_header.aiml -- out/gen/oculus_shim.h \
+#       src/frontend/clang_shim.aiml src/frontend/inproc_frontend.aiml
+#
+# Every enum of the AIML files becomes a C enum with values `<Enum>_<value>`, and
+# every one-line `def` of an `extern: "C"` block becomes an `extern "C"`
+# prototype.  The shim (worker/oculus_shim.cpp) includes the header, so a
+# definition that does not match the specification does not compile.  The AIML
+# files are read line by line: one enum value and one def per line (see the
+# header of src/frontend/clang_shim.aiml).
+
+- model:
+    name: HeaderArgs
+    fields:
+      - [positional, list<string>]
+
+- model:
+    name: ShimEnum
+    fields:
+      - [name, string, ""]
+      - [lines, list<string>]
+      - [next, i32, 0]
+
+# The C type of an argument (`for_return` false) or a result.
+- def:
+    name: c_type
+    args: [[kind, string], [for_return, bool]]
+    return: string
+    body:
+      - decl: [types, map<string:string>]
+      - call: [types.set, "string", "const char *"]
+      - if: { condition: for_return, then: [{ call: [types.set, "string", "char *"] }] }
+      - call: [types.set, "ptr", "void *"]
+      - call: [types.set, "i32", "int32_t"]
+      - call: [types.set, "void", "void"]
+      - return: { call: [types.get, kind, ""] }
+
+# The text between `before` and the next `after` in `line` ("" if missing).
+- def:
+    name: text_between
+    args: [[line, string], [before, string], [after, string]]
+    return: string
+    body:
+      - decl: [start, i32, { call: [line.index_of, before] }]
+      - if: { condition: { lt: [start, 0] }, then: [{ return: "" }] }
+      - set: [start, { "+": [start, before.len] }]
+      - decl: [rest, string, { call: [line.substr, start, { "-": [line.len, start] }] }]
+      - decl: [stop, i32, { call: [rest.index_of, after] }]
+      - if: { condition: { lt: [stop, 0] }, then: [{ return: "" }] }
+      - return: { call: [rest.substr, 0, stop] }
+
+# `- def: { name: N, args: [[a, string], [b, i32]], return: R }` as a prototype.
+- def:
+    name: prototype
+    args: [[line, string]]
+    return: string
+    body:
+      - decl: [name, string, { call: [text_between, line, "name: ", ","] }]
+      - decl: [inner, string, { call: [text_between, line, "args: [", "], return: "] }]
+      - decl: [result, string, { call: [text_between, line, "return: ", " }"] }]
+      - decl: [params, list<string>]
+      - if:
+          condition: { gt: [inner.len, 0] }
+          then:
+            - decl: [trimmed, string, { call: [inner.substr, 1, { "-": [inner.len, 2] }] }]
+            - decl: [pairs, list<string>, { call: [trimmed.split, "], ["] }]
+            - decl: [pix, i32, 0]
+            - while:
+                condition: { lt: [pix, pairs.len] }
+                body:
+                  - decl: [joined, string, { at: [pairs, pix] }]
+                  - decl: [pair, list<string>, { call: [joined.split, ", "] }]
+                  - decl: [argname, string, { at: [pair, 0] }]
+                  - decl: [ctype, string, { call: [c_type, { at: [pair, 1] }, false] }]
+                  - decl: [sep, string, " "]
+                  - if: { condition: { call: [ctype.ends_with, "*"] }, then: [{ set: [sep, ""] }] }
+                  - call: [params.push, "${ctype}${sep}${argname}"]
+                  - set: [pix, { "+": [pix, 1] }]
+      - decl: [listed, string, { call: [params.join, ", "] }]
+      - if: { condition: { eq: [listed.len, 0] }, then: [{ set: [listed, "void"] }] }
+      - decl: [rtype, string, { call: [c_type, result, true] }]
+      - return: "${rtype} ${name}(${listed});"
+
+- def:
+    name: main
+    args: []
+    return: i32
+    body:
+      - decl: [cli, HeaderArgs]
+      - call: [sys.arg_dump, cli]
+      - if:
+          condition: { lt: [cli.positional.len, 2] }
+          then:
+            - call: [io.write, io.stderr, "usage: aiml tools/gen_shim_header.aiml -- OUT.h SPEC.aiml...\n"]
+            - return: 2
+      - decl: [enums, list<ShimEnum>]
+      - decl: [protos, list<string>]
+      - decl: [sources, list<string>]
+      - decl: [open, i32, -1]
+      - decl: [fix, i32, 1]
+      - while:
+          condition: { lt: [fix, cli.positional.len] }
+          body:
+            - decl: [spec_name, string, { at: [cli.positional, fix] }]
+            - set: [fix, { "+": [fix, 1] }]
+            - call: [sources.push, spec_name]
+            - decl: [spec_path, path, { call: [path.from_string, spec_name] }]
+            - decl: [text, string, { call: [io.read_file, spec_path] }]
+            - decl: [lines, list<string>, { call: [text.split, "\n"] }]
+            - decl: [lix, i32, 0]
+            - while:
+                condition: { lt: [lix, lines.len] }
+                body:
+                  - decl: [line, string, { at: [lines, lix] }]
+                  - set: [lix, { "+": [lix, 1] }]
+                  - decl: [handled, bool, false]
+                  - if:
+                      condition: { eq: [{ call: [regex.search, "^- enum:\\s*$", line] }, 0] }
+                      then:
+                        - decl: [fresh, ShimEnum]
+                        - call: [enums.push, fresh]
+                        - set: [open, { "-": [enums.len, 1] }]
+                        - set: [handled, true]
+                  - if: { condition: { "&&": [{ eq: [handled, false] }, { call: [line.starts_with, "- "] }] }, then: [{ set: [open, -1] }] }
+                  - if:
+                      condition: { "&&": [{ eq: [handled, false] }, { gte: [open, 0] }] }
+                      then:
+                        - decl: [current, ref<ShimEnum>, { at: [enums, open] }]
+                        - if:
+                            condition: { "&&": [{ eq: [current.name.len, 0] }, { eq: [{ call: [regex.search, "^\\s+name:\\s*\\w+\\s*$", line] }, 0] }] }
+                            then:
+                              - decl: [named, string, { call: [text_between, "${line}\n", "name:", "\n"] }]
+                              - set: [current.name, { call: [named.trim] }]
+                              - set: [handled, true]
+                        - if:
+                            condition: { "&&": [{ eq: [handled, false] }, { gt: [current.name.len, 0] }, { eq: [{ call: [regex.search, "^\\s+-\\s+\\w+(:\\s*-?\\d+)?\\s*$", line] }, 0] }] }
+                            then:
+                              - decl: [bare, string, { call: [line.trim] }]
+                              - decl: [dashless, string, { call: [bare.substr, 1, { "-": [bare.len, 1] }] }]
+                              - decl: [entry, string, { call: [dashless.trim] }]
+                              - decl: [number, i32, current.next]
+                              - decl: [colon, i32, { call: [entry.index_of, ":"] }]
+                              - if:
+                                  condition: { gte: [colon, 0] }
+                                  then:
+                                    - decl: [tail, string, { call: [entry.substr, { "+": [colon, 1] }, { "-": [entry.len, { "+": [colon, 1] }] }] }]
+                                    - decl: [digits, string, { call: [tail.trim] }]
+                                    - set: [number, { call: [digits.to_int] }]
+                                    - set: [entry, { call: [entry.substr, 0, colon] }]
+                              - call: [current.lines.push, "    ${current.name}_${entry} = ${number},"]
+                              - set: [current.next, { "+": [number, 1] }]
+                              - set: [handled, true]
+                  - if:
+                      condition: { "&&": [{ eq: [handled, false] }, { eq: [{ call: [regex.search, "^\\s+- def: \\{ name: \\w+, args: \\[.*\\], return: \\w+ \\}\\s*$", line] }, 0] }] }
+                      then: [{ call: [protos.push, { call: [prototype, line] }] }]
+      - if:
+          condition: { "||": [{ eq: [enums.len, 0] }, { eq: [protos.len, 0] }] }
+          then:
+            - call: [io.write, io.stderr, "gen_shim_header: no enums or defs found\n"]
+            - return: 1
+      - decl: [named_sources, string, { call: [sources.join, " and "] }]
+      - decl: [out, list<string>, ["// Generated by tools/gen_shim_header.aiml from ${named_sources}; do not edit.", "#pragma once", "", "#include <stdint.h>", ""]]
+      - decl: [eix, i32, 0]
+      - while:
+          condition: { lt: [eix, enums.len] }
+          body:
+            - decl: [one, ShimEnum, { at: [enums, eix] }]
+            - set: [eix, { "+": [eix, 1] }]
+            - call: [out.push, "enum ${one.name} {"]
+            - decl: [vix, i32, 0]
+            - while:
+                condition: { lt: [vix, one.lines.len] }
+                body:
+                  - call: [out.push, { at: [one.lines, vix] }]
+                  - set: [vix, { "+": [vix, 1] }]
+            - call: [out.push, "};"]
+            - call: [out.push, ""]
+      - call: [out.push, "extern \"C\" {"]
+      - decl: [pix, i32, 0]
+      - while:
+          condition: { lt: [pix, protos.len] }
+          body:
+            - call: [out.push, { at: [protos, pix] }]
+            - set: [pix, { "+": [pix, 1] }]
+      - call: [out.push, "}"]
+      - call: [out.push, ""]
+      - decl: [header, string, { call: [out.join, "\n"] }]
+      - decl: [out_name, string, { at: [cli.positional, 0] }]
+      - decl: [target, path, { call: [path.from_string, out_name] }]
+      - if:
+          condition: { neq: [{ call: [io.write_file, target, header] }, 0] }
+          then:
+            - call: [io.write, io.stderr, "gen_shim_header: cannot write ${out_name}\n"]
+            - return: 1
+      - return: 0

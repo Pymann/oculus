@@ -531,7 +531,7 @@ A compilation database does not say which TUs are linked together. Decided
 the whole database; a second `main` is a second definition (OC-0051, "a second
 'main'") and the scan prints a note. A build tree with several executables (tests,
 examples, tools) is split into one database per program first;
-`tools/split_compile_db.py` does that for CMake/Ninja trees from the link edges of
+`oculus split-db -p BUILD -o OUT` does that for CMake/Ninja trees from the link edges of
 `build.ninja` (doc/compile_commands.md). The earlier `programs` list of
 `oculus.json` was removed.
 

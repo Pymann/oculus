@@ -744,7 +744,7 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
 - **Phase 2 (OC-0050, OC-0051, OC-0052, OC-0237, OC-0367)**: project rules run only
   on a compilation database whose units all compiled (or `-k`). A database is one
   program; a second `main` is reported by OC-0051 (split with
-  `tools/split_compile_db.py`).
+  `oculus split-db`).
   Header declarations count as interface only with `library: true` or without
   `main`. Callers in assembly (Zephyr's start code) are not seen yet.
 - **Phase 2 (OC-0425, OC-0245, OC-0295, OC-0278)**: real projects: OC-0425 0
@@ -757,7 +757,7 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   overriders, arrays, objects behind pointers and atomic flags are not followed, so
   races and throws reached only that way are not found. Real projects: no findings
   in sqlite (mutexes reached through pointers), imgui (no threads); fmt and yyjson
-  are now split per program by `tools/run_real_projects.sh`; Zephyr not rerun. The flow facts add about 1 MB of text per fmt test unit.
+  are now split per program (`oculus split-db`) by `tools/run_real_projects.sh`; Zephyr not rerun. The flow facts add about 1 MB of text per fmt test unit.
 - **OC-0300** (info): only a throw caught in the same function. fmt: 1 finding,
   a test that throws to get an exception object to format (`std-test.cc`).
 - **OC-0003**: only certain undefined behaviour without a rule of its own (const
