@@ -1,0 +1,43 @@
+# The macro expansion of the HTML source view (tests/e2e/macros/defs.h holds the
+# #defines).
+
+- import: "src/report/macro_expand.aiml"
+
+- def:
+    name: expect_text
+    args: [[what, string], [got, string], [want, string]]
+    return: i32
+    body:
+      - if: { condition: { eq: [got, want] }, then: [{ return: 0 }] }
+      - call: [io.write, io.stderr, "FAIL ${what}: got [${got}] want [${want}]\n"]
+      - return: 1
+
+- def:
+    name: main
+    args: []
+    return: i32
+    body:
+      - decl: [fails, i32, 0]
+      - decl: [mex, ptr<MacroExpander>, { new: MacroExpander }]
+      - decl: [file, string, "tests/e2e/macros/defs.h"]
+      - decl: [names, list<string>, ["LIMIT", "TWICE", "NAME", "GLUE", "LOG", "LONG", "SELF"]]
+      - decl: [lines, list<i32>, [1, 2, 3, 4, 5, 6, 8]]
+      - decl: [nix, i32, 0]
+      - while:
+          condition: { lt: [nix, names.len] }
+          body:
+            - call: [mex.defines.set, { at: [names, nix] }, "${file}\t${{ at: [lines, nix] }}"]
+            - set: [nix, { "+": [nix, 1] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "object", { call: [mex.expand_line, "int a[LIMIT];"] }, "int a[10];"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "function", { call: [mex.expand_line, "y = TWICE(LIMIT + 1);"] }, "y = ((10 + 1) * 2);"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "stringize", { call: [mex.expand_line, "s = NAME(LIMIT);"] }, "s = \"LIMIT\";"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "paste", { call: [mex.expand_line, "GLUE(my, var) = 1;"] }, "myvar = 1;"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "variadic", { call: [mex.expand_line, "LOG(\"%d %d\", a, b);"] }, "printf(\"%d %d\", a, b);"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "continued", { call: [mex.expand_line, "z = LONG(z); // LIMIT"] }, "z = ((z) + 10);"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "recursive", { call: [mex.expand_line, "n = SELF;"] }, "n = SELF + 1;"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "no macro", { call: [mex.expand_line, "x = y + 1;"] }, ""] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "no call", { call: [mex.expand_line, "f = TWICE;"] }, ""] }] }]
+      - free: [mex]
+      - if: { condition: { gt: [fails, 0] }, then: [{ return: 1 }] }
+      - call: [io.write, io.stdout, "PASS test_macro_expand\n"]
+      - return: 0

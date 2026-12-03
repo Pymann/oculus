@@ -109,6 +109,14 @@ flowchart TD
    findings table (sortable, filter by text and severity) and the `--loc`
    metrics (languages, statistics, the 25 most complex functions, files). Paths
    are shown relative to the directory all of them share.
+   A click on a finding opens its source view below the row: the lines
+   around it, the line with the user's macros expanded and, for a finding in
+   a macro body, the `#define` (`src/report/html_source.aiml`,
+   `src/report/macro_expand.aiml`). Only these lines go into the page, as one
+   JSON block; the expansion reads the user's `#define` lines (the scan
+   records where they are) and handles object-like and function-like macros,
+   `#`, `##` and `__VA_ARGS__`, not system macros and not which of several
+   conditional definitions was active.
 8. **Baseline and run store.** Findings in JSON, SARIF and HTML, and in every
    run with a baseline or store, carry the enclosing function and a fingerprint
    (`src/report/fingerprint.aiml`): the first 32 hex digits of SHA-256 over

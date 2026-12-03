@@ -23,6 +23,8 @@
       # --loc: the report, and the files and functions already in it
       - [loc_report, LocReport, null, { access: public }]
       - [loc_seen, map<string:i32>, null, { access: public }]
+      # --format html: the #define of each user macro, name -> "file<TAB>line"
+      - [macro_defines, map<string:string>, null, { access: public }]
     methods:
       - def:
           name: count_unit

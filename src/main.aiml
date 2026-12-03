@@ -190,6 +190,7 @@
             - set: [page.baseline, history.label]
             - set: [page.fixed, history.fixed]
             - set: [page.suppressed, suppressed]
+            - set: [page.defines, runtime.scanner.macro_defines]
             - set: [report_text, { call: [render_html, found, runtime.scanner.loc_report, true, page] }]
       - if: { condition: { eq: [html, false] }, then: [{ set: [report_text, { call: [runtime.reporter.render_compared, found, history.fixed, suppressed, opts.format] }] }] }
       - if: { condition: { eq: [{ call: [emit_report, report_text, opts.output] }, false] }, then: [{ return: { call: [history.fail] } }] }

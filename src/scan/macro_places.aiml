@@ -60,3 +60,24 @@
       - set: [hit.macro_file, { call: [finding_file, unit, { call: [uid_text.parse_i32] }] }]
       - set: [hit.macro_line, { call: [line_text.parse_i32] }]
       - set: [hit.macro_column, { call: [column_text.parse_i32] }]
+
+# The #define of each user macro of a unit: name -> "file<TAB>line", the first
+# definition seen wins (the HTML report expands macros at findings with them,
+# src/report/macro_expand.aiml).
+- def:
+    name: collect_defines
+    args: [[unit, IrUnit], [defines, map<string:string>]]
+    return: void
+    body:
+      - decl: [mix, i32, 0]
+      - while:
+          condition: { lt: [mix, unit.info.macros.len] }
+          body:
+            - decl: [rec, ref<IrMacro>, { at: [unit.info.macros, mix] }]
+            - decl: [is_define, bool, { eq: [{ call: [regex.match, "define", rec.kind] }, 1] }]
+            - if:
+                condition: { "&&": [is_define, { "&&": [{ gt: [rec.pos.line, 0] }, { eq: [{ call: [defines.has, rec.name] }, 0] }] }] }
+                then:
+                  - decl: [where, string, { call: [finding_file, unit, rec.pos.file_uid] }]
+                  - call: [defines.set, rec.name, "${where}\t${rec.pos.line}"]
+            - set: [mix, { "+": [mix, 1] }]

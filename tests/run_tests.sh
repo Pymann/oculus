@@ -100,6 +100,9 @@ for fe in inproc json; do
     expect "sarif/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 103 --format sarif $MU/flags.c 2>/dev/null > $OUTDIR/r.sarif; grep -q '\"version\": \"2.1.0\"' $OUTDIR/r.sarif && [ \$(grep -c '\"ruleId\": \"OC-0103\"' $OUTDIR/r.sarif) -eq 3 ]"
     expect "html/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 103 --format html $MU/flags.c 2>/dev/null > $OUTDIR/r.html; grep -q '<table class=\"sortable\" id=\"findings\">' $OUTDIR/r.html && [ \$(grep -o '<td>OC-0103</td>' $OUTDIR/r.html | wc -l) -ge 3 ] && grep -q '<td>safety.c90-.4.1.boolean_condition</td>' $OUTDIR/r.html && grep -q 'Analysis time' $OUTDIR/r.html"
     expect "loc-html/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --loc --format html $MU/flags.c 2>/dev/null | grep -q 'id=\"files\"'"
+    # The source view of the HTML report: the lines around each finding, the
+    # line with the user's macros expanded and the #define of the macro.
+    expect "html-source/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 103 --format html $MU/flags.c 2>/dev/null > $OUTDIR/s.html; grep -q '<script type=\"application/json\" id=\"sources\">' $OUTDIR/s.html && grep -q '\"7\":\"    sum += FLAG_ON(2);\"' $OUTDIR/s.html && grep -q '\\[0,7,\"sum += (flags ? (2) : 0);\",\"FLAG_ON\",0,2\\]' $OUTDIR/s.html && grep -q 'data-spot=\"1\"' $OUTDIR/s.html"
     rm -rf "$OUTDIR"
 
     # Baseline and run store (tests/e2e/baseline): v2 shifts the finding of v1's

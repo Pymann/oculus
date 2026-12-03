@@ -1,0 +1,355 @@
+# Macro expansion for the source view of the HTML report: the line of a finding
+# with the user's macros replaced by their bodies, as the preprocessor would.
+# The definitions come from the #define lines in the sources (where the scan
+# saw them, Scanner.macro_defines), read again from the file because the IR
+# keeps no parameter names.  Object-like and function-like macros, #, ## and
+# __VA_ARGS__; a macro is not expanded inside its own expansion.  Macros of
+# system headers are not expanded (the IR records only the user's), nor are
+# conditional or #undef'd definitions told apart: the first definition counts.
+
+- model:
+    name: MacroDef
+    fields:
+      - [name, string, ""]
+      - [found, bool, false]
+      - [function_like, bool, false]
+      - [variadic, bool, false]
+      - [params, list<string>]
+      - [body, list<string>]
+
+# C tokens of a line, comments and white space dropped.
+- def:
+    name: c_tokens
+    args: [[text, string]]
+    return: list<string>
+    body:
+      - decl: [plain, string, { call: [regex.replace, '/\*.*?\*/', text, " "] }]
+      - set: [plain, { call: [regex.replace, '//.*$', plain, ""] }]
+      - return: { call: [regex.find_all, '"(?:[^"\\]|\\.)*"|''(?:[^''\\]|\\.)*''|[A-Za-z_]\w*|\.?\d[\w.]*|->|\+\+|--|<<=|>>=|<<|>>|<=|>=|==|!=|&&|\|\||##|[-+*/%&|^]=|\S', plain] }
+
+# Tokens back to text: one blank between tokens, none inside brackets and before
+# , ; ) ].
+- def:
+    name: join_tokens
+    args: [[tokens, list<string>]]
+    return: string
+    body:
+      - decl: [out, string, { call: [tokens.join, " "] }]
+      - set: [out, { call: [regex.replace, ' ([,;)\]])', out, "$1"] }]
+      - set: [out, { call: [regex.replace, '([(\[]) ', out, "$1"] }]
+      # a call or subscript sticks to what it applies to, a statement keyword not
+      - set: [out, { call: [regex.replace, '([\w)\]]) ([(\[])', out, "$1$2"] }]
+      - return: { call: [regex.replace, '\b(if|while|for|switch|return)\(', out, "$1 ("] }
+
+# The #define starting at `line` (from 1) of `rows`, continuation lines joined.
+- def:
+    name: define_text
+    args: [[rows, list<string>], [line, i32]]
+    return: string
+    body:
+      - decl: [out, string, ""]
+      - decl: [row, i32, { "-": [line, 1] }]
+      - while:
+          condition: { "&&": [{ gte: [row, 0] }, { lt: [row, rows.len] }] }
+          body:
+            - decl: [part, string, { at: [rows, row] }]
+            - if:
+                condition: { call: [part.ends_with, "\\"] }
+                then:
+                  - decl: [kept, string, { call: [part.substr, 0, { "-": [part.len, 1] }] }]
+                  - set: [out, "${out}${kept} "]
+                  - set: [row, { "+": [row, 1] }]
+                else:
+                  - set: [out, "${out}${part}"]
+                  - set: [row, -1]
+      - return: out
+
+# `#define NAME(params) body` or `#define NAME body`.
+- def:
+    name: parse_define
+    args: [[text, string]]
+    return: MacroDef
+    body:
+      - decl: [def_rec, MacroDef]
+      - decl: [parts, list<string>, { call: [regex.find, '^\s*#\s*define\s+([A-Za-z_]\w*)(\([^)]*\))?(.*)$', text] }]
+      - if: { condition: { lt: [parts.len, 4] }, then: [{ return: def_rec }] }
+      - set: [def_rec.found, true]
+      - set: [def_rec.name, { at: [parts, 1] }]
+      - decl: [head, string, { at: [parts, 2] }]
+      - if:
+          condition: { gt: [head.len, 0] }
+          then:
+            - set: [def_rec.function_like, true]
+            - decl: [names, list<string>, { call: [regex.find_all, '[A-Za-z_]\w*|\.\.\.', head] }]
+            - decl: [nix, i32, 0]
+            - while:
+                condition: { lt: [nix, names.len] }
+                body:
+                  - decl: [one, string, { at: [names, nix] }]
+                  - if: { condition: { eq: [{ call: [regex.match, '\.\.\.', one] }, 1] }, then: [{ set: [def_rec.variadic, true] }], else: [{ call: [def_rec.params.push, one] }] }
+                  - set: [nix, { "+": [nix, 1] }]
+      - set: [def_rec.body, { call: [c_tokens, { at: [parts, 3] }] }]
+      - return: def_rec
+
+# The arguments of a call whose "(" is tokens[open_at]: one token list each,
+# split at the commas outside brackets; `end` gets the index after ")" (-1 if
+# the call does not close on the line).
+- def:
+    name: call_arguments
+    args: [[tokens, list<string>], [open_at, i32], [args_out, list<list<string>>], [end_out, list<i32>]]
+    return: void
+    body:
+      - decl: [depth, i32, 0]
+      - decl: [current, list<string>]
+      - decl: [tix, i32, { "+": [open_at, 1] }]
+      - while:
+          condition: { lt: [tix, tokens.len] }
+          body:
+            - decl: [tok, string, { at: [tokens, tix] }]
+            - decl: [opens, bool, { eq: [{ call: [regex.match, '[(\[{]', tok] }, 1] }]
+            - decl: [closes, bool, { eq: [{ call: [regex.match, '[)\]}]', tok] }, 1] }]
+            - if:
+                condition: { "&&": [closes, { eq: [depth, 0] }] }
+                then:
+                  - if: { condition: { "||": [{ gt: [current.len, 0] }, { gt: [args_out.len, 0] }] }, then: [{ call: [args_out.push, current] }] }
+                  - call: [end_out.push, { "+": [tix, 1] }]
+                  - return: null
+            - decl: [splits, bool, { "&&": [{ eq: [depth, 0] }, { eq: [{ call: [regex.match, ',', tok] }, 1] }] }]
+            - if:
+                condition: splits
+                then:
+                  - call: [args_out.push, current]
+                  - set: [current, { call: [no_tokens] }]
+                else:
+                  - call: [current.push, tok]
+            - if: { condition: opens, then: [{ set: [depth, { "+": [depth, 1] }] }] }
+            - if: { condition: closes, then: [{ set: [depth, { "-": [depth, 1] }] }] }
+            - set: [tix, { "+": [tix, 1] }]
+      - call: [end_out.push, -1]
+
+- def:
+    name: no_tokens
+    args: []
+    return: list<string>
+    body:
+      - decl: [none, list<string>]
+      - return: none
+
+# `#arg` of a function-like macro: the argument as a string literal.
+- def:
+    name: stringize
+    args: [[tokens, list<string>]]
+    return: string
+    body:
+      - decl: [text, string, { call: [join_tokens, tokens] }]
+      - set: [text, { call: [text.replace, "\\", "\\\\"] }]
+      - set: [text, { call: [text.replace, "\"", "\\\""] }]
+      - return: "\"${text}\""
+
+# `a ## b`: the tokens on both sides glued together.
+- def:
+    name: paste_tokens
+    args: [[tokens, list<string>]]
+    return: list<string>
+    body:
+      - decl: [out, list<string>]
+      - decl: [tix, i32, 0]
+      - while:
+          condition: { lt: [tix, tokens.len] }
+          body:
+            - decl: [tok, string, { at: [tokens, tix] }]
+            - decl: [glue, bool, { "&&": [{ eq: [{ call: [regex.match, '##', tok] }, 1] }, { "&&": [{ gt: [out.len, 0] }, { lt: [{ "+": [tix, 1] }, tokens.len] }] }] }]
+            - if:
+                condition: glue
+                then:
+                  - decl: [last, i32, { "-": [out.len, 1] }]
+                  - decl: [left, string, { at: [out, last] }]
+                  - decl: [right, string, { at: [tokens, { "+": [tix, 1] }] }]
+                  - idx: [out, last, "${left}${right}"]
+                  - set: [tix, { "+": [tix, 2] }]
+                else:
+                  - call: [out.push, tok]
+                  - set: [tix, { "+": [tix, 1] }]
+      - return: out
+
+# Expands lines with the #defines the scan saw (name -> "file<TAB>line").
+- class:
+    name: MacroExpander
+    members:
+      - [defines, map<string:string>, null, { access: public }]
+      - [defs, list<MacroDef>, null]
+      - [def_slot, map<string:i32>, null]
+      - [file_slot, map<string:i32>, null]
+      - [file_rows, list<list<string>>, null]
+    methods:
+      # The definition of `name` (its index in defs), -1 if it is no user macro.
+      - def:
+          name: lookup
+          args: [[name, string]]
+          return: i32
+          body:
+            - if: { condition: { gt: [{ call: [<.def_slot.has, name] }, 0] }, then: [{ return: { call: [<.def_slot.get, name, -1] } }] }
+            - if: { condition: { eq: [{ call: [<.defines.has, name] }, 0] }, then: [{ return: -1 }] }
+            - decl: [where_text, string, { call: [<.defines.get, name, ""] }]
+            - decl: [place, list<string>, { call: [where_text.split, "\t"] }]
+            - decl: [found, MacroDef]
+            - if:
+                condition: { eq: [place.len, 2] }
+                then:
+                  - decl: [file, string, { at: [place, 0] }]
+                  - decl: [line_text, string, { at: [place, 1] }]
+                  - set: [found, { call: [parse_define, { call: [define_text, { call: [<.rows_of, file] }, { call: [line_text.parse_i32] }] }] }]
+            - if: { condition: { neq: [found.name, name] }, then: [{ set: [found.found, false] }] }
+            - call: [<.def_slot.set, name, <.defs.len]
+            - call: [<.defs.push, found]
+            - return: { "-": [<.defs.len, 1] }
+
+      # The lines of a file, read once.
+      - def:
+          name: rows_of
+          args: [[file, string]]
+          return: list<string>
+          body:
+            - if:
+                condition: { eq: [{ call: [<.file_slot.has, file] }, 0] }
+                then:
+                  - call: [<.file_slot.set, file, <.file_rows.len]
+                  - decl: [rows, list<string>]
+                  - decl: [where, path, { call: [path.from_string, file] }]
+                  - if:
+                      condition: { call: [io.is_file, where] }
+                      then:
+                        - decl: [content, string, { call: [io.read_file, where] }]
+                        - set: [rows, { call: [content.split, "\n"] }]
+                  - call: [<.file_rows.push, rows]
+            - return: { at: [<.file_rows, { call: [<.file_slot.get, file, 0] }] }
+
+      # `tokens` with every user macro not in `hidden` expanded.
+      - def:
+          name: expand
+          args: [[tokens, list<string>], [hidden, list<string>], [depth, i32]]
+          return: list<string>
+          body:
+            - if: { condition: { gt: [depth, 24] }, then: [{ return: tokens }] }
+            - decl: [out, list<string>]
+            - decl: [tix, i32, 0]
+            - while:
+                condition: { "&&": [{ lt: [tix, tokens.len] }, { lt: [out.len, 4000] }] }
+                body:
+                  - decl: [tok, string, { at: [tokens, tix] }]
+                  - set: [tix, { "+": [tix, 1] }]
+                  - decl: [slot, i32, -1]
+                  - if: { condition: { "&&": [{ eq: [{ call: [regex.match, '[A-Za-z_]\w*', tok] }, 1] }, { eq: [{ call: [hidden.contains, tok] }, false] }] }, then: [{ set: [slot, { call: [<.lookup, tok] }] }] }
+                  - decl: [def_rec, MacroDef]
+                  - if: { condition: { gte: [slot, 0] }, then: [{ set: [def_rec, { at: [<.defs, slot] }] }] }
+                  - decl: [calls, bool, false]
+                  - if: { condition: { "&&": [def_rec.function_like, { lt: [tix, tokens.len] }] }, then: [{ set: [calls, { eq: [{ call: [regex.match, '\(', { at: [tokens, tix] }] }, 1] }] }] }
+                  - decl: [inner, list<string>, [tok]]
+                  - decl: [shadow, list<string>]
+                  - call: [shadow.extend, hidden]
+                  - call: [shadow.push, tok]
+                  - if:
+                      condition: { "&&": [def_rec.found, { eq: [def_rec.function_like, false] }] }
+                      then:
+                        - set: [inner, { call: [<.expand, { call: [paste_tokens, def_rec.body] }, shadow, { "+": [depth, 1] }] }]
+                  - if:
+                      condition: { "&&": [def_rec.found, calls] }
+                      then:
+                        - decl: [args, list<list<string>>]
+                        - decl: [ends, list<i32>]
+                        - call: [call_arguments, tokens, tix, args, ends]
+                        - decl: [end, i32, { at: [ends, 0] }]
+                        - if:
+                            condition: { gt: [end, 0] }
+                            then:
+                              - decl: [bound, list<string>, { call: [<.substitute, def_rec, args, hidden, depth] }]
+                              - set: [inner, { call: [<.expand, bound, shadow, { "+": [depth, 1] }] }]
+                              - set: [tix, end]
+                  - call: [out.extend, inner]
+            - return: out
+
+      # The body of a function-like macro with its arguments in place.
+      - def:
+          name: substitute
+          args: [[def_rec, MacroDef], [args, list<list<string>>], [hidden, list<string>], [depth, i32]]
+          return: list<string>
+          body:
+            - decl: [slots, map<string:i32>]
+            - decl: [pix, i32, 0]
+            - while:
+                condition: { lt: [pix, def_rec.params.len] }
+                body:
+                  - call: [slots.set, { at: [def_rec.params, pix] }, pix]
+                  - set: [pix, { "+": [pix, 1] }]
+            # __VA_ARGS__: the arguments after the named ones, with their commas
+            - decl: [rest, list<string>]
+            - decl: [aix, i32, def_rec.params.len]
+            - while:
+                condition: { lt: [aix, args.len] }
+                body:
+                  - if: { condition: { gt: [rest.len, 0] }, then: [{ call: [rest.push, ","] }] }
+                  - decl: [one, list<string>, { at: [args, aix] }]
+                  - call: [rest.extend, one]
+                  - set: [aix, { "+": [aix, 1] }]
+            - decl: [out, list<string>]
+            - decl: [body, list<string>, def_rec.body]
+            - decl: [bix, i32, 0]
+            - while:
+                condition: { lt: [bix, body.len] }
+                body:
+                  - decl: [tok, string, { at: [body, bix] }]
+                  - decl: [before, string, ""]
+                  - if: { condition: { gt: [bix, 0] }, then: [{ set: [before, { at: [body, { "-": [bix, 1] }] }] }] }
+                  - decl: [after, string, ""]
+                  - if: { condition: { lt: [{ "+": [bix, 1] }, body.len] }, then: [{ set: [after, { at: [body, { "+": [bix, 1] }] }] }] }
+                  - decl: [raw, bool, { "||": [{ eq: [{ call: [regex.match, '##', before] }, 1] }, { eq: [{ call: [regex.match, '##', after] }, 1] }] }]
+                  - decl: [arg, list<string>]
+                  - decl: [is_arg, bool, false]
+                  - if:
+                      condition: { gt: [{ call: [slots.has, tok] }, 0] }
+                      then:
+                        - set: [is_arg, true]
+                        - decl: [which, i32, { call: [slots.get, tok, 0] }]
+                        - if: { condition: { lt: [which, args.len] }, then: [{ set: [arg, { at: [args, which] }] }] }
+                  - if:
+                      condition: { "&&": [def_rec.variadic, { eq: [{ call: [regex.match, '__VA_ARGS__', tok] }, 1] }] }
+                      then:
+                        - set: [is_arg, true]
+                        - set: [arg, rest]
+                  - decl: [stringized, bool, { "&&": [is_arg, { eq: [{ call: [regex.match, '#', before] }, 1] }] }]
+                  - if:
+                      condition: stringized
+                      then:
+                        - decl: [last, i32, { "-": [out.len, 1] }]
+                        - idx: [out, last, { call: [stringize, arg] }]
+                  - if:
+                      condition: { "&&": [is_arg, { "&&": [{ eq: [stringized, false] }, raw] }] }
+                      then: [{ call: [out.extend, arg] }]
+                  - if:
+                      condition: { "&&": [is_arg, { "&&": [{ eq: [stringized, false] }, { eq: [raw, false] }] }] }
+                      then:
+                        - decl: [expanded, list<string>, { call: [<.expand, arg, hidden, { "+": [depth, 1] }] }]
+                        - call: [out.extend, expanded]
+                  - if: { condition: { eq: [is_arg, false] }, then: [{ call: [out.push, tok] }] }
+                  - set: [bix, { "+": [bix, 1] }]
+            - return: { call: [paste_tokens, out] }
+
+      # The line with its user macros expanded; "" when it uses none.
+      - def:
+          name: expand_line
+          args: [[text, string]]
+          return: string
+          body:
+            - decl: [tokens, list<string>, { call: [c_tokens, text] }]
+            - decl: [uses, bool, false]
+            - decl: [tix, i32, 0]
+            - while:
+                condition: { "&&": [{ lt: [tix, tokens.len] }, { eq: [uses, false] }] }
+                body:
+                  - if: { condition: { gt: [{ call: [<.defines.has, { at: [tokens, tix] }] }, 0] }, then: [{ set: [uses, true] }] }
+                  - set: [tix, { "+": [tix, 1] }]
+            - if: { condition: { eq: [uses, false] }, then: [{ return: "" }] }
+            - decl: [none, list<string>]
+            - decl: [result, string, { call: [join_tokens, { call: [<.expand, tokens, none, 0] }] }]
+            - if: { condition: { eq: [result, { call: [join_tokens, tokens] }] }, then: [{ return: "" }] }
+            - return: result

@@ -7,6 +7,7 @@
 - import: "src/metrics/loc_report.aiml"
 - import: "src/rules/rule.aiml"
 - import: "src/report/baseline.aiml"
+- import: "src/report/html_source.aiml"
 
 # Text for HTML: & < > " ' escaped.
 - def:
@@ -71,6 +72,10 @@
       - [fixed, list<Finding>]
       # findings an oculus-ignore comment takes out: the deviation records
       - [suppressed, list<Finding>]
+      # the user's #defines of the scan (Scanner.macro_defines) for the source view,
+      # and, set by render_html, the source spot of each finding
+      - [defines, map<string:string>]
+      - [spots, list<i32>]
 
 # A count per key in first-seen order: keys and counts side by side.
 - model:
@@ -173,10 +178,10 @@
     body:
       - return: |
           :root { --bg: #ffffff; --fg: #1d2330; --muted: #5d6675; --line: #dde1e7; --head: #f3f5f8; --accent: #2f5fb3;
-                  --error: #b3261e; --warn: #9a6700; --info: #3b6ea8; --ok: #1a7f37; }
+                  --error: #b3261e; --warn: #9a6700; --info: #3b6ea8; --ok: #1a7f37; --mark: #fff3bf; }
           @media (prefers-color-scheme: dark) {
             :root { --bg: #15181d; --fg: #e4e7ec; --muted: #9aa3b2; --line: #2c323b; --head: #1d2229; --accent: #8fb4ff;
-                    --error: #ff8a80; --warn: #e3b341; --info: #8fb4ff; --ok: #6fdc8c; }
+                    --error: #ff8a80; --warn: #e3b341; --info: #8fb4ff; --ok: #6fdc8c; --mark: #3d3a1f; }
           }
           * { box-sizing: border-box; }
           body { margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--fg);
@@ -206,6 +211,15 @@
           .state-absent { color: var(--ok); font-weight: 600; }
           .state-unchanged { color: var(--muted); }
           td.state-new, td.state-unchanged { white-space: nowrap; }
+          #findings tbody tr[data-spot]:not([data-spot="-1"]):not(.detail) { cursor: pointer; }
+          #findings tbody tr:not(.detail):hover { background: var(--head); }
+          tr.detail > td { background: var(--head); padding: 8px 12px; }
+          .src-head { color: var(--muted); font-size: 12px; margin: 6px 0 2px; }
+          pre.code { margin: 0; padding: 6px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+                     overflow-x: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; }
+          pre.code .ln { display: block; min-height: 1.5em; }
+          pre.code .ln i { display: inline-block; min-width: 5ch; padding-right: 1ch; color: var(--muted); font-style: normal; text-align: right; user-select: none; }
+          pre.code .mark { background: var(--mark); }
           .toc { margin: 8px 0 4px; line-height: 1.8; }
           .toc a { color: var(--accent); text-decoration: none; }
           h2.part { margin-top: 40px; font-size: 22px; border-bottom: 2px solid var(--accent); }
@@ -220,7 +234,58 @@
     return: string
     body:
       - return: |
+          // the source view: a click on a finding opens its lines below the row
+          var sourceData = null;
+          function sourceInfo() {
+            if (!sourceData) {
+              var block = document.getElementById("sources");
+              try { sourceData = JSON.parse(block ? block.textContent : "{}"); } catch (e) { sourceData = {}; }
+            }
+            return sourceData;
+          }
+          function esc(text) {
+            return String(text).replace(/[&<>"]/g, function (c) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;"}[c]; });
+          }
+          function closeDetails() {
+            document.querySelectorAll("#findings tr.detail").forEach(function (row) { row.remove(); });
+          }
+          function codeLines(fileIndex, first, last, marked) {
+            var lines = (sourceInfo().lines || [])[fileIndex] || {}, out = [];
+            for (var n = first; n <= last; n++) {
+              if (!(String(n) in lines)) continue;
+              out.push("<span class=\"ln" + (n == marked ? " mark" : "") + "\"><i>" + n + "</i>" + esc(lines[n]) + "</span>");
+            }
+            return "<pre class=\"code\">" + out.join("") + "</pre>";
+          }
+          function sourceView(spot) {
+            var info = sourceInfo(), s = (info.spots || [])[spot];
+            if (!s) return "";
+            var html = "<div class=\"src-head\">" + esc(info.files[s[0]]) + ":" + s[1] + "</div>" + codeLines(s[0], s[1] - 3, s[1] + 3, s[1]);
+            if (s[2]) html += "<div class=\"src-head\">Line " + s[1] + " with the macros expanded</div><pre class=\"code\">" + esc(s[2]) + "</pre>";
+            if (s[3] && s[4] >= 0) {
+              var lines = (info.lines || [])[s[4]] || {}, last = s[5];
+              while (String(last + 1) in lines && last < s[5] + 11 && /\\\s*$/.test(lines[last])) last++;
+              html += "<div class=\"src-head\">In the body of macro " + esc(s[3]) + ", " + esc(info.files[s[4]]) + ":" + s[5] + "</div>" + codeLines(s[4], s[5], last, -1);
+            }
+            return html;
+          }
+          var findingsTable = document.getElementById("findings");
+          if (findingsTable) {
+            findingsTable.tBodies[0].addEventListener("click", function (ev) {
+              var row = ev.target.closest("tr");
+              if (!row || row.classList.contains("detail")) return;
+              var next = row.nextElementSibling;
+              if (next && next.classList.contains("detail")) { next.remove(); return; }
+              var spot = parseInt(row.getAttribute("data-spot"), 10);
+              if (isNaN(spot) || spot < 0) return;
+              var detail = document.createElement("tr");
+              detail.className = "detail";
+              detail.innerHTML = "<td colspan=\"" + row.cells.length + "\">" + sourceView(spot) + "</td>";
+              row.parentNode.insertBefore(detail, row.nextSibling);
+            });
+          }
           function sortTable(table, col) {
+            if (table.id == "findings") closeDetails();
             var body = table.tBodies[0], rows = Array.prototype.slice.call(body.rows);
             var numeric = table.tHead.rows[0].cells[col].className == "num";
             var same = table.getAttribute("data-col") == col;
@@ -241,6 +306,7 @@
             });
           });
           function applyFilter() {
+            closeDetails();
             var text = document.getElementById("filter").value.toLowerCase();
             var severity = document.getElementById("severity").value;
             var category = document.getElementById("category").value;
@@ -289,9 +355,11 @@
             - decl: [rkey, string, { call: [html_text, { call: [keys.get, rid, ""] }] }]
             - decl: [key_parts, list<string>, { call: [rkey.split, "."] }]
             - decl: [cat, string, { at: [key_parts, 0] }]
+            - decl: [spot, i32, -1]
+            - if: { condition: { lt: [idx, run.spots.len] }, then: [{ set: [spot, { at: [run.spots, idx] }] }] }
             - decl: [state_cell, string, ""]
             - if: { condition: compared, then: [{ set: [state_cell, "<td class=\"state-${hit.baseline_state}\">${hit.baseline_state}</td>"] }] }
-            - call: [rows.push, "<tr data-severity=\"${sev}\" data-category=\"${cat}\" data-state=\"${hit.baseline_state}\"><td>${{ call: [html_text, hit.file_name] }}</td><td class=\"num\">${hit.line}</td><td class=\"num\">${hit.column}</td><td>${cat}</td><td>${rid}</td><td>${rkey}</td><td class=\"sev-${sev}\">${sev}</td><td>${{ call: [html_text, hit.message] }}</td>${state_cell}</tr>\n"]
+            - call: [rows.push, "<tr data-severity=\"${sev}\" data-category=\"${cat}\" data-state=\"${hit.baseline_state}\" data-spot=\"${spot}\"><td>${{ call: [html_text, hit.file_name] }}</td><td class=\"num\">${hit.line}</td><td class=\"num\">${hit.column}</td><td>${cat}</td><td>${rid}</td><td>${rkey}</td><td class=\"sev-${sev}\">${sev}</td><td>${{ call: [html_text, hit.message] }}</td>${state_cell}</tr>\n"]
             - set: [idx, { "+": [idx, 1] }]
       - call: [out.push, "<div class=\"tiles\"><div class=\"tile\"><b>${findings.len}</b>findings</div>"]
       - decl: [order, list<string>, ["error", "warn", "info"]]
@@ -496,11 +564,16 @@
       - decl: [body, list<string>]
       # summary first, then the metrics, the long list of findings last
       - decl: [summary, string, ""]
+      - decl: [sources, string, "{}"]
       - decl: [listing, string, ""]
       - if:
           condition: with_findings
           then:
-            - decl: [both, string, { call: [html_findings, findings, { call: [rule_keys, run.specs] }, run] }]
+            - decl: [page, HtmlRun, run]
+            - decl: [view, SourceView, { call: [source_view, findings, run.defines] }]
+            - set: [page.spots, view.spots]
+            - set: [sources, view.json]
+            - decl: [both, string, { call: [html_findings, findings, { call: [rule_keys, run.specs] }, page] }]
             - decl: [cut, i32, { call: [both.index_of, "<!--list-->"] }]
             - set: [summary, { call: [both.substr, 0, cut] }]
             - set: [listing, { call: [both.substr, cut, { "-": [both.len, cut] }] }]
@@ -535,7 +608,9 @@
       - call: [out.push, "<p class=\"muted\">Analysis time ${took}</p>\n"]
       - call: [out.push, "<p class=\"muted\">Paths relative to <code>${{ call: [html_text, shown] }}</code></p>\n"]
       - call: [out.push, inner]
-      - call: [out.push, "</main><script>\n"]
+      - call: [out.push, "</main><script type=\"application/json\" id=\"sources\">"]
+      - call: [out.push, sources]
+      - call: [out.push, "</script><script>\n"]
       - call: [out.push, { call: [html_script] }]
       - call: [out.push, "</script></body></html>\n"]
       - return: { call: [out.join, ""] }
