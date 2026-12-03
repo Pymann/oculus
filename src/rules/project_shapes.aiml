@@ -28,17 +28,11 @@
           body:
             - return: { call: [rule_spec, 245, "safety.cpp98-.6.3.header_odr_safe", "A header included by several units defines nothing a second time", "error", "c,c++"] }
       - def:
-          name: per_program
-          args: []
-          return: bool
-          body:
-            - return: true
-      - def:
           name: check_project
           args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
           return: void
           body:
-            - if: { condition: { "||": [{ eq: [project.complete, false] }, { gt: [project.main_units, 1] }] }, then: [{ return: null }] }
+            - if: { condition: { eq: [project.complete, false] }, then: [{ return: null }] }
             - decl: [dix, i32, 0]
             - while:
                 condition: { lt: [dix, project.decls.len] }
@@ -65,12 +59,6 @@
           return: RuleSpec
           body:
             - return: { call: [rule_spec, 295, "style.cpp98-.16.1.template_instantiated", "Every template is instantiated somewhere", "warn", "c++"] }
-      - def:
-          name: per_program
-          args: []
-          return: bool
-          body:
-            - return: false
       - def:
           name: check_project
           args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
@@ -120,12 +108,6 @@
           return: RuleSpec
           body:
             - return: { call: [rule_spec, 278, "style.cpp98-.15.2.virtual_base_only_for_diamond", "A base is virtual only where a diamond needs it", "warn", "c++"] }
-      - def:
-          name: per_program
-          args: []
-          return: bool
-          body:
-            - return: false
       - def:
           name: check_project
           args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]

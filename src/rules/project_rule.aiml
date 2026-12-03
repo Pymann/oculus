@@ -10,9 +10,6 @@
     name: ProjectRule
     methods:
       - [spec, RuleSpec, []]
-      # true: the rule judges one linked program (one definition, unused
-      # functions); with `programs` in oculus.json it runs once per program
-      - [per_program, bool, []]
       - [check_project, void, [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]]
 
 # A finding at a project declaration: at its name, or where it starts.

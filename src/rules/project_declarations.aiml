@@ -30,12 +30,6 @@
           body:
             - return: { call: [rule_spec, 50, "safety.c90-.6.3.single_external_declaration", "An external object or function is declared in one header only", "error", "c,c++"] }
       - def:
-          name: per_program
-          args: []
-          return: bool
-          body:
-            - return: false
-      - def:
           name: check_project
           args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
           return: void
@@ -87,8 +81,8 @@
 # definitions, by unit: a second unit with one is a second definition.  A
 # definition in a header that several units include is one source position and
 # counts once (OC-0245 reports that header).  Entities with a weak definition are
-# left out (the linker takes the strong one), and so are databases with several
-# programs (more than one `main`).
+# left out (the linker takes the strong one).  A compilation database holds one
+# program, so a second `main` is a second definition too.
 - class:
     name: OneDefinitionRule
     implements: [ProjectRule]
@@ -100,17 +94,11 @@
           body:
             - return: { call: [rule_spec, 51, "safety.c90-.6.3.one_definition", "An external object or function has exactly one definition", "error", "c,c++"] }
       - def:
-          name: per_program
-          args: []
-          return: bool
-          body:
-            - return: true
-      - def:
           name: check_project
           args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
           return: void
           body:
-            - if: { condition: { "||": [{ eq: [project.complete, false] }, { gt: [project.main_units, 1] }] }, then: [{ return: null }] }
+            - if: { condition: { eq: [project.complete, false] }, then: [{ return: null }] }
             - decl: [eix, i32, 0]
             - while:
                 condition: { lt: [eix, project.entities.len] }
@@ -136,7 +124,9 @@
                                         then: [{ set: [first, duid] }]
                                         else:
                                           - decl: [base, ref<ExportDecl>, { at: [project.decls, first] }]
-                                          - call: [out.push, { call: [project_finding, project, duid, true, 51, "'${ent.name}' is defined a second time; the first definition is at ${base.file_path}:${base.name_line}"] }]
+                                          - decl: [text, string, "'${ent.name}' is defined a second time; the first definition is at ${base.file_path}:${base.name_line}"]
+                                          - if: { condition: { eq: [ent.name, "main"] }, then: [{ set: [text, "a second 'main'; the first is at ${base.file_path}:${base.name_line}, and a compilation database holds one program"] }] }
+                                          - call: [out.push, { call: [project_finding, project, duid, true, 51, text] }]
                               - set: [six, { "+": [six, 1] }]
                   - set: [eix, { "+": [eix, 1] }]
 
@@ -155,12 +145,6 @@
           return: RuleSpec
           body:
             - return: { call: [rule_spec, 52, "style.c90-.6.3.internal_if_single_unit", "An entity used in one translation unit only has internal linkage", "warn", "c,c++"] }
-      - def:
-          name: per_program
-          args: []
-          return: bool
-          body:
-            - return: false
       - def:
           name: check_project
           args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]

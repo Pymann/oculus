@@ -35,17 +35,11 @@
           body:
             - return: { call: [rule_spec, 385, "safety.cpp98-.17.2.handler_for_every_throw", "Every thrown exception has a handler", "error", "c++"] }
       - def:
-          name: per_program
-          args: []
-          return: bool
-          body:
-            - return: true
-      - def:
           name: check_project
           args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
           return: void
           body:
-            - if: { condition: { "||": [{ eq: [project.complete, false] }, { gt: [project.main_units, 1] }] }, then: [{ return: null }] }
+            - if: { condition: { eq: [project.complete, false] }, then: [{ return: null }] }
             - decl: [graph, FlowGraph, { call: [flow_graph, project] }]
             - decl: [sets, FnSets, { call: [throw_escapes, project, graph] }]
             # main and the thread functions
@@ -104,17 +98,11 @@
           body:
             - return: { call: [rule_spec, 313, "safety.cpp98-.17.3.throw_within_spec", "A function throws only what its exception specification allows", "error", "c++"] }
       - def:
-          name: per_program
-          args: []
-          return: bool
-          body:
-            - return: true
-      - def:
           name: check_project
           args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
           return: void
           body:
-            - if: { condition: { "||": [{ eq: [project.complete, false] }, { gt: [project.main_units, 1] }] }, then: [{ return: null }] }
+            - if: { condition: { eq: [project.complete, false] }, then: [{ return: null }] }
             - decl: [graph, FlowGraph, { call: [flow_graph, project] }]
             - decl: [sets, FnSets, { call: [throw_escapes, project, graph] }]
             - decl: [eix, i32, 0]

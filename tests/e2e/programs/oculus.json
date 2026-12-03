@@ -1,6 +1,0 @@
-{
-  "programs": [
-    { "name": "a", "sources": ["a/*.c", "lib/*.c"] },
-    { "name": "b", "sources": ["b/*.c"] }
-  ]
-}

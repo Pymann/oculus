@@ -4,10 +4,14 @@
 # these projects is committed; they are cloned into WORK_DIR.
 #
 # Usage: tools/run_real_projects.sh [WORK_DIR] [RULE_ID]    (default /tmp/oculus-real, 40)
+#   CMake projects are split into one compilation database per program
+#   (tools/split_compile_db.py), each with one `main`; the findings of all
+#   programs are merged, a unit shared by several programs counted once.
 #   ZEPHYR=1 also builds the Zephyr synchronization sample for native_sim/native/64
 #   (needs gcc, device-tree-compiler, gperf and Zephyr's Python requirements).
 set -u
 OCULUS="$(realpath out/oculus/oculus)"
+SPLIT="$(realpath tools/split_compile_db.py)"
 WORK="${1:-/tmp/oculus-real}"
 RULE="${2:-40}"
 mkdir -p "$WORK"
@@ -32,15 +36,31 @@ run() {     # run <name> <dir> <oculus args...>
     head -20 "$WORK/$name.out"
 }
 
+programs() {    # programs <name> <build dir>: one run per program of the database
+    local name="$1" build="$2" db rc=0 start end
+    rm -rf "$WORK/split/$name"
+    python3 "$SPLIT" "$build" "$WORK/split/$name" > /dev/null || return
+    start=$(date +%s)
+    : > "$WORK/$name.all" ; : > "$WORK/$name.err"
+    for db in "$WORK/split/$name"/*/; do
+        "$OCULUS" --single-rule "$RULE" -p "$db" >> "$WORK/$name.all" 2>> "$WORK/$name.err" || rc=$?
+    done
+    sort -u "$WORK/$name.all" > "$WORK/$name.out"
+    end=$(date +%s)
+    echo "== $name: $(ls -d "$WORK/split/$name"/*/ | wc -l) program(s), exit $rc, $((end - start)) s, $(grep -c ": OC-" "$WORK/$name.out") finding(s)"
+    grep -E "warning: [0-9]+ unit|note:" "$WORK/$name.err" | sort -u | head -3
+    head -20 "$WORK/$name.out"
+}
+
 fetch yyjson https://github.com/ibireme/yyjson.git be9bd74bb3c96e00006c2075c330a6b8b90123dc
 cmake -S yyjson -B yyjson/build -G Ninja -DCMAKE_C_COMPILER=clang -DYYJSON_BUILD_TESTS=ON \
       -DCMAKE_EXPORT_COMPILE_COMMANDS=ON > /dev/null
-run yyjson . -p yyjson/build
+programs yyjson yyjson/build
 
 fetch fmt https://github.com/fmtlib/fmt.git 22b7d55ac8d105edc8461e8b84ac66eefe4c802e
 cmake -S fmt -B fmt/build -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DFMT_TEST=ON \
       -DCMAKE_EXPORT_COMPILE_COMMANDS=ON > /dev/null
-run fmt . -p fmt/build
+programs fmt fmt/build
 
 # No build system: scanned as plain paths with fallback flags.
 fetch sqlite https://github.com/azadkuh/sqlite-amalgamation.git 15d0ff10ebc7e7225eced1de84bb52137000899b
@@ -54,5 +74,5 @@ if [ "${ZEPHYR:-0}" = 1 ]; then
     ZEPHYR_BASE="$WORK/zephyr" ZEPHYR_TOOLCHAIN_VARIANT=host \
         cmake -G Ninja -S zephyr/samples/synchronization -B zbuild -DBOARD=native_sim/native/64 > zbuild.log 2>&1 \
         && ninja -C zbuild >> zbuild.log 2>&1 || { echo "== zephyr: build failed, see $WORK/zbuild.log"; exit 1; }
-    run zephyr . -p zbuild
+    programs zephyr zbuild
 fi

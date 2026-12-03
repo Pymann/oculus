@@ -377,9 +377,8 @@ facts, 8.3a).
 Code: `src/ir/project_facts.aiml`, `src/ir/project_information.aiml`,
 `src/scan/project_export.aiml`, `src/rules/project_rule.aiml`; the shim fills
 `IrDecl.link_name`, `type_key`, `is_weak`, `outside_use`, `tentative` and names
-unresolved template calls in `IrNode.detail`. `programs` of 8.6 since
-2026-12-02 (the per-program rules, `ProjectRule.per_program`, run once per program,
-the others once on the whole database). Not yet:
+unresolved template calls in `IrNode.detail`. One program per database (8.6,
+since 2026-12-03). Not yet:
 `layout_key`, names from inline assembly, the facts files of crash isolation (units
 still run in one process, the exports stay in memory).
 
@@ -527,13 +526,14 @@ nodes (`decl_ref` with `call` or `address_of` parents).
 
 ### 8.6 Programs
 
-A compilation database does not say which TUs are linked together (sqlite has
-`sqlite3.c` and `shell.c`, Zephyr builds many images). Proposal:
-
-- `oculus.json` may list `programs`: a name and the source paths (globs) of each.
-- Without that list, the whole database is one program as long as at most one TU
-  defines `main`. With several `main` definitions and no list, the rules that need
-  a program (OC-0051, OC-0052, OC-0237, OC-0367) are skipped with a note.
+A compilation database does not say which TUs are linked together. Decided
+2026-12-03: Oculus takes one database as one program. Every project rule runs on
+the whole database; a second `main` is a second definition (OC-0051, "a second
+'main'") and the scan prints a note. A build tree with several executables (tests,
+examples, tools) is split into one database per program first;
+`tools/split_compile_db.py` does that for CMake/Ninja trees from the link edges of
+`build.ninja` (doc/compile_commands.md). The earlier `programs` list of
+`oculus.json` was removed.
 
 ### 8.7 Project rules
 
@@ -551,8 +551,8 @@ example OC-0237: static functions per TU, external functions per project.
 | rule | reads | stays silent for |
 |---|---|---|
 | OC-0050 | external decls not in a header, per entity | a single declaration |
-| OC-0051 | `definition_uids` of one program, `definition_kind == full` | inline, template, weak, tentative definitions (C): legal repetitions, not exclusions |
-| OC-0052 | `using_units == 1` and decl not in a header | `outside_uses`, `main`, several programs without a list |
+| OC-0051 | `definition_uids` of the database (one program), `definition_kind == full` | inline, template, weak, tentative definitions (C): legal repetitions, not exclusions |
+| OC-0052 | `using_units == 1` and decl not in a header | `outside_uses`, `main` |
 | OC-0237 | functions with no `call` or `address` use in the program | `outside_uses`, `main`, virtual functions (called through the vtable) |
 | OC-0367 | `replaces_operator` over the program | nothing replaced, or both forms replaced |
 

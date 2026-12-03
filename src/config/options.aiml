@@ -50,7 +50,6 @@
       # called from outside), and names called from outside the source
       - [library, bool, false]
       - [exported, list<string>]
-      - [programs, list<ProgramSources>]
       # the report goes to this file instead of stdout ("" stdout)
       - [output, string, ""]
       # findings in a user macro body at every use of the macro (false: once, at
@@ -75,7 +74,6 @@
       - [keep_going, bool, false]
       - [library, bool, false]
       - [exported, list<string>]
-      - [programs, list<ProgramSources>]
       - [macro_use_findings, bool, true]
       - [count_macro_uses, bool, false]
       - [loc, bool, false]

@@ -1,0 +1,5 @@
+# A cut-down Ninja file as CMake writes it: one static library, two programs.
+build libcore.a: C_STATIC_LIBRARY_LINKER__core_Release CMakeFiles/core.dir/lib/helper.c.o
+build app_a: C_EXECUTABLE_LINKER__app_a_Release CMakeFiles/app_a.dir/a/main.c.o $
+    CMakeFiles/app_a.dir/a/twice.c.o | libcore.a || libcore.a
+build app_b: C_EXECUTABLE_LINKER__app_b_Release CMakeFiles/app_b.dir/b/main.c.o

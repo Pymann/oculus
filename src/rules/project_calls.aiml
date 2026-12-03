@@ -28,17 +28,11 @@
           body:
             - return: { call: [rule_spec, 425, "safety.c90-.11.1.matching_call_arguments", "A call passes the arguments the definition takes", "error", "c"] }
       - def:
-          name: per_program
-          args: []
-          return: bool
-          body:
-            - return: true
-      - def:
           name: check_project
           args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
           return: void
           body:
-            - if: { condition: { "||": [{ eq: [project.complete, false] }, { gt: [project.main_units, 1] }] }, then: [{ return: null }] }
+            - if: { condition: { eq: [project.complete, false] }, then: [{ return: null }] }
             # link name -> the type of its one strong definition
             - decl: [defined, map<string:string>]
             - decl: [where, map<string:string>]

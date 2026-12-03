@@ -63,7 +63,6 @@
             - if: { condition: cli.no_macro_uses, then: [{ set: [opts.macro_use_findings, false] }] }
             - set: [opts.count_macro_uses, { "||": [project.count_macro_uses, cli.count_macro_uses] }]
             - set: [opts.exported, project.exported]
-            - set: [opts.programs, project.programs]
             - set: [opts.paths, cli.positional]
             - set: [opts.fallback, project.fallback]
             - decl: [cli_dirs, list<string>, cli.include_dirs]

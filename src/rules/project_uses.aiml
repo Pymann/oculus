@@ -101,17 +101,11 @@
           body:
             - return: { call: [rule_spec, 237, "style.cpp98-.2.2.no_uncalled_function", "Every function is called or has its address taken", "warn", "c,c++"] }
       - def:
-          name: per_program
-          args: []
-          return: bool
-          body:
-            - return: true
-      - def:
           name: check_project
           args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
           return: void
           body:
-            - if: { condition: { "||": [{ eq: [project.complete, false] }, { neq: [project.main_units, 1] }] }, then: [{ return: null }] }
+            - if: { condition: { "||": [{ eq: [project.complete, false] }, { eq: [project.main_units, 0] }] }, then: [{ return: null }] }
             - decl: [eix, i32, 0]
             - while:
                 condition: { lt: [eix, project.entities.len] }
@@ -144,17 +138,11 @@
           body:
             - return: { call: [rule_spec, 367, "safety.cpp14-.14.1.paired_global_delete", "A replaced global operator delete comes with its sized form", "error", "c++"] }
       - def:
-          name: per_program
-          args: []
-          return: bool
-          body:
-            - return: true
-      - def:
           name: check_project
           args: [[project, ProjectInformation], [setting, RuleSetting], [out, list<Finding>]]
           return: void
           body:
-            - if: { condition: { "||": [{ eq: [project.complete, false] }, { gt: [project.main_units, 1] }, { lt: [project.cxx_year, 2014] }] }, then: [{ return: null }] }
+            - if: { condition: { "||": [{ eq: [project.complete, false] }, { lt: [project.cxx_year, 2014] }] }, then: [{ return: null }] }
             # form key -> the first definition (decl uid)
             - decl: [found, map<string:i32>]
             - decl: [eix, i32, 0]
