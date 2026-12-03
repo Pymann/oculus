@@ -135,6 +135,7 @@
           th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
           th { background: var(--head); position: sticky; top: 0; cursor: pointer; user-select: none; white-space: nowrap; }
           #findings td:nth-child(4), #findings td:nth-child(5) { white-space: nowrap; }
+          #findings td:first-child { min-width: 12ch; }
           td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
           td { word-break: break-word; }
           .sev-error { color: var(--error); font-weight: 600; }
