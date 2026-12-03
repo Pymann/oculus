@@ -16,13 +16,14 @@
 - import: "src/report/fingerprint.aiml"
 - import: "src/report/history.aiml"
 - import: "src/report/suppressions.aiml"
+- import: "src/report/trend_render.aiml"
 
 - def:
     name: usage_text
     args: []
     return: string
     body:
-      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv|sarif|html]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\n              [-k|--keep-going]   (project rules also when units had compile errors)\n              [--no-macro-uses]   (a violation in a macro body once at the macro, not at each use)\n              [--count-macro-uses]   (the finding at the macro says how often the macro is used)\n              [--loc]   (lines per file and language, function sizes and their statistics, no findings)\n              [-o|--output FILE]   (the report to FILE instead of stdout)\n              [--baseline FILE|REVISION]   (report only new findings: text and csv list them, json, sarif and html mark new, unchanged and fixed)\n              [--save-baseline FILE]   (also write the JSON report with fingerprints, a baseline for later runs)\n              [--store DIR [--store-branch NAME] [--tag NAME] [--no-record]]   (keep the run as a commit of the bare git repository DIR; compared with its tag baseline, else the run before)\n              [--source-root DIR]   (fingerprint paths relative to DIR, default .)\n       oculus split-db -p BUILD_DIR -o OUT_DIR   (one compilation database per program of a CMake/Ninja build)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings (with a baseline: new findings), 2 error\n"
+      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv|sarif|html]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\n              [-k|--keep-going]   (project rules also when units had compile errors)\n              [--no-macro-uses]   (a violation in a macro body once at the macro, not at each use)\n              [--count-macro-uses]   (the finding at the macro says how often the macro is used)\n              [--loc]   (lines per file and language, function sizes and their statistics, no findings)\n              [-o|--output FILE]   (the report to FILE instead of stdout)\n              [--baseline FILE|REVISION]   (report only new findings: text and csv list them, json, sarif and html mark new, unchanged and fixed)\n              [--save-baseline FILE]   (also write the JSON report with fingerprints, a baseline for later runs)\n              [--store DIR [--store-branch NAME] [--tag NAME] [--no-record]]   (keep the run as a commit of the bare git repository DIR; compared with its tag baseline, else the run before)\n              [--source-root DIR]   (fingerprint paths relative to DIR, default .)\n       oculus split-db -p BUILD_DIR -o OUT_DIR   (one compilation database per program of a CMake/Ninja build)\n       oculus trend [--store DIR] [--store-branch NAME] [--last N] [--format text|json|csv|html] [-o FILE]   (findings and metrics over the runs of a store)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings (with a baseline: new findings), 2 error\n"
 
 # The translation units of this scan: the compilation database, else the paths.
 - def:
@@ -73,6 +74,43 @@
       - set: [page.elapsed_ms, elapsed]
       - return: { call: [render_html, scanned, report, false, page] }
 
+# `oculus trend [--store DIR] [--store-branch NAME] [--last N] [--format F] [-o FILE]`:
+# the runs of a store (src/report/trend.aiml); store and branch default to oculus.json.
+- def:
+    name: trend_command
+    args: [[cli, CliArgs]]
+    return: i32
+    body:
+      - decl: [problem, list<string>]
+      - decl: [loader, ptr<ConfigIO>, { new: ConfigIO }]
+      - decl: [project, ProjectConfig, { call: [loader.load_project, cli, problem] }]
+      - free: [loader]
+      - decl: [where, string, project.store]
+      - if: { condition: { gt: [cli.store.len, 0] }, then: [{ set: [where, cli.store] }] }
+      - decl: [branch, string, project.store_branch]
+      - if: { condition: { gt: [cli.store_branch.len, 0] }, then: [{ set: [branch, cli.store_branch] }] }
+      - decl: [format, string, cli.format]
+      - if: { condition: { eq: [format.len, 0] }, then: [{ set: [format, "text"] }] }
+      - decl: [code, i32, { call: [report_format_code, format] }]
+      - if: { condition: { "||": [{ lt: [code, 0] }, { eq: [code, 3] }] }, then: [{ call: [problem.push, "trend: --format must be text, json, csv or html"] }] }
+      - if: { condition: { eq: [where.len, 0] }, then: [{ call: [problem.push, "usage: oculus trend --store DIR [--store-branch NAME] [--last N] [--format text|json|csv|html] [-o FILE]"] }] }
+      - if: { condition: { "&&": [{ gt: [where.len, 0] }, { eq: [{ call: [io.is_dir, { call: [path.from_string, where] }] }, false] }] }, then: [{ call: [problem.push, "store ${where}: no such directory"] }] }
+      - if: { condition: { gt: [cli.positional.len, 1] }, then: [{ call: [problem.push, "trend takes no paths"] }] }
+      - decl: [store, ptr<RunStore>, { new: RunStore }]
+      - if: { condition: { eq: [problem.len, 0] }, then: [{ call: [store.open, where, problem] }] }
+      - if:
+          condition: { gt: [problem.len, 0] }
+          then:
+            - decl: [why, string, { call: [problem.join, "\noculus: "] }]
+            - call: [io.write, io.stderr, "oculus: ${why}\n"]
+            - free: [store]
+            - return: 2
+      - decl: [points, list<TrendPoint>, { call: [read_trend, store, branch, cli.last] }]
+      - free: [store]
+      - decl: [text, string, { call: [render_trend, points, format, where] }]
+      - if: { condition: { eq: [{ call: [emit_report, text, cli.output] }, false] }, then: [{ return: 2 }] }
+      - return: 0
+
 - def:
     name: main
     args: []
@@ -110,6 +148,10 @@
                   - if: { condition: { eq: [split_code, 0] }, then: [{ call: [io.write, io.stdout, "${text}\n"] }], else: [{ call: [io.write, io.stderr, "oculus: ${text}\n"] }] }
                   - set: [sid, { "+": [sid, 1] }]
             - return: split_code
+      # `oculus trend` (src/report/trend.aiml)
+      - if:
+          condition: { "&&": [{ gt: [cli.positional.len, 0] }, { eq: [{ call: [regex.search, "^trend$", { at: [cli.positional, 0] }] }, 0] }] }
+          then: [{ return: { call: [trend_command, cli] } }]
       - decl: [runtime, ptr<ScanRuntime>, { new: ScanRuntime }]
       - decl: [opts, ScanOptions, { call: [runtime.config_io.resolve, cli] }]
       - if:
@@ -180,20 +222,8 @@
           then:
             - call: [loc_totals, runtime.scanner.loc_report]
             - call: [loc_statistics, runtime.scanner.loc_report]
-      - decl: [report_text, string, ""]
-      - if:
-          condition: html
-          then:
-            - decl: [page, HtmlRun]
-            - set: [page.specs, specs]
-            - set: [page.elapsed_ms, elapsed]
-            - set: [page.baseline, history.label]
-            - set: [page.fixed, history.fixed]
-            - set: [page.suppressed, suppressed]
-            - set: [page.defines, runtime.scanner.macro_defines]
-            - set: [report_text, { call: [render_html, found, runtime.scanner.loc_report, true, page] }]
-      - if: { condition: { eq: [html, false] }, then: [{ set: [report_text, { call: [runtime.reporter.render_compared, found, history.fixed, suppressed, opts.format] }] }] }
-      - if: { condition: { eq: [{ call: [emit_report, report_text, opts.output] }, false] }, then: [{ return: { call: [history.fail] } }] }
+            - call: [history.take_metrics, runtime.scanner.loc_report]
+      # recorded first, so that the HTML report shows this run in its trend
       - decl: [json_text, string, ""]
       - if: { condition: { "||": [recording, { gt: [opts.save_baseline.len, 0] }] }, then: [{ set: [json_text, { call: [runtime.reporter.render_json, found, history.fixed, suppressed] }] }] }
       - if:
@@ -210,6 +240,25 @@
             - if: { condition: { gt: [history.problem.len, 0] }, then: [{ return: { call: [history.fail] } }] }
             - decl: [short, string, { call: [commit.substr, 0, 10] }]
             - call: [io.write, io.stderr, "oculus: note: run recorded in ${opts.store} as ${short}\n"]
+      - decl: [report_text, string, ""]
+      - if:
+          condition: html
+          then:
+            - decl: [page, HtmlRun]
+            - set: [page.specs, specs]
+            - set: [page.elapsed_ms, elapsed]
+            - set: [page.baseline, history.label]
+            - set: [page.fixed, history.fixed]
+            - set: [page.suppressed, suppressed]
+            - set: [page.defines, runtime.scanner.macro_defines]
+            - if:
+                condition: recording
+                then:
+                  - decl: [points, list<TrendPoint>, { call: [read_trend, history.store, opts.store_branch, 100] }]
+                  - set: [page.trend, { call: [trend_section, points] }]
+            - set: [report_text, { call: [render_html, found, runtime.scanner.loc_report, true, page] }]
+      - if: { condition: { eq: [html, false] }, then: [{ set: [report_text, { call: [runtime.reporter.render_compared, found, history.fixed, suppressed, opts.format] }] }] }
+      - if: { condition: { eq: [{ call: [emit_report, report_text, opts.output] }, false] }, then: [{ return: { call: [history.fail] } }] }
       - call: [history.finish]
       - if:
           condition: { gt: [history.label.len, 0] }

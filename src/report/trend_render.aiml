@@ -1,0 +1,343 @@
+# The trend of a run store as text, JSON, CSV or HTML (src/report/trend.aiml).
+# The HTML part is self-contained SVG: one measure per chart (findings; new and
+# fixed; code lines; mean complexity), each point with a tooltip, and the runs
+# as a table below the charts.
+
+- import: "src/report/trend.aiml"
+- import: "src/report/html_report.aiml"
+
+# The geometry of one chart: the plot area inside the SVG and its value range.
+- model:
+    name: ChartFrame
+    fields:
+      - [width, i32, 460]
+      - [height, i32, 180]
+      - [left, i32, 52]
+      - [right, i32, 14]
+      - [top, i32, 12]
+      - [bottom, i32, 26]
+      - [ymax, f64, 1.0]
+
+# A round upper end of an axis at or above `value`: 1, 2 or 5 times a power of ten.
+- def:
+    name: nice_ceiling
+    args: [[value, f64]]
+    return: f64
+    body:
+      - if: { condition: { lte: [value, 0.0] }, then: [{ return: 1.0 }] }
+      - decl: [step, f64, 1.0]
+      - while:
+          condition: { lte: [{ "*": [step, 10.0] }, value] }
+          body:
+            - set: [step, { "*": [step, 10.0] }]
+      - while:
+          condition: { "&&": [{ gt: [step, value] }, { gt: [step, 0.001] }] }
+          body:
+            - set: [step, { "/": [step, 10.0] }]
+      - decl: [factors, list<f64>, [1.0, 2.0, 5.0, 10.0]]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, factors.len] }
+          body:
+            - decl: [top, f64, { "*": [step, { at: [factors, fix] }] }]
+            - if: { condition: { gte: [top, value] }, then: [{ return: top }] }
+            - set: [fix, { "+": [fix, 1] }]
+      - return: { "*": [step, 10.0] }
+
+# A value for a label: whole numbers without decimals, else two.
+- def:
+    name: trend_number
+    args: [[value, f64]]
+    return: string
+    body:
+      - decl: [whole, i64, { cast: [{ call: [math.round, value] }, i64] }]
+      - if: { condition: { eq: [{ cast: [whole, f64] }, value] }, then: [{ return: "${whole}" }] }
+      - return: { call: [loc_fixed, value] }
+
+# A position as an integer for SVG.
+- def:
+    name: svg_pos
+    args: [[value, f64]]
+    return: i32
+    body:
+      - return: { cast: [{ call: [math.round, value] }, i32] }
+
+# One chart: the measures (one line each, in the fixed series order) of all points.
+- def:
+    name: trend_chart
+    args: [[points, list<TrendPoint>], [measures, list<string>], [names, list<string>], [title, string]]
+    return: string
+    body:
+      - decl: [frame, ChartFrame]
+      - decl: [series, list<list<f64>>]
+      - decl: [largest, f64, 0.0]
+      - decl: [mix, i32, 0]
+      - while:
+          condition: { lt: [mix, measures.len] }
+          body:
+            - decl: [values, list<f64>, { call: [trend_values, points, { at: [measures, mix] }] }]
+            - decl: [vix, i32, 0]
+            - while:
+                condition: { lt: [vix, values.len] }
+                body:
+                  - decl: [one, f64, { at: [values, vix] }]
+                  - if: { condition: { gt: [one, largest] }, then: [{ set: [largest, one] }] }
+                  - set: [vix, { "+": [vix, 1] }]
+            - call: [series.push, values]
+            - set: [mix, { "+": [mix, 1] }]
+      - set: [frame.ymax, { call: [nice_ceiling, largest] }]
+      - decl: [plot_w, f64, { cast: [{ "-": [frame.width, { "+": [frame.left, frame.right] }] }, f64] }]
+      - decl: [plot_h, f64, { cast: [{ "-": [frame.height, { "+": [frame.top, frame.bottom] }] }, f64] }]
+      - decl: [out, list<string>]
+      - decl: [title_html, string, { call: [html_text, title] }]
+      - call: [out.push, "<figure class=\"chart\"><figcaption>${title_html}</figcaption>"]
+      - if:
+          condition: { gt: [names.len, 1] }
+          then:
+            - decl: [keys, list<string>]
+            - decl: [nix, i32, 0]
+            - while:
+                condition: { lt: [nix, names.len] }
+                body:
+                  - decl: [series_name, string, { call: [html_text, { at: [names, nix] }] }]
+                  - decl: [key_no, i32, { "+": [nix, 1] }]
+                  - call: [keys.push, "<span><i class=\"key s${key_no}\"></i>${series_name}</span>"]
+                  - set: [nix, { "+": [nix, 1] }]
+            - decl: [key_text, string, { call: [keys.join, ""] }]
+            - call: [out.push, "<div class=\"legend\">${key_text}</div>"]
+      - call: [out.push, "<svg viewBox=\"0 0 ${frame.width} ${frame.height}\" role=\"img\" aria-label=\"${title_html}\">"]
+      # grid lines and their values: 0, half and the top
+      - decl: [gix, i32, 0]
+      - while:
+          condition: { lte: [gix, 2] }
+          body:
+            - decl: [level, f64, { "/": [{ "*": [frame.ymax, { cast: [gix, f64] }] }, 2.0] }]
+            - decl: [grid_y, i32, { call: [svg_pos, { "-": [{ "+": [{ cast: [frame.top, f64] }, plot_h] }, { "*": [plot_h, { "/": [level, frame.ymax] }] }] }] }]
+            - decl: [grid_x, i32, { "-": [frame.width, frame.right] }]
+            - decl: [tick_x, i32, { "-": [frame.left, 6] }]
+            - decl: [tick_y, i32, { "+": [grid_y, 4] }]
+            - call: [out.push, "<line class=\"grid\" x1=\"${frame.left}\" y1=\"${grid_y}\" x2=\"${grid_x}\" y2=\"${grid_y}\"/><text class=\"tick\" x=\"${tick_x}\" y=\"${tick_y}\" text-anchor=\"end\">${{ call: [trend_number, level] }}</text>"]
+            - set: [gix, { "+": [gix, 1] }]
+      # the dates of the first and the last run under the plot
+      - decl: [base_y, i32, { "-": [frame.height, 8] }]
+      - if:
+          condition: { gt: [points.len, 0] }
+          then:
+            - decl: [first_point, TrendPoint, { at: [points, 0] }]
+            - decl: [first_day, string, { call: [html_text, { call: [trend_label, first_point] }] }]
+            - call: [out.push, "<text class=\"tick\" x=\"${frame.left}\" y=\"${base_y}\" text-anchor=\"start\">${first_day}</text>"]
+      - if:
+          condition: { gt: [points.len, 1] }
+          then:
+            - decl: [last_point, TrendPoint, { at: [points, { "-": [points.len, 1] }] }]
+            - decl: [last_day, string, { call: [html_text, { call: [trend_label, last_point] }] }]
+            - decl: [end_x, i32, { "-": [frame.width, frame.right] }]
+            - call: [out.push, "<text class=\"tick\" x=\"${end_x}\" y=\"${base_y}\" text-anchor=\"end\">${last_day}</text>"]
+      # per series a 2px line, then the points with their tooltips on top
+      - set: [mix, 0]
+      - while:
+          condition: { lt: [mix, series.len] }
+          body:
+            - decl: [values, list<f64>, { at: [series, mix] }]
+            - decl: [name, string, { call: [html_text, { at: [names, mix] }] }]
+            - decl: [series_no, i32, { "+": [mix, 1] }]
+            - decl: [color, string, "s${series_no}"]
+            - decl: [coords, list<string>]
+            - decl: [dots, list<string>]
+            - decl: [vix, i32, 0]
+            - while:
+                condition: { lt: [vix, values.len] }
+                body:
+                  - decl: [value, f64, { at: [values, vix] }]
+                  - decl: [pos_x, f64, { "+": [{ cast: [frame.left, f64] }, { "/": [plot_w, 2.0] }] }]
+                  - if: { condition: { gt: [values.len, 1] }, then: [{ set: [pos_x, { "+": [{ cast: [frame.left, f64] }, { "/": [{ "*": [plot_w, { cast: [vix, f64] }] }, { cast: [{ "-": [values.len, 1] }, f64] }] }] }] }] }
+                  - decl: [pos_y, f64, { "-": [{ "+": [{ cast: [frame.top, f64] }, plot_h] }, { "*": [plot_h, { "/": [value, frame.ymax] }] }] }]
+                  - decl: [xpos, i32, { call: [svg_pos, pos_x] }]
+                  - decl: [ypos, i32, { call: [svg_pos, pos_y] }]
+                  - call: [coords.push, "${xpos},${ypos}"]
+                  - decl: [point, TrendPoint, { at: [points, vix] }]
+                  - decl: [label, string, { call: [html_text, { call: [trend_label, point] }] }]
+                  - decl: [short, string, { call: [point.commit.substr, 0, 10] }]
+                  - call: [dots.push, "<g class=\"pt\"><circle class=\"hit\" cx=\"${xpos}\" cy=\"${ypos}\" r=\"10\"/><circle class=\"dot ${color}\" cx=\"${xpos}\" cy=\"${ypos}\" r=\"5\"/><title>${name}: ${{ call: [trend_number, value] }}\n${label} · ${short}</title></g>"]
+                  - set: [vix, { "+": [vix, 1] }]
+            - decl: [coord_text, string, { call: [coords.join, " "] }]
+            - if: { condition: { gt: [values.len, 1] }, then: [{ call: [out.push, "<polyline class=\"line ${color}\" points=\"${coord_text}\"/>"] }] }
+            - decl: [dot_text, string, { call: [dots.join, ""] }]
+            - call: [out.push, dot_text]
+            - set: [mix, { "+": [mix, 1] }]
+      - call: [out.push, "</svg></figure>"]
+      - return: { call: [out.join, ""] }
+
+# The runs as table rows: date, commit and the measures.
+- def:
+    name: trend_rows
+    args: [[points, list<TrendPoint>]]
+    return: list<list<string>>
+    body:
+      - decl: [rows, list<list<string>>]
+      - decl: [pix, i32, 0]
+      - while:
+          condition: { lt: [pix, points.len] }
+          body:
+            - decl: [point, TrendPoint, { at: [points, pix] }]
+            - decl: [one, StoreRun, point.run]
+            - decl: [cells, list<string>]
+            - call: [cells.push, { call: [trend_label, point] }]
+            - call: [cells.push, { call: [point.commit.substr, 0, 10] }]
+            - call: [cells.push, "${one.findings}"]
+            - call: [cells.push, "${one.new_findings}"]
+            - call: [cells.push, "${one.absent_findings}"]
+            - call: [cells.push, "${one.suppressed_findings}"]
+            - call: [cells.push, "${one.files}"]
+            - call: [cells.push, "${one.code_lines}"]
+            - call: [cells.push, "${one.functions}"]
+            - call: [cells.push, { call: [loc_fixed, one.mean_complexity] }]
+            - call: [cells.push, "${one.max_complexity}"]
+            - call: [rows.push, cells]
+            - set: [pix, { "+": [pix, 1] }]
+      - return: rows
+
+- def:
+    name: trend_columns
+    args: []
+    return: list<string>
+    body:
+      - decl: [names, list<string>, ["Date", "Commit", "Findings", "New", "Fixed", "Deviations", "Files", "Code lines", "Functions", "Mean complexity", "Max complexity"]]
+      - return: names
+
+# The trend part of an HTML page: the charts, then the runs as a table.
+- def:
+    name: trend_section
+    args: [[points, list<TrendPoint>]]
+    return: string
+    body:
+      - decl: [out, list<string>]
+      - call: [out.push, "<h2 id=\"trend\" class=\"part\">Trend</h2><p class=\"muted\">${points.len} recorded run(s) of the store, oldest first. Point at a mark for its value.</p><div class=\"grid charts\">"]
+      - decl: [one_measure, list<string>, ["findings"]]
+      - decl: [one_name, list<string>, ["Findings"]]
+      - call: [out.push, { call: [trend_chart, points, one_measure, one_name, "Findings"] }]
+      - decl: [two_measures, list<string>, ["new_findings", "absent_findings"]]
+      - decl: [two_names, list<string>, ["New", "Fixed"]]
+      - call: [out.push, { call: [trend_chart, points, two_measures, two_names, "New and fixed against the baseline"] }]
+      - decl: [code_measure, list<string>, ["code_lines"]]
+      - decl: [code_name, list<string>, ["Code lines"]]
+      - call: [out.push, { call: [trend_chart, points, code_measure, code_name, "Code lines"] }]
+      - decl: [cc_measure, list<string>, ["mean_complexity"]]
+      - decl: [cc_name, list<string>, ["Mean complexity"]]
+      - call: [out.push, { call: [trend_chart, points, cc_measure, cc_name, "Mean cyclomatic complexity per function"] }]
+      - call: [out.push, "</div>\n<h2 id=\"runs\">Runs</h2><div class=\"box\">"]
+      - call: [out.push, { call: [html_head, "trend-runs", { call: [trend_columns] }, 2] }]
+      - decl: [rows, list<list<string>>, { call: [trend_rows, points] }]
+      - decl: [rix, i32, 0]
+      - while:
+          condition: { lt: [rix, rows.len] }
+          body:
+            - call: [out.push, { call: [html_row, { at: [rows, rix] }, 2] }]
+            - set: [rix, { "+": [rix, 1] }]
+      - call: [out.push, "</tbody></table></div>\n"]
+      - return: { call: [out.join, ""] }
+
+# `oculus trend` as text, JSON, CSV or a whole HTML page; `where` names the store.
+- def:
+    name: render_trend
+    args: [[points, list<TrendPoint>], [format, string], [where, string]]
+    return: string
+    body:
+      - decl: [code, i32, { call: [report_format_code, format] }]
+      - if:
+          condition: { eq: [code, 1] }
+          then:
+            - decl: [report, TrendReport]
+            - set: [report.runs, points]
+            - decl: [style, JsonStyle]
+            - set: [style.bare, 1]
+            - set: [style.pretty, 1]
+            - decl: [text, string, { call: [sys.serialize, report, style] }]
+            - return: "${text}\n"
+      - decl: [rows, list<list<string>>, { call: [trend_rows, points] }]
+      - decl: [columns, list<string>, { call: [trend_columns] }]
+      - decl: [out, list<string>]
+      - if:
+          condition: { eq: [code, 2] }
+          then:
+            - call: [out.push, "date,commit,findings,new_findings,fixed_findings,suppressed_findings,files,code_lines,functions,mean_complexity,max_complexity\n"]
+            - decl: [rix, i32, 0]
+            - while:
+                condition: { lt: [rix, rows.len] }
+                body:
+                  - decl: [cells, list<string>, { at: [rows, rix] }]
+                  - decl: [line, string, { call: [cells.join, ","] }]
+                  - call: [out.push, "${line}\n"]
+                  - set: [rix, { "+": [rix, 1] }]
+            - return: { call: [out.join, ""] }
+      - if:
+          condition: { eq: [code, 4] }
+          then:
+            - call: [out.push, "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Oculus trend</title><style>\n"]
+            - call: [out.push, { call: [html_style] }]
+            - decl: [store_html, string, { call: [html_text, where] }]
+            - call: [out.push, "</style></head><body><main>\n<h1>Oculus trend</h1><p class=\"muted\">Runs recorded in <code>${store_html}</code>, oculus 0.0.1</p>\n"]
+            - call: [out.push, { call: [trend_section, points] }]
+            - call: [out.push, "</main><script>\n"]
+            - call: [out.push, { call: [html_script] }]
+            - call: [out.push, "</script></body></html>\n"]
+            - return: { call: [out.join, ""] }
+      # text: date and commit left-aligned, the measures right-aligned
+      - decl: [widths, list<i32>]
+      - decl: [cix, i32, 0]
+      - while:
+          condition: { lt: [cix, columns.len] }
+          body:
+            - decl: [head, string, { at: [columns, cix] }]
+            - decl: [wide, i32, head.len]
+            - decl: [rix, i32, 0]
+            - while:
+                condition: { lt: [rix, rows.len] }
+                body:
+                  - decl: [cells, list<string>, { at: [rows, rix] }]
+                  - decl: [cell, string, { at: [cells, cix] }]
+                  - if: { condition: { gt: [cell.len, wide] }, then: [{ set: [wide, cell.len] }] }
+                  - set: [rix, { "+": [rix, 1] }]
+            - call: [widths.push, wide]
+            - set: [cix, { "+": [cix, 1] }]
+      - call: [out.push, { call: [trend_line, columns, widths] }]
+      - decl: [lix, i32, 0]
+      - while:
+          condition: { lt: [lix, rows.len] }
+          body:
+            - decl: [one_row, list<string>, { at: [rows, lix] }]
+            - call: [out.push, { call: [trend_line, one_row, widths] }]
+            - set: [lix, { "+": [lix, 1] }]
+      - if: { condition: { eq: [points.len, 0] }, then: [{ call: [out.push, "no runs recorded in ${where}\n"] }] }
+      - return: { call: [out.join, ""] }
+
+# One line of the text table.
+- def:
+    name: trend_line
+    args: [[cells, list<string>], [widths, list<i32>]]
+    return: string
+    body:
+      - decl: [parts, list<string>]
+      - decl: [cix, i32, 0]
+      - while:
+          condition: { lt: [cix, cells.len] }
+          body:
+            - decl: [cell, string, { at: [cells, cix] }]
+            - decl: [wide, i32, { at: [widths, cix] }]
+            - if: { condition: { lt: [cix, 2] }, then: [{ call: [parts.push, { call: [trend_pad, cell, wide] }] }], else: [{ call: [parts.push, { call: [loc_right, cell, wide] }] }] }
+            - set: [cix, { "+": [cix, 1] }]
+      - decl: [line, string, { call: [parts.join, "  "] }]
+      - return: "${line}\n"
+
+# `text` left-aligned in `width` characters.
+- def:
+    name: trend_pad
+    args: [[text, string], [width, i32]]
+    return: string
+    body:
+      - decl: [out, string, text]
+      - while:
+          condition: { lt: [out.len, width] }
+          body:
+            - set: [out, "${out} "]
+      - return: out

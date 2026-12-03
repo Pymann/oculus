@@ -5,6 +5,7 @@
 - import: "src/config/options.aiml"
 - import: "src/report/run_history.aiml"
 - import: "src/report/fingerprint.aiml"
+- import: "src/metrics/loc_report.aiml"
 
 - class:
     name: RunHistory
@@ -19,6 +20,8 @@
       - [elapsed_ms, i64, 0, { access: public }]
       - [units, i32, 0, { access: public }]
       - [suppressed, i32, 0, { access: public }]
+      # the metrics of the run for run.json (take_metrics)
+      - [metrics, StoreRun, null, { access: public }]
     methods:
       # Opens the store and compares `found` with the baseline, if any; false on a problem.
       - def:
@@ -67,6 +70,12 @@
             - set: [run.new_findings, { call: [count_state, found, "new"] }]
             - set: [run.absent_findings, <.fixed.len]
             - set: [run.suppressed_findings, <.suppressed]
+            - set: [run.files, <.metrics.files]
+            - set: [run.code_lines, <.metrics.code_lines]
+            - set: [run.comment_lines, <.metrics.comment_lines]
+            - set: [run.functions, <.metrics.functions]
+            - set: [run.mean_complexity, <.metrics.mean_complexity]
+            - set: [run.max_complexity, <.metrics.max_complexity]
             - decl: [severities, list<string>]
             - decl: [rules, list<string>]
             - decl: [idx, i32, 0]
@@ -97,6 +106,36 @@
             - if: { condition: { gt: [run.source_commit.len, 0] }, then: [{ set: [summary, "${summary}\n\nsource ${run.source_commit} (${run.source_branch})"] }] }
             - set: [entry.message, "${summary}\n"]
             - return: { call: [<.store.commit, entry, <.problem] }
+
+      # The metrics of the run from the --loc report (after loc_totals).
+      - def:
+          name: take_metrics
+          args: [[report, LocReport]]
+          return: void
+          body:
+            - decl: [lix, i32, 0]
+            - while:
+                condition: { lt: [lix, report.languages.len] }
+                body:
+                  - decl: [one, LocLanguage, { at: [report.languages, lix] }]
+                  - if:
+                      condition: { eq: [{ call: [regex.match, "SUM", one.language] }, 1] }
+                      then:
+                        - set: [<.metrics.files, one.files]
+                        - set: [<.metrics.code_lines, one.code]
+                        - set: [<.metrics.comment_lines, one.comment]
+                  - set: [lix, { "+": [lix, 1] }]
+            - decl: [total, i64, 0]
+            - decl: [fix, i32, 0]
+            - while:
+                condition: { lt: [fix, report.functions.len] }
+                body:
+                  - decl: [fn_rec, LocFunction, { at: [report.functions, fix] }]
+                  - set: [total, { "+": [total, fn_rec.complexity] }]
+                  - if: { condition: { gt: [fn_rec.complexity, <.metrics.max_complexity] }, then: [{ set: [<.metrics.max_complexity, fn_rec.complexity] }] }
+                  - set: [fix, { "+": [fix, 1] }]
+            - set: [<.metrics.functions, report.functions.len]
+            - if: { condition: { gt: [report.functions.len, 0] }, then: [{ set: [<.metrics.mean_complexity, { "/": [{ cast: [total, f64] }, { cast: [report.functions.len, f64] }] }] }] }
 
       # Removes the scratch directory.
       - def:

@@ -139,13 +139,21 @@ flowchart TD
    repository (created if `DIR` does not exist; `src/report/run_store.aiml`,
    git plumbing only, no work tree): `findings.json`, `metrics.json` (the
    `--loc` JSON) and `run.json` (counts per severity and rule, new and fixed,
-   the baseline, the git commit and branch of the sources) on the branch
+   the baseline, the git commit and branch of the sources, and the metrics:
+   files, code and comment lines, functions, mean and largest cyclomatic
+   complexity) on the branch
    `runs` (`--store-branch`), the run before as parent. `--tag NAME` points a
    tag at the run; without `--baseline` a run is compared with the tag
    `baseline`, else with the run before. `--baseline` takes any revision
    (`baseline`, `v1.2`, `runs~3`, a commit) when it is no file. `--no-record`
    compares without committing. The history of findings and metrics over the
-   runs is `git log runs` of the store.
+   runs is `git log runs` of the store; `oculus trend` reads it
+   (`src/report/trend.aiml`, `src/report/trend_render.aiml`): one row per run,
+   oldest first, as text, JSON, CSV or an HTML page with one chart per measure
+   (findings, new and fixed, code lines, mean complexity; a tooltip per point)
+   and the runs as a table. The HTML report of a run recorded in a store has
+   the same part for the last 100 runs, this run included (it is recorded
+   before the page is written).
 9. **Inline suppressions.** A comment `// oculus-ignore OC-0248: reason` (or
    `/* ... */`, several ids separated by commas) on the line of a finding, or
    alone on the line above it, takes that rule's finding out of the report
@@ -229,7 +237,12 @@ oculus [-p BUILD_DIR] [PATHS ...]
     --source-root DIR    fingerprint paths relative to DIR (default .)
 
 oculus split-db -p BUILD_DIR -o OUT_DIR
+
+oculus trend [--store DIR] [--store-branch NAME] [--last N] [--format text|json|csv|html] [-o FILE]
 ```
+
+`trend` takes the store and branch from `oculus.json` when they are not given;
+`--last N` keeps the last N runs.
 
 `split-db` (`src/scan/program_split.aiml`) writes one compilation database per
 program of a CMake/Ninja build tree, `OUT_DIR/<program>/compile_commands.json`, from

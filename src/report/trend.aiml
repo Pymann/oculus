@@ -1,0 +1,94 @@
+# The trend over the runs of a store (src/report/run_store.aiml): one point per
+# commit of the branch, oldest first, from its run.json.  `oculus trend` prints
+# it as text, JSON, CSV or an HTML page; the HTML report of a run recorded in a
+# store shows the same charts (findings, new and fixed, code lines, mean
+# complexity), one measure per chart.
+
+- import: "src/report/run_history.aiml"
+
+- model:
+    name: TrendPoint
+    fields:
+      - [commit, string, ""]
+      # the commit time, ISO 8601
+      - [date, string, ""]
+      - [run, StoreRun]
+
+- model:
+    name: TrendReport
+    fields:
+      - [runs, list<TrendPoint>]
+
+# The last `last` runs of `branch` (0: all), oldest first.
+- def:
+    name: read_trend
+    args: [[store, ref<RunStore>], [branch, string], [last, i32]]
+    return: list<TrendPoint>
+    body:
+      - decl: [points, list<TrendPoint>]
+      - decl: [ask, list<string>, ["log", "--format=%H%x09%cI"]]
+      - if: { condition: { gt: [last, 0] }, then: [{ call: [ask.push, "-n"] }, { call: [ask.push, "${last}"] }] }
+      - call: [ask.push, "refs/heads/${branch}"]
+      - call: [ask.push, "--"]
+      - decl: [log, GitResult, { call: [store.git, ask, "", false] }]
+      - if: { condition: { neq: [log.code, 0] }, then: [{ return: points }] }
+      - decl: [rows, list<string>, { call: [log.out.split, "\n"] }]
+      - decl: [rix, i32, { "-": [rows.len, 1] }]
+      - while:
+          condition: { gte: [rix, 0] }
+          body:
+            - decl: [row, string, { at: [rows, rix] }]
+            - decl: [parts, list<string>, { call: [row.split, "\t"] }]
+            - if:
+                condition: { eq: [parts.len, 2] }
+                then:
+                  - decl: [point, TrendPoint]
+                  - set: [point.commit, { at: [parts, 0] }]
+                  - set: [point.date, { at: [parts, 1] }]
+                  - decl: [text, string, { call: [store.read_file, point.commit, "run.json"] }]
+                  - if: { condition: { gt: [text.len, 0] }, then: [{ set: [point.run, { call: [sys.deserialize, text, "StoreRun"] }] }] }
+                  - call: [points.push, point]
+            - set: [rix, { "-": [rix, 1] }]
+      - return: points
+
+# One measure of every point, as f64.
+- def:
+    name: trend_values
+    args: [[points, list<TrendPoint>], [measure, string]]
+    return: list<f64>
+    body:
+      - decl: [out, list<f64>]
+      - decl: [pix, i32, 0]
+      - while:
+          condition: { lt: [pix, points.len] }
+          body:
+            - decl: [point, TrendPoint, { at: [points, pix] }]
+            - decl: [one, StoreRun, point.run]
+            - call: [out.push, { call: [trend_value, one, measure] }]
+            - set: [pix, { "+": [pix, 1] }]
+      - return: out
+
+- def:
+    name: trend_value
+    args: [[one, StoreRun], [measure, string]]
+    return: f64
+    body:
+      - decl: [codes, map<string:i32>, { findings: 0, new_findings: 1, absent_findings: 2, code_lines: 3, mean_complexity: 4, suppressed_findings: 5 }]
+      - decl: [code, i32, { call: [codes.get, measure, -1] }]
+      - if: { condition: { eq: [code, 0] }, then: [{ return: { cast: [one.findings, f64] } }] }
+      - if: { condition: { eq: [code, 1] }, then: [{ return: { cast: [one.new_findings, f64] } }] }
+      - if: { condition: { eq: [code, 2] }, then: [{ return: { cast: [one.absent_findings, f64] } }] }
+      - if: { condition: { eq: [code, 3] }, then: [{ return: { cast: [one.code_lines, f64] } }] }
+      - if: { condition: { eq: [code, 4] }, then: [{ return: one.mean_complexity }] }
+      - if: { condition: { eq: [code, 5] }, then: [{ return: { cast: [one.suppressed_findings, f64] } }] }
+      - return: 0.0
+
+# A short label of a point: the date without the time zone, "2026-12-03 17:40".
+- def:
+    name: trend_label
+    args: [[point, TrendPoint]]
+    return: string
+    body:
+      - decl: [text, string, { call: [point.date.replace, "T", " "] }]
+      - if: { condition: { gt: [text.len, 16] }, then: [{ return: { call: [text.substr, 0, 16] } }] }
+      - return: text

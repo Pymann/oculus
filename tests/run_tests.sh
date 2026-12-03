@@ -125,6 +125,13 @@ for fe in inproc json; do
     expect "store-revision/$fe" 0 - sh -c "out=\$(\"$OCULUS\" $V2 --store $BLT/store --baseline runs --no-record 2>/dev/null); [ \$? -eq 0 ] && [ -z \"\$out\" ] && [ \$(git --git-dir=$BLT/store rev-list --count runs) -eq 2 ]"
     expect "store-bad-revision/$fe" 2 - "$OCULUS" $V2 --store $BLT/store --baseline no-such-run
     expect "store-tag-needs-store/$fe" 2 - "$OCULUS" $V2 --tag baseline
+    # The trend of the store (two runs so far), then a recorded HTML report with its trend
+    expect "trend-text/$fe" 0 - sh -c "out=\$(\"$OCULUS\" trend --store $BLT/store); [ \$? -eq 0 ] && [ \$(echo \"\$out\" | wc -l) -eq 3 ] && echo \"\$out\" | head -1 | grep -q '^Date  *Commit  *Findings  *New  *Fixed' && echo \"\$out\" | tail -1 | grep -q '  2    1      1  '"
+    expect "trend-csv/$fe" 0 - sh -c "out=\$(\"$OCULUS\" trend --store $BLT/store --format csv --last 1); [ \$(echo \"\$out\" | wc -l) -eq 2 ] && echo \"\$out\" | tail -1 | grep -q ',2,1,1,0,1,'"
+    expect "trend-json/$fe" 0 - sh -c "\"$OCULUS\" trend --store $BLT/store --format json | grep -q '\"mean_complexity\": 1.0'"
+    expect "trend-html/$fe" 0 - sh -c "\"$OCULUS\" trend --store $BLT/store --format html -o $BLT/t.html && [ \$(grep -o '<figure class=\"chart\">' $BLT/t.html | wc -l) -eq 4 ] && grep -q '<table class=\"sortable\" id=\"trend-runs\">' $BLT/t.html"
+    expect "trend-no-store/$fe" 2 - "$OCULUS" trend --store $BLT/nothing
+    expect "store-html-trend/$fe" 0 - sh -c "\"$OCULUS\" $V2 --store $BLT/store --format html -o $BLT/r.html 2>/dev/null; [ \$? -eq 1 ] && grep -q '<h2 id=\"trend\" class=\"part\">Trend</h2><p class=\"muted\">3 recorded run' $BLT/r.html"
     rm -rf "$BLT"
 
     # Inline suppressions (tests/e2e/suppressions/calc.c): a justified

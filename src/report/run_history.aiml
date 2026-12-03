@@ -38,6 +38,14 @@
       - [absent_findings, i32, 0]
       # findings an oculus-ignore comment takes out (deviations)
       - [suppressed_findings, i32, 0]
+      # the metrics of the run (--loc): files, code and comment lines (SUM),
+      # function definitions, their mean and largest cyclomatic complexity
+      - [files, i32, 0]
+      - [code_lines, i32, 0]
+      - [comment_lines, i32, 0]
+      - [functions, i32, 0]
+      - [mean_complexity, f64, 0.0]
+      - [max_complexity, i32, 0]
       - [by_severity, list<RunCount>]
       - [by_rule, list<RunCount>]
 

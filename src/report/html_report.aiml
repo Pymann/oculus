@@ -76,6 +76,8 @@
       # and, set by render_html, the source spot of each finding
       - [defines, map<string:string>]
       - [spots, list<i32>]
+      # the trend part (src/report/trend_render.aiml) when the run was recorded in a store, else ""
+      - [trend, string, ""]
 
 # A count per key in first-seen order: keys and counts side by side.
 - model:
@@ -178,10 +180,12 @@
     body:
       - return: |
           :root { --bg: #ffffff; --fg: #1d2330; --muted: #5d6675; --line: #dde1e7; --head: #f3f5f8; --accent: #2f5fb3;
-                  --error: #b3261e; --warn: #9a6700; --info: #3b6ea8; --ok: #1a7f37; --mark: #fff3bf; }
+                  --error: #b3261e; --warn: #9a6700; --info: #3b6ea8; --ok: #1a7f37; --mark: #fff3bf;
+                  --s1: #257de0; --s2: #f47230; }
           @media (prefers-color-scheme: dark) {
             :root { --bg: #15181d; --fg: #e4e7ec; --muted: #9aa3b2; --line: #2c323b; --head: #1d2229; --accent: #8fb4ff;
-                    --error: #ff8a80; --warn: #e3b341; --info: #8fb4ff; --ok: #6fdc8c; --mark: #3d3a1f; }
+                    --error: #ff8a80; --warn: #e3b341; --info: #8fb4ff; --ok: #6fdc8c; --mark: #3d3a1f;
+                    --s1: #338ced; --s2: #e76624; }
           }
           * { box-sizing: border-box; }
           body { margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--fg);
@@ -230,6 +234,22 @@
           input, select { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px;
                           background: var(--bg); color: var(--fg); }
           input { flex: 1 1 260px; }
+          .charts { grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); }
+          figure.chart { margin: 0; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 6px; }
+          figure.chart figcaption { font-weight: 600; margin-bottom: 4px; }
+          figure.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+          .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+          .legend .key { display: inline-block; width: 14px; height: 2px; margin: 0 6px 3px 0; vertical-align: middle; }
+          .key.s1 { background: var(--s1); } .key.s2 { background: var(--s2); }
+          svg .grid { stroke: var(--line); stroke-width: 1; }
+          svg .tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+          #trend-runs td:nth-child(-n+2) { white-space: nowrap; }
+          svg .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+          svg .line.s1 { stroke: var(--s1); } svg .line.s2 { stroke: var(--s2); }
+          svg .dot { stroke: var(--bg); stroke-width: 2; }
+          svg .dot.s1 { fill: var(--s1); } svg .dot.s2 { fill: var(--s2); }
+          svg .hit { fill: transparent; }
+          svg .pt:hover .dot { r: 7; }
 
 - def:
     name: html_script
@@ -702,6 +722,7 @@
             - set: [listing, { call: [both.substr, cut, { "-": [both.len, cut] }] }]
       - decl: [links, list<string>]
       - if: { condition: with_findings, then: [{ call: [links.push, "<a href=\"#by-rules\">By rule</a>"] }, { call: [links.push, "<a href=\"#by-files\">By file</a>"] }] }
+      - if: { condition: { gt: [run.trend.len, 0] }, then: [{ call: [links.push, "<a href=\"#trend\">Trend</a>"] }] }
       - if: { condition: { gt: [report.files.len, 0] }, then: [{ call: [links.push, "<a href=\"#metrics\">Metrics</a>"] }, { call: [links.push, "<a href=\"#stats\">Statistics</a>"] }, { call: [links.push, "<a href=\"#complex\">Complex functions</a>"] }, { call: [links.push, "<a href=\"#file-lines\">Lines per file</a>"] }] }
       - if: { condition: with_findings, then: [{ call: [links.push, "<a href=\"#all-findings\">Findings</a>"] }] }
       - if: { condition: { "&&": [with_findings, { gt: [run.baseline.len, 0] }] }, then: [{ call: [links.push, "<a href=\"#fixed\">Fixed</a>"] }] }
@@ -709,6 +730,7 @@
       - decl: [nav_text, string, { call: [links.join, " · "] }]
       - call: [body.push, "<nav class=\"toc\">${nav_text}</nav>\n"]
       - call: [body.push, summary]
+      - call: [body.push, run.trend]
       - if: { condition: { gt: [report.files.len, 0] }, then: [{ call: [body.push, { call: [html_metrics, report] }] }] }
       - call: [body.push, listing]
       - decl: [inner, string, { call: [body.join, ""] }]

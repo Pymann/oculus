@@ -43,6 +43,8 @@
       - [tag, string, ""]
       - [no_record, bool, false]
       - [source_root, string, ""]
+      # `oculus trend --last N`: only the last N runs (0: all)
+      - [last, i32, 0]
       - [version, bool, false]
       - [help, bool, false]
       - [positional, list<string>]

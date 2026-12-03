@@ -1,0 +1,65 @@
+# The trend of a run store: axis ends, labels, measures and the text table.
+
+- import: "src/report/trend_render.aiml"
+
+- def:
+    name: expect_text
+    args: [[what, string], [got, string], [want, string]]
+    return: i32
+    body:
+      - if: { condition: { eq: [got, want] }, then: [{ return: 0 }] }
+      - call: [io.write, io.stderr, "FAIL ${what}: got [${got}] want [${want}]\n"]
+      - return: 1
+
+- def:
+    name: one_point
+    args: [[findings, i32], [complexity, f64]]
+    return: TrendPoint
+    body:
+      - decl: [point, TrendPoint]
+      - set: [point.commit, "0123456789abcdef"]
+      - set: [point.date, "2026-12-03T17:40:12+01:00"]
+      - set: [point.run.findings, findings]
+      - set: [point.run.mean_complexity, complexity]
+      - return: point
+
+- def:
+    name: main
+    args: []
+    return: i32
+    body:
+      - decl: [fails, i32, 0]
+      - set: [fails, { "+": [fails, { call: [expect_text, "ceiling 0", { call: [trend_number, { call: [nice_ceiling, 0.0] }] }, "1"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "ceiling 7", { call: [trend_number, { call: [nice_ceiling, 7.0] }] }, "10"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "ceiling 13", { call: [trend_number, { call: [nice_ceiling, 13.0] }] }, "20"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "ceiling 4321", { call: [trend_number, { call: [nice_ceiling, 4321.0] }] }, "5000"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "ceiling 2.3", { call: [trend_number, { call: [nice_ceiling, 2.3] }] }, "5"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "ceiling 0.4", { call: [trend_number, { call: [nice_ceiling, 0.4] }] }, "0.50"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "number", { call: [trend_number, 2.25] }, "2.25"] }] }]
+      - decl: [points, list<TrendPoint>]
+      - call: [points.push, { call: [one_point, 12, 2.5] }]
+      - call: [points.push, { call: [one_point, 9, 2.0] }]
+      - decl: [first, TrendPoint, { at: [points, 0] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "label", { call: [trend_label, first] }, "2026-12-03 17:40"] }] }]
+      - decl: [found, list<f64>, { call: [trend_values, points, "findings"] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "values", { call: [trend_number, { at: [found, 1] }] }, "9"] }] }]
+      - decl: [mean, list<f64>, { call: [trend_values, points, "mean_complexity"] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "mean", { call: [trend_number, { at: [mean, 0] }] }, "2.50"] }] }]
+      - decl: [csv, string, { call: [render_trend, points, "csv", "store"] }]
+      - decl: [lines, list<string>, { call: [csv.split, "\n"] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "csv row", { at: [lines, 2] }, "2026-12-03 17:40,0123456789,9,0,0,0,0,0,0,2.00,0"] }] }]
+      - decl: [chart, string, { call: [trend_section, points] }]
+      - decl: [figures, list<string>, { call: [regex.find_all, "<figure class=.chart.>", chart] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "charts", "${figures.len}", "4"] }] }]
+      # a store without runs: no points
+      - decl: [scratch, string, { call: [io.mkdtemp, "/tmp/oculus-trend-test-"] }]
+      - decl: [store, ptr<RunStore>, { new: RunStore }]
+      - decl: [problem, list<string>]
+      - decl: [opened, bool, { call: [store.open, "${scratch}/store", problem] }]
+      - if: { condition: { eq: [opened, false] }, then: [{ set: [fails, { "+": [fails, 1] }] }] }
+      - decl: [none, list<TrendPoint>, { call: [read_trend, store, "runs", 0] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "empty store", "${none.len}", "0"] }] }]
+      - free: [store]
+      - call: [io.remove_all, { call: [path.from_string, scratch] }]
+      - if: { condition: { eq: [fails, 0] }, then: [{ call: [io.write, io.stdout, "trend: ok\n"] }] }
+      - return: fails
