@@ -1,6 +1,7 @@
 # Writes the findings as text (one per line), JSON or CSV.
 
 - import: "src/report/finding.aiml"
+- import: "src/report/sarif.aiml"
 
 # The JSON shape of one finding: the rule as "OC-0001", not as a number.
 - model:
@@ -29,6 +30,7 @@
             - decl: [code, i32, { call: [report_format_code, format] }]
             - if: { condition: { eq: [code, 1] }, then: [{ return: { call: [<.render_json, findings] } }] }
             - if: { condition: { eq: [code, 2] }, then: [{ return: { call: [<.render_csv, findings] } }] }
+            - if: { condition: { eq: [code, 3] }, then: [{ return: { call: [render_sarif, findings] } }] }
             - return: { call: [<.render_text, findings] }
 
       - def:

@@ -46,19 +46,20 @@
                       - if:
                           condition: { gt: [unit.info.compile_errors, 0] }
                           then: [{ call: [<.unclean_units.push, "${unit.file_name}: ${unit.info.compile_errors} compile error(s), first: ${unit.info.first_error}"] }]
+                      - if: { condition: opts.loc, then: [{ call: [loc_collect, unit, <.loc_report, <.loc_seen] }] }
                       # A unit Clang could not compile cleanly gets no findings at all: the
                       # rules would see a partial AST (missing includes or defines turn
                       # types into errors), and a broken parse must never produce findings.
                       - if:
-                          condition: { eq: [unit.info.compile_errors, 0] }
+                          condition: { "&&": [{ eq: [unit.info.compile_errors, 0] }, { eq: [opts.loc, false] }] }
                           then:
                             - decl: [metrics, map<string:i32>]
                             - call: [<.line_metric.measure, unit, metrics]
                             - call: [<.check_rules, unit, metrics, opts, found]
                       - call: [<.count_unit]
-                      - if: { condition: { call: [<.wants_project, opts] }, then: [{ call: [<.exports.push, { call: [export_unit, unit] }] }] }
+                      - if: { condition: { "&&": [{ eq: [opts.loc, false] }, { call: [<.wants_project, opts] }] }, then: [{ call: [<.exports.push, { call: [export_unit, unit] }] }] }
                       - set: [idx, { "+": [idx, 1] }]
-                - if: { condition: { call: [<.wants_project, opts] }, then: [{ call: [<.check_project_rules, opts, found] }] }
+                - if: { condition: { "&&": [{ eq: [opts.loc, false] }, { call: [<.wants_project, opts] }] }, then: [{ call: [<.check_project_rules, opts, found] }] }
                 - return: found
 
           # Phase 2 runs when a project rule is selected (all of them, or the one

@@ -1,0 +1,37 @@
+# The rows of the --loc report (src/metrics/loc_report.aiml): lines per file,
+# totals per language, and the size of each function.
+
+# A source file or header of the user's.  Lines as Oculus' lexer classifies them
+# (IrFile.line_classes): code holds the lines with code, a comment on the same
+# line included; comment the lines with only a comment.
+- model:
+    name: LocFile
+    fields:
+      - [path, string, ""]
+      - [language, string, ""]
+      - [blank, i32, 0]
+      - [comment, i32, 0]
+      - [code, i32, 0]
+
+- model:
+    name: LocLanguage
+    fields:
+      - [language, string, ""]
+      - [files, i32, 0]
+      - [blank, i32, 0]
+      - [comment, i32, 0]
+      - [code, i32, 0]
+
+# A function definition of the user's: its physical lines, McCabe's cyclomatic
+# complexity (decisions + 1, OC-0382) and the deepest nesting of control
+# statements (OC-0383).
+- model:
+    name: LocFunction
+    fields:
+      - [path, string, ""]
+      - [language, string, ""]
+      - [line, i32, 0]
+      - [name, string, ""]
+      - [lines, i32, 0]
+      - [complexity, i32, 0]
+      - [nesting, i32, 0]

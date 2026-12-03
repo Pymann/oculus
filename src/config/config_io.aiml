@@ -55,6 +55,9 @@
             - set: [opts.build_dir, cli.build_dir]
             - set: [opts.single_rule, cli.single_rule]
             - set: [opts.keep_going, cli.keep_going]
+            - set: [opts.loc, cli.loc]
+            - set: [opts.output, project.output]
+            - if: { condition: { gt: [cli.output.len, 0] }, then: [{ set: [opts.output, cli.output] }] }
             - set: [opts.library, project.library]
             - set: [opts.macro_use_findings, project.macro_use_findings]
             - if: { condition: cli.no_macro_uses, then: [{ set: [opts.macro_use_findings, false] }] }
@@ -71,7 +74,11 @@
             - if:
                 condition: { lt: [{ call: [report_format_code, opts.format] }, 0] }
                 then:
-                  - call: [problems.push, "unknown format '${opts.format}' (text, json or csv)"]
+                  - call: [problems.push, "unknown format '${opts.format}' (text, json, csv or sarif)"]
+            - if:
+                condition: { "&&": [opts.loc, { eq: [{ call: [report_format_code, opts.format] }, 3] }] }
+                then:
+                  - call: [problems.push, "--loc writes text, json or csv, not sarif"]
             - if:
                 condition: { lt: [{ call: [severity_rank, opts.threshold] }, 0] }
                 then:

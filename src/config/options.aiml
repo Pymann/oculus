@@ -26,6 +26,11 @@
       # each use; --count-macro-uses: the finding at the macro counts the uses
       - [no_macro_uses, bool, false]
       - [count_macro_uses, bool, false]
+      # --loc: lines per file and language, function sizes and their statistics
+      # instead of findings
+      - [loc, bool, false]
+      # -o FILE: the report goes to FILE instead of stdout
+      - [output, string, "", { alias: "o" }]
       - [version, bool, false]
       - [help, bool, false]
       - [positional, list<string>]
@@ -46,6 +51,8 @@
       - [library, bool, false]
       - [exported, list<string>]
       - [programs, list<ProgramSources>]
+      # the report goes to this file instead of stdout ("" stdout)
+      - [output, string, ""]
       # findings in a user macro body at every use of the macro (false: once, at
       # the macro), and the number of uses at the macro's finding
       - [macro_use_findings, bool, true]
@@ -71,3 +78,5 @@
       - [programs, list<ProgramSources>]
       - [macro_use_findings, bool, true]
       - [count_macro_uses, bool, false]
+      - [loc, bool, false]
+      - [output, string, ""]

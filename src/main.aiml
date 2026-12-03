@@ -1,6 +1,6 @@
 # oculus: static analysis for C and C++.
 #
-#   oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv]
+#   oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv|sarif]
 #          [--threshold info|warn|error] [--jobs N] [--single-rule ID]
 #          [-I DIR] [-D NAME[=VALUE]] [--std STD] [--frontend inproc|json]
 #
@@ -17,7 +17,7 @@
     args: []
     return: string
     body:
-      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\n              [-k|--keep-going]   (project rules also when units had compile errors)\n              [--no-macro-uses]   (a violation in a macro body once at the macro, not at each use)\n              [--count-macro-uses]   (the finding at the macro says how often the macro is used)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings, 2 error\n"
+      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv|sarif]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\n              [-k|--keep-going]   (project rules also when units had compile errors)\n              [--no-macro-uses]   (a violation in a macro body once at the macro, not at each use)\n              [--count-macro-uses]   (the finding at the macro says how often the macro is used)\n              [--loc]   (lines per file and language, function sizes and their statistics, no findings)\n              [-o|--output FILE]   (the report to FILE instead of stdout)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings, 2 error\n"
 
 # The translation units of this scan: the compilation database, else the paths.
 - def:
@@ -40,6 +40,22 @@
             - call: [units.push, { call: [command_for_path, { at: [opts.paths, idx] }, opts.fallback] }]
             - set: [idx, { "+": [idx, 1] }]
       - return: units
+
+# The report to stdout, or to the file of -o / "output".
+- def:
+    name: emit_report
+    args: [[text, string], [target, string]]
+    return: bool
+    body:
+      - if:
+          condition: { eq: [target.len, 0] }
+          then:
+            - call: [io.write, io.stdout, text]
+            - return: true
+      - decl: [where, path, { call: [path.from_string, target] }]
+      - if: { condition: { eq: [{ call: [io.write_file, where, text] }, 0] }, then: [{ return: true }] }
+      - call: [io.write, io.stderr, "oculus: cannot write ${target}\n"]
+      - return: false
 
 - def:
     name: main
@@ -75,8 +91,15 @@
             - call: [io.write, io.stderr, "oculus: ${why}\n"]
             - return: 2
       - decl: [scanned, list<Finding>, { call: [runtime.scanner.scan_units, units, opts] }]
+      - if:
+          condition: opts.loc
+          then:
+            - call: [loc_totals, runtime.scanner.loc_report]
+            - call: [loc_statistics, runtime.scanner.loc_report]
+            - if: { condition: { eq: [{ call: [emit_report, { call: [render_loc, runtime.scanner.loc_report, opts.format] }, opts.output] }, false] }, then: [{ return: 2 }] }
+            - return: 0
       - decl: [found, list<Finding>, { call: [fold_macro_uses, scanned, opts.macro_use_findings, opts.count_macro_uses] }]
-      - call: [io.write, io.stdout, { call: [runtime.reporter.render, found, opts.format] }]
+      - if: { condition: { eq: [{ call: [emit_report, { call: [runtime.reporter.render, found, opts.format] }, opts.output] }, false] }, then: [{ return: 2 }] }
       - if:
           condition: { gt: [runtime.scanner.dropped_flags.len, 0] }
           then:

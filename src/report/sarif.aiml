@@ -1,0 +1,75 @@
+# SARIF 2.1.0 (OASIS Static Analysis Results Interchange Format), one run of the
+# tool "Oculus": the rules that have findings, and one result per finding.
+# Written by hand: "$schema" is no field name a model can have.
+
+- import: "src/report/finding.aiml"
+
+# A JSON string literal.
+- def:
+    name: json_text
+    args: [[raw, string]]
+    return: string
+    body:
+      - decl: [out, string, { call: [raw.replace, "\\", "\\\\"] }]
+      - set: [out, { call: [out.replace, "\"", "\\\""] }]
+      - set: [out, { call: [out.replace, "\n", "\\n"] }]
+      - set: [out, { call: [out.replace, "\r", "\\r"] }]
+      - set: [out, { call: [out.replace, "\t", "\\t"] }]
+      - return: "\"${out}\""
+
+# info -> note, warn -> warning, error -> error.
+- def:
+    name: sarif_level
+    args: [[severity, string]]
+    return: string
+    body:
+      - decl: [levels, map<string:string>, { info: "note", warn: "warning", error: "error" }]
+      - return: { call: [levels.get, severity, "warning"] }
+
+# A file as a URI: an absolute path as file://, a relative one as it is.
+- def:
+    name: sarif_uri
+    args: [[file_name, string]]
+    return: string
+    body:
+      - decl: [out, string, { call: [file_name.replace, "%", "%25"] }]
+      - set: [out, { call: [out.replace, " ", "%20"] }]
+      - if: { condition: { eq: [{ call: [regex.search, "^/", out] }, 0] }, then: [{ return: "file://${out}" }] }
+      - return: out
+
+- def:
+    name: render_sarif
+    args: [[findings, list<Finding>]]
+    return: string
+    body:
+      - decl: [rules, list<string>]
+      - decl: [known, map<string:i32>]
+      - decl: [results, list<string>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, findings.len] }
+          body:
+            - decl: [hit, Finding, { at: [findings, idx] }]
+            - decl: [rid, string, { call: [format_rule_id, hit.rule_id] }]
+            - if:
+                condition: { eq: [{ call: [known.has, rid] }, 0] }
+                then:
+                  - call: [known.set, rid, rules.len]
+                  - call: [rules.push, "        { \"id\": \"${rid}\" }"]
+            - decl: [slot, i32, { call: [known.get, rid, 0] }]
+            - decl: [message, string, { call: [json_text, hit.message] }]
+            - decl: [uri, string, { call: [json_text, { call: [sarif_uri, hit.file_name] }] }]
+            - decl: [level, string, { call: [sarif_level, hit.severity] }]
+            - decl: [column, i32, hit.column]
+            - if: { condition: { lt: [column, 1] }, then: [{ set: [column, 1] }] }
+            - decl: [line, i32, hit.line]
+            - if: { condition: { lt: [line, 1] }, then: [{ set: [line, 1] }] }
+            - call: [results.push, "      { \"ruleId\": \"${rid}\", \"ruleIndex\": ${slot}, \"level\": \"${level}\", \"message\": { \"text\": ${message} }, \"locations\": [ { \"physicalLocation\": { \"artifactLocation\": { \"uri\": ${uri} }, \"region\": { \"startLine\": ${line}, \"startColumn\": ${column} } } } ] }"]
+            - set: [idx, { "+": [idx, 1] }]
+      - decl: [rule_text, string, { call: [rules.join, ",\n"] }]
+      - decl: [result_text, string, { call: [results.join, ",\n"] }]
+      - decl: [out, list<string>]
+      - call: [out.push, "{\n  \"$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\",\n  \"version\": \"2.1.0\",\n  \"runs\": [ {\n"]
+      - call: [out.push, "    \"tool\": { \"driver\": { \"name\": \"Oculus\", \"version\": \"0.0.1\", \"rules\": [\n${rule_text}\n    ] } },\n"]
+      - call: [out.push, "    \"results\": [\n${result_text}\n    ]\n  } ]\n}\n"]
+      - return: { call: [out.join, ""] }

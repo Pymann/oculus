@@ -62,7 +62,7 @@ flowchart TD
     pool["Thread pool on the IR<br/>expensive analyses, metrics"]
     out{{"per TU: findings + facts"}}
     merge["Phase 2: cross-TU merge<br/>facts to findings"]
-    rep["Reporter<br/>text / json / csv"]
+    rep["Reporter<br/>text / json / csv / sarif"]
     exit(["Exit 0 clean, 1 findings, 2 error"])
     cli --> opts
     cfg -.-> opts
@@ -99,7 +99,10 @@ flowchart TD
    (e.g. one definition per external object).
 7. **Report.** Text format, one finding per line:
    `file:line:col: RULE-ID: message`. JSON and CSV carry the same fields plus
-   severity.
+   severity; SARIF 2.1.0 (`--format sarif`, `src/report/sarif.aiml`) has one run
+   with the rules that have findings and one result per finding (info -> note,
+   warn -> warning, error -> error). The report goes to stdout or, with
+   `-o FILE` (`output` in oculus.json), to a file. An HTML report is planned.
 
 ## 4. Rules and metrics
 
@@ -157,11 +160,23 @@ flowchart TD
 ```
 oculus [-p BUILD_DIR] [PATHS ...]
     --config FILE        default: oculus.json in the project root
-    --format text|json|csv
+    --format text|json|csv|sarif
     --threshold info|warn|error
     --jobs N             upper limit, see section 3
     --single-rule ID
+    -o, --output FILE    the report to FILE instead of stdout
+    --loc                line counts and function sizes instead of findings
 ```
+
+`--loc` (`src/metrics/loc_report.aiml`) runs only the frontend, no rules. For
+every user source file and header of the database (each header once): language
+(`C`, `C++` by the unit, `C/C++ Header`), blank, comment and code lines from
+Oculus' own lexer classes (a line with code and a comment is code). For every
+function definition: physical lines, cyclomatic complexity and nesting depth as
+OC-0382 and OC-0383 count them. Totals per language and `SUM`, and per language
+the statistics (count, mean, min, max, median, population standard deviation) of
+blank, comment and code lines per file and of lines, complexity and nesting per
+function. Text, JSON or CSV; files outside the database are not counted.
 
 - One configuration format: JSON (`oculus.json`). No YAML.
 - Precedence: CLI over file over default.

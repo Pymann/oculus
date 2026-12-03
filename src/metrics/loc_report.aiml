@@ -1,0 +1,429 @@
+# --loc: the lines of every user source file and header (blank, comment, code),
+# totals per language, and per function its lines, cyclomatic complexity and
+# nesting depth.  Our own counting from Clang's lexer (no cloc); a header that
+# several units include counts once.
+
+- import: "src/ir/ir.aiml"
+- import: "src/metrics/loc_model.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/file_lines.aiml"
+- import: "src/rules/function_size.aiml"
+- import: "src/rules/function_paths.aiml"
+
+# Statistics of one measure over the files or functions of one language (or SUM):
+# blank, comment and code lines per file; lines, complexity and nesting per
+# function.  The deviation is the population standard deviation.
+- model:
+    name: LocStats
+    fields:
+      - [measure, string, ""]
+      - [language, string, ""]
+      - [count, i32, 0]
+      - [mean, f64, 0.0]
+      - [minimum, i32, 0]
+      - [maximum, i32, 0]
+      - [median, f64, 0.0]
+      - [deviation, f64, 0.0]
+
+- model:
+    name: LocReport
+    fields:
+      - [languages, list<LocLanguage>]
+      - [statistics, list<LocStats>]
+      - [files, list<LocFile>]
+      - [functions, list<LocFunction>]
+
+# The language a file is counted under: a header "C/C++ Header" (as it may be
+# included from both), a source file the language of its unit.
+- def:
+    name: loc_language
+    args: [[unit, IrUnit], [file, ref<IrFile>]]
+    return: string
+    body:
+      - if: { condition: { eq: [{ call: [regex.search, "^header$", file.kind] }, 0] }, then: [{ return: "C/C++ Header" }] }
+      - decl: [lang, string, unit.info.language]
+      - if: { condition: { eq: [lang.len, 0] }, then: [{ set: [lang, unit.language] }] }
+      - if: { condition: { eq: [{ call: [regex.search, "^c\\+\\+$", lang] }, 0] }, then: [{ return: "C++" }] }
+      - return: "C"
+
+# Adds the files and functions of one unit that are not in the report yet
+# (`seen`: path, or path:line of a function).
+- def:
+    name: loc_collect
+    args: [[unit, IrUnit], [report, ref<LocReport>], [seen, map<string:i32>]]
+    return: void
+    body:
+      - decl: [info, RuleInformation, unit.info]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, info.files.len] }
+          body:
+            - decl: [file, ref<IrFile>, { at: [info.files, fix] }]
+            - if:
+                condition: { call: [measured_file, file] }
+                then:
+                  - decl: [path, string, { call: [finding_file, unit, fix] }]
+                  - if:
+                      condition: { eq: [{ call: [seen.has, path] }, 0] }
+                      then:
+                        - call: [seen.set, path, 1]
+                        - decl: [row, LocFile]
+                        - set: [row.path, path]
+                        - set: [row.language, { call: [loc_language, unit, file] }]
+                        - set: [row.blank, { call: [class_lines, file.line_classes, "b", "b"] }]
+                        - set: [row.comment, { call: [class_lines, file.line_classes, "c", "c"] }]
+                        - set: [row.code, { call: [class_lines, file.line_classes, "x", "m"] }]
+                        - call: [report.files.push, row]
+            - set: [fix, { "+": [fix, 1] }]
+      # decisions and nesting per function
+      - decl: [decisions, map<string:i32>]
+      - decl: [deepest, map<string:i32>]
+      - decl: [nix, i32, 0]
+      - while:
+          condition: { lt: [nix, info.nodes.len] }
+          body:
+            - decl: [node, ref<IrNode>, { at: [info.nodes, nix] }]
+            - if:
+                condition: { call: [decision_node, node] }
+                then:
+                  - decl: [owner, string, { call: [decision_owner, info, node] }]
+                  - call: [decisions.set, owner, { "+": [{ call: [decisions.get, owner, 0] }, 1] }]
+            - if:
+                condition: { "&&": [{ call: [nesting_node, node] }, { eq: [{ call: [else_if_link, info, node] }, false] }] }
+                then:
+                  - decl: [depth, i32, { call: [nesting_depth, info, nix] }]
+                  - decl: [key, string, "F${node.function_uid}"]
+                  - if: { condition: { gt: [depth, { call: [deepest.get, key, 0] }] }, then: [{ call: [deepest.set, key, depth] }] }
+            - set: [nix, { "+": [nix, 1] }]
+      - decl: [dix, i32, 0]
+      - while:
+          condition: { lt: [dix, info.decls.len] }
+          body:
+            - decl: [rec, ref<IrDecl>, { at: [info.decls, dix] }]
+            - if:
+                condition: { call: [measured_function, rec] }
+                then:
+                  - decl: [path, string, { call: [finding_file, unit, rec.def_begin.file_uid] }]
+                  - decl: [where, string, "${path}:${rec.def_begin.line}"]
+                  - if:
+                      condition: { eq: [{ call: [seen.has, where] }, 0] }
+                      then:
+                        - call: [seen.set, where, 1]
+                        - decl: [one, LocFunction]
+                        - set: [one.path, path]
+                        - decl: [home, ref<IrFile>, { at: [info.files, rec.def_begin.file_uid] }]
+                        - set: [one.language, { call: [loc_language, unit, home] }]
+                        - set: [one.line, rec.def_begin.line]
+                        - set: [one.name, rec.name]
+                        - set: [one.lines, { call: [function_lines, rec] }]
+                        - set: [one.complexity, { "+": [{ call: [decisions.get, "F${dix}", 0] }, 1] }]
+                        - set: [one.nesting, { call: [deepest.get, "F${dix}", 0] }]
+                        - call: [report.functions.push, one]
+            - set: [dix, { "+": [dix, 1] }]
+
+# The totals per language, in the order the languages first appear, and SUM.
+- def:
+    name: loc_totals
+    args: [[report, ref<LocReport>]]
+    return: void
+    body:
+      - decl: [slot, map<string:i32>]
+      - decl: [sum, LocLanguage]
+      - set: [sum.language, "SUM"]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, report.files.len] }
+          body:
+            - decl: [row, ref<LocFile>, { at: [report.files, fix] }]
+            - if:
+                condition: { eq: [{ call: [slot.has, row.language] }, 0] }
+                then:
+                  - call: [slot.set, row.language, report.languages.len]
+                  - decl: [fresh, LocLanguage]
+                  - set: [fresh.language, row.language]
+                  - call: [report.languages.push, fresh]
+            - decl: [total, ref<LocLanguage>, { at: [report.languages, { call: [slot.get, row.language, 0] }] }]
+            - set: [total.files, { "+": [total.files, 1] }]
+            - set: [total.blank, { "+": [total.blank, row.blank] }]
+            - set: [total.comment, { "+": [total.comment, row.comment] }]
+            - set: [total.code, { "+": [total.code, row.code] }]
+            - set: [sum.files, { "+": [sum.files, 1] }]
+            - set: [sum.blank, { "+": [sum.blank, row.blank] }]
+            - set: [sum.comment, { "+": [sum.comment, row.comment] }]
+            - set: [sum.code, { "+": [sum.code, row.code] }]
+            - set: [fix, { "+": [fix, 1] }]
+      - call: [report.languages.push, sum]
+
+# The statistics of `values` (sorted here).
+- def:
+    name: loc_stats
+    args: [[measure, string], [language, string], [values, list<i32>]]
+    return: LocStats
+    body:
+      - decl: [out, LocStats]
+      - set: [out.measure, measure]
+      - set: [out.language, language]
+      - set: [out.count, values.len]
+      - if: { condition: { eq: [values.len, 0] }, then: [{ return: out }] }
+      - call: [values.sort]
+      - set: [out.minimum, { at: [values, 0] }]
+      - set: [out.maximum, { at: [values, { "-": [values.len, 1] }] }]
+      - decl: [total, f64, 0.0]
+      - decl: [vix, i32, 0]
+      - while:
+          condition: { lt: [vix, values.len] }
+          body:
+            - set: [total, { "+": [total, { cast: [{ at: [values, vix] }, f64] }] }]
+            - set: [vix, { "+": [vix, 1] }]
+      - decl: [count, f64, { cast: [values.len, f64] }]
+      - set: [out.mean, { "/": [total, count] }]
+      - decl: [half, i32, { "/": [values.len, 2] }]
+      - set: [out.median, { cast: [{ at: [values, half] }, f64] }]
+      - if:
+          condition: { eq: [{ "%": [values.len, 2] }, 0] }
+          then:
+            - decl: [lower, f64, { cast: [{ at: [values, { "-": [half, 1] }] }, f64] }]
+            - set: [out.median, { "/": [{ "+": [lower, out.median] }, 2.0] }]
+      - decl: [spread, f64, 0.0]
+      - set: [vix, 0]
+      - while:
+          condition: { lt: [vix, values.len] }
+          body:
+            - decl: [gap, f64, { "-": [{ cast: [{ at: [values, vix] }, f64] }, out.mean] }]
+            - set: [spread, { "+": [spread, { "*": [gap, gap] }] }]
+            - set: [vix, { "+": [vix, 1] }]
+      - set: [out.deviation, { call: [math.sqrt, { "/": [spread, count] }] }]
+      - return: out
+
+# One measure of the files (0 blank, 1 comment, 2 code) of `language` ("SUM": all).
+- def:
+    name: file_values
+    args: [[report, ref<LocReport>], [language, string], [which, i32]]
+    return: list<i32>
+    body:
+      - decl: [out, list<i32>]
+      - decl: [all, bool, { eq: [{ call: [regex.search, "^SUM$", language] }, 0] }]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, report.files.len] }
+          body:
+            - decl: [row, ref<LocFile>, { at: [report.files, fix] }]
+            - if:
+                condition: { "||": [all, { eq: [{ call: [regex.search, "^${language}$", row.language] }, 0] }] }
+                then:
+                  - decl: [value, i32, row.code]
+                  - if: { condition: { eq: [which, 0] }, then: [{ set: [value, row.blank] }] }
+                  - if: { condition: { eq: [which, 1] }, then: [{ set: [value, row.comment] }] }
+                  - call: [out.push, value]
+            - set: [fix, { "+": [fix, 1] }]
+      - return: out
+
+# One measure of the functions (0 lines, 1 complexity, 2 nesting) of `language`.
+- def:
+    name: function_values
+    args: [[report, ref<LocReport>], [language, string], [which, i32]]
+    return: list<i32>
+    body:
+      - decl: [out, list<i32>]
+      - decl: [all, bool, { eq: [{ call: [regex.search, "^SUM$", language] }, 0] }]
+      - decl: [gix, i32, 0]
+      - while:
+          condition: { lt: [gix, report.functions.len] }
+          body:
+            - decl: [one, ref<LocFunction>, { at: [report.functions, gix] }]
+            - if:
+                condition: { "||": [all, { eq: [{ call: [regex.search, "^${language}$", one.language] }, 0] }] }
+                then:
+                  - decl: [value, i32, one.nesting]
+                  - if: { condition: { eq: [which, 0] }, then: [{ set: [value, one.lines] }] }
+                  - if: { condition: { eq: [which, 1] }, then: [{ set: [value, one.complexity] }] }
+                  - call: [out.push, value]
+            - set: [gix, { "+": [gix, 1] }]
+      - return: out
+
+# The statistics of every measure for each language and SUM.
+- def:
+    name: loc_statistics
+    args: [[report, ref<LocReport>]]
+    return: void
+    body:
+      - decl: [file_names, list<string>, ["blank lines per file", "comment lines per file", "code lines per file"]]
+      - decl: [function_names, list<string>, ["lines per function", "complexity per function", "nesting per function"]]
+      - decl: [lix, i32, 0]
+      - while:
+          condition: { lt: [lix, report.languages.len] }
+          body:
+            - decl: [total, ref<LocLanguage>, { at: [report.languages, lix] }]
+            - decl: [which, i32, 0]
+            - while:
+                condition: { lt: [which, 3] }
+                body:
+                  - call: [report.statistics.push, { call: [loc_stats, { at: [file_names, which] }, total.language, { call: [file_values, report, total.language, which] }] }]
+                  - set: [which, { "+": [which, 1] }]
+            - set: [which, 0]
+            - while:
+                condition: { lt: [which, 3] }
+                body:
+                  - decl: [values, list<i32>, { call: [function_values, report, total.language, which] }]
+                  - if: { condition: { gt: [values.len, 0] }, then: [{ call: [report.statistics.push, { call: [loc_stats, { at: [function_names, which] }, total.language, values] }] }] }
+                  - set: [which, { "+": [which, 1] }]
+            - set: [lix, { "+": [lix, 1] }]
+
+# `value` with two decimals.
+- def:
+    name: loc_fixed
+    args: [[value, f64]]
+    return: string
+    body:
+      - decl: [hundredths, i32, { cast: [{ call: [math.round, { "*": [value, 100.0] }] }, i32] }]
+      - decl: [whole, i32, { "/": [hundredths, 100] }]
+      - decl: [part, i32, { "%": [hundredths, 100] }]
+      - if: { condition: { lt: [part, 10] }, then: [{ return: "${whole}.0${part}" }] }
+      - return: "${whole}.${part}"
+
+# `text` right-aligned in `width` characters.
+- def:
+    name: loc_right
+    args: [[text, string], [width, i32]]
+    return: string
+    body:
+      - decl: [out, string, text]
+      - while:
+          condition: { lt: [out.len, width] }
+          body:
+            - set: [out, " ${out}"]
+      - return: out
+
+- def:
+    name: loc_left
+    args: [[text, string], [width, i32]]
+    return: string
+    body:
+      - decl: [out, string, text]
+      - while:
+          condition: { lt: [out.len, width] }
+          body:
+            - set: [out, "${out} "]
+      - return: out
+
+- def:
+    name: loc_text
+    args: [[report, LocReport]]
+    return: string
+    body:
+      - decl: [out, list<string>]
+      - decl: [heads, list<string>, ["language", "files", "blank", "comment", "code"]]
+      - call: [out.push, { call: [loc_row, heads] }]
+      - decl: [lix, i32, 0]
+      - while:
+          condition: { lt: [lix, report.languages.len] }
+          body:
+            - decl: [one, LocLanguage, { at: [report.languages, lix] }]
+            - decl: [cells, list<string>, [one.language, "${one.files}", "${one.blank}", "${one.comment}", "${one.code}"]]
+            - call: [out.push, { call: [loc_row, cells] }]
+            - set: [lix, { "+": [lix, 1] }]
+      - call: [out.push, "\nstatistics: measure, language: count mean min max median deviation\n"]
+      - decl: [six, i32, 0]
+      - while:
+          condition: { lt: [six, report.statistics.len] }
+          body:
+            - decl: [stat, LocStats, { at: [report.statistics, six] }]
+            - decl: [mean, string, { call: [loc_fixed, stat.mean] }]
+            - decl: [median, string, { call: [loc_fixed, stat.median] }]
+            - decl: [deviation, string, { call: [loc_fixed, stat.deviation] }]
+            - call: [out.push, "${stat.measure}, ${stat.language}: ${stat.count} ${mean} ${stat.minimum} ${stat.maximum} ${median} ${deviation}\n"]
+            - set: [six, { "+": [six, 1] }]
+      - call: [out.push, "\nfile: language blank comment code\n"]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, report.files.len] }
+          body:
+            - decl: [row, LocFile, { at: [report.files, fix] }]
+            - call: [out.push, "${row.path}: ${row.language} ${row.blank} ${row.comment} ${row.code}\n"]
+            - set: [fix, { "+": [fix, 1] }]
+      - call: [out.push, "\nfunction: file:line name lines complexity nesting\n"]
+      - decl: [gix, i32, 0]
+      - while:
+          condition: { lt: [gix, report.functions.len] }
+          body:
+            - decl: [one, LocFunction, { at: [report.functions, gix] }]
+            - call: [out.push, "${one.path}:${one.line}: ${one.name} ${one.lines} ${one.complexity} ${one.nesting}\n"]
+            - set: [gix, { "+": [gix, 1] }]
+      - return: { call: [out.join, ""] }
+
+# The summary row: the language left in 16 characters, the numbers right in 10.
+- def:
+    name: loc_row
+    args: [[cells, list<string>]]
+    return: string
+    body:
+      - decl: [out, string, { call: [loc_left, { at: [cells, 0] }, 16] }]
+      - decl: [cix, i32, 1]
+      - while:
+          condition: { lt: [cix, cells.len] }
+          body:
+            - set: [out, "${out}${{ call: [loc_right, { at: [cells, cix] }, 10] }}"]
+            - set: [cix, { "+": [cix, 1] }]
+      - return: "${out}\n"
+
+# JSON: the report as it is; CSV: one row per language, statistic, file and function.
+- def:
+    name: loc_csv
+    args: [[report, LocReport]]
+    return: string
+    body:
+      - decl: [out, list<string>]
+      - call: [out.push, "kind,name,language,path,line,files,blank,comment,code,lines,complexity,nesting,count,mean,min,max,median,deviation\n"]
+      - decl: [lix, i32, 0]
+      - while:
+          condition: { lt: [lix, report.languages.len] }
+          body:
+            - decl: [one, LocLanguage, { at: [report.languages, lix] }]
+            - call: [out.push, "language,,\"${one.language}\",,,${one.files},${one.blank},${one.comment},${one.code},,,,,,,,,\n"]
+            - set: [lix, { "+": [lix, 1] }]
+      - decl: [six, i32, 0]
+      - while:
+          condition: { lt: [six, report.statistics.len] }
+          body:
+            - decl: [stat, LocStats, { at: [report.statistics, six] }]
+            - decl: [mean, string, { call: [loc_fixed, stat.mean] }]
+            - decl: [median, string, { call: [loc_fixed, stat.median] }]
+            - decl: [deviation, string, { call: [loc_fixed, stat.deviation] }]
+            - call: [out.push, "statistic,\"${stat.measure}\",\"${stat.language}\",,,,,,,,,,${stat.count},${mean},${stat.minimum},${stat.maximum},${median},${deviation}\n"]
+            - set: [six, { "+": [six, 1] }]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, report.files.len] }
+          body:
+            - decl: [row, LocFile, { at: [report.files, fix] }]
+            - decl: [quoted, string, { call: [row.path.replace, "\"", "\"\""] }]
+            - call: [out.push, "file,,\"${row.language}\",\"${quoted}\",,,${row.blank},${row.comment},${row.code},,,,,,,,,\n"]
+            - set: [fix, { "+": [fix, 1] }]
+      - decl: [gix, i32, 0]
+      - while:
+          condition: { lt: [gix, report.functions.len] }
+          body:
+            - decl: [one, LocFunction, { at: [report.functions, gix] }]
+            - decl: [quoted, string, { call: [one.path.replace, "\"", "\"\""] }]
+            - decl: [named, string, { call: [one.name.replace, "\"", "\"\""] }]
+            - call: [out.push, "function,\"${named}\",\"${one.language}\",\"${quoted}\",${one.line},,,,,${one.lines},${one.complexity},${one.nesting},,,,,,\n"]
+            - set: [gix, { "+": [gix, 1] }]
+      - return: { call: [out.join, ""] }
+
+- def:
+    name: render_loc
+    args: [[report, LocReport], [format, string]]
+    return: string
+    body:
+      - decl: [code, i32, { call: [report_format_code, format] }]
+      - if:
+          condition: { eq: [code, 1] }
+          then:
+            - decl: [style, JsonStyle]
+            - set: [style.bare, 1]
+            - set: [style.pretty, 1]
+            - decl: [text, string, { call: [sys.serialize, report, style] }]
+            - return: "${text}\n"
+      - if: { condition: { eq: [code, 2] }, then: [{ return: { call: [loc_csv, report] } }] }
+      - return: { call: [loc_text, report] }
