@@ -13,11 +13,18 @@
       - [rule, string, ""]
       - [severity, string, ""]
       - [message, string, ""]
+      # the enclosing function, the fingerprint (src/report/fingerprint.aiml) and,
+      # against a baseline, "new", "unchanged" or "absent"
+      - [function_name, string, ""]
+      - [fingerprint, string, ""]
+      - [baseline_state, string, ""]
 
+# `fixed`: the findings of the baseline that are gone (baseline_state "absent").
 - model:
     name: JsonReport
     fields:
       - [findings, list<JsonFinding>]
+      - [fixed, list<JsonFinding>]
 
 - class:
     name: Reporter
@@ -27,11 +34,24 @@
           args: [[findings, list<Finding>], [format, string]]
           return: string
           body:
+            - decl: [none, list<Finding>]
+            - return: { call: [<.render_compared, findings, none, format] }
+
+      # Against a baseline (src/report/baseline.aiml): `findings` carry their
+      # baseline_state, `fixed` are the findings of the baseline that are gone.
+      # Text and CSV list only the new findings then; JSON and SARIF all of them
+      # with their state, and the fixed ones.
+      - def:
+          name: render_compared
+          args: [[findings, list<Finding>], [fixed, list<Finding>], [format, string]]
+          return: string
+          body:
             - decl: [code, i32, { call: [report_format_code, format] }]
-            - if: { condition: { eq: [code, 1] }, then: [{ return: { call: [<.render_json, findings] } }] }
-            - if: { condition: { eq: [code, 2] }, then: [{ return: { call: [<.render_csv, findings] } }] }
-            - if: { condition: { eq: [code, 3] }, then: [{ return: { call: [render_sarif, findings] } }] }
-            - return: { call: [<.render_text, findings] }
+            - if: { condition: { eq: [code, 1] }, then: [{ return: { call: [<.render_json, findings, fixed] } }] }
+            - if: { condition: { eq: [code, 3] }, then: [{ return: { call: [render_sarif_compared, findings, fixed] } }] }
+            - decl: [listed, list<Finding>, { call: [new_findings_only, findings] }]
+            - if: { condition: { eq: [code, 2] }, then: [{ return: { call: [<.render_csv, listed] } }] }
+            - return: { call: [<.render_text, listed] }
 
       - def:
           name: render_text
@@ -79,26 +99,55 @@
 
       - def:
           name: render_json
-          args: [[findings, list<Finding>]]
+          args: [[findings, list<Finding>], [fixed, list<Finding>]]
           return: string
           body:
             - decl: [report, JsonReport]
-            - decl: [idx, i32, 0]
-            - while:
-                condition: { lt: [idx, findings.len] }
-                body:
-                  - decl: [hit, Finding, { at: [findings, idx] }]
-                  - decl: [row, JsonFinding]
-                  - set: [row.file, hit.file_name]
-                  - set: [row.line, hit.line]
-                  - set: [row.column, hit.column]
-                  - set: [row.rule, { call: [format_rule_id, hit.rule_id] }]
-                  - set: [row.severity, hit.severity]
-                  - set: [row.message, hit.message]
-                  - call: [report.findings.push, row]
-                  - set: [idx, { "+": [idx, 1] }]
+            - set: [report.findings, { call: [json_findings, findings] }]
+            - set: [report.fixed, { call: [json_findings, fixed] }]
             - decl: [style, JsonStyle]
             - set: [style.bare, 1]
             - set: [style.pretty, 1]
             - decl: [text, string, { call: [sys.serialize, report, style] }]
             - return: "${text}\n"
+
+- def:
+    name: json_findings
+    args: [[findings, list<Finding>]]
+    return: list<JsonFinding>
+    body:
+      - decl: [rows, list<JsonFinding>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, findings.len] }
+          body:
+            - decl: [hit, Finding, { at: [findings, idx] }]
+            - decl: [row, JsonFinding]
+            - set: [row.file, hit.file_name]
+            - set: [row.line, hit.line]
+            - set: [row.column, hit.column]
+            - set: [row.rule, { call: [format_rule_id, hit.rule_id] }]
+            - set: [row.severity, hit.severity]
+            - set: [row.message, hit.message]
+            - set: [row.function_name, hit.function_name]
+            - set: [row.fingerprint, hit.fingerprint]
+            - set: [row.baseline_state, hit.baseline_state]
+            - call: [rows.push, row]
+            - set: [idx, { "+": [idx, 1] }]
+      - return: rows
+
+# Without a baseline all findings, against one only the new ones.
+- def:
+    name: new_findings_only
+    args: [[findings, list<Finding>]]
+    return: list<Finding>
+    body:
+      - decl: [out, list<Finding>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, findings.len] }
+          body:
+            - decl: [hit, Finding, { at: [findings, idx] }]
+            - if: { condition: { eq: [{ call: [regex.match, "unchanged", hit.baseline_state] }, 0] }, then: [{ call: [out.push, hit] }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - return: out

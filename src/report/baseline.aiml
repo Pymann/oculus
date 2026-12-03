@@ -1,0 +1,106 @@
+# A run against a baseline: an earlier JSON report of oculus (`--format json`,
+# `--save-baseline`, or findings.json of a run in the store, src/report/run_store.aiml).
+# Findings are matched by fingerprint (src/report/fingerprint.aiml), each one of
+# the baseline at most once: a finding is "new" when the baseline has no finding
+# with its fingerprint left, "unchanged" otherwise; what is left of the baseline
+# is "absent" (fixed).
+
+- import: "src/report/finding.aiml"
+- import: "src/report/reporter.aiml"
+
+# "OC-0012" -> 12, anything else 0.
+- def:
+    name: parse_rule_id
+    args: [[text, string]]
+    return: i32
+    body:
+      - decl: [parts, list<string>, { call: [regex.find, "^OC-(\\d+)$", text] }]
+      - if: { condition: { lt: [parts.len, 2] }, then: [{ return: 0 }] }
+      - decl: [digits, string, { at: [parts, 1] }]
+      - return: { call: [digits.parse_i32] }
+
+# The findings of a JSON report; `problem` gets why it cannot be read.
+- def:
+    name: read_baseline
+    args: [[text, string], [what, string], [problem, list<string>]]
+    return: list<JsonFinding>
+    body:
+      - decl: [report, JsonReport, { call: [sys.deserialize, text, "JsonReport"] }]
+      - decl: [json_problem, string, { call: [sys.json_error] }]
+      - if:
+          condition: { gt: [json_problem.len, 0] }
+          then:
+            - call: [problem.push, "baseline ${what}: ${json_problem}"]
+            - decl: [none, list<JsonFinding>]
+            - return: none
+      - return: report.findings
+
+# Sets baseline_state of every finding and returns the findings of the baseline
+# that are gone, as findings with baseline_state "absent".
+- def:
+    name: compare_with_baseline
+    args: [[findings, list<Finding>], [base, list<JsonFinding>]]
+    return: list<Finding>
+    body:
+      - decl: [left, map<string:i32>]
+      - decl: [bix, i32, 0]
+      - while:
+          condition: { lt: [bix, base.len] }
+          body:
+            - decl: [old, JsonFinding, { at: [base, bix] }]
+            - if: { condition: { gt: [old.fingerprint.len, 0] }, then: [{ call: [left.set, old.fingerprint, { "+": [{ call: [left.get, old.fingerprint, 0] }, 1] }] }] }
+            - set: [bix, { "+": [bix, 1] }]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, findings.len] }
+          body:
+            - decl: [hit, ref<Finding>, { at: [findings, idx] }]
+            - decl: [count, i32, { call: [left.get, hit.fingerprint, 0] }]
+            - if:
+                condition: { "&&": [{ gt: [count, 0] }, { gt: [hit.fingerprint.len, 0] }] }
+                then:
+                  - set: [hit.baseline_state, "unchanged"]
+                  - call: [left.set, hit.fingerprint, { "-": [count, 1] }]
+                else:
+                  - set: [hit.baseline_state, "new"]
+            - set: [idx, { "+": [idx, 1] }]
+      - decl: [fixed, list<Finding>]
+      - set: [bix, 0]
+      - while:
+          condition: { lt: [bix, base.len] }
+          body:
+            - decl: [old, JsonFinding, { at: [base, bix] }]
+            - decl: [count, i32, { call: [left.get, old.fingerprint, 0] }]
+            - if:
+                condition: { gt: [count, 0] }
+                then:
+                  - call: [left.set, old.fingerprint, { "-": [count, 1] }]
+                  - decl: [gone, Finding]
+                  - set: [gone.file_name, old.file]
+                  - set: [gone.line, old.line]
+                  - set: [gone.column, old.column]
+                  - set: [gone.rule_id, { call: [parse_rule_id, old.rule] }]
+                  - set: [gone.severity, old.severity]
+                  - set: [gone.message, old.message]
+                  - set: [gone.function_name, old.function_name]
+                  - set: [gone.fingerprint, old.fingerprint]
+                  - set: [gone.baseline_state, "absent"]
+                  - call: [fixed.push, gone]
+            - set: [bix, { "+": [bix, 1] }]
+      - return: fixed
+
+# How many findings have this baseline_state.
+- def:
+    name: count_state
+    args: [[findings, list<Finding>], [state, string]]
+    return: i32
+    body:
+      - decl: [count, i32, 0]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, findings.len] }
+          body:
+            - decl: [hit, Finding, { at: [findings, idx] }]
+            - if: { condition: { eq: [hit.baseline_state, state] }, then: [{ set: [count, { "+": [count, 1] }] }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - return: count

@@ -1,0 +1,119 @@
+# Which baseline a run is compared with (--baseline FILE or a revision of the
+# store, else the store's tag `baseline`, else the run before), and what a run
+# records about itself in the store (run.json).
+
+- import: "src/report/run_store.aiml"
+- import: "src/report/baseline.aiml"
+
+- model:
+    name: BaselineChoice
+    fields:
+      - [found, bool, false]
+      # what it is, for the reports: a file name or "revision (commit)"
+      - [label, string, ""]
+      - [commit, string, ""]
+      - [findings, list<JsonFinding>]
+
+- model:
+    name: RunCount
+    fields:
+      - [name, string, ""]
+      - [count, i32, 0]
+
+# run.json of a commit in the store.
+- model:
+    name: StoreRun
+    fields:
+      - [oculus_version, string, "0.0.1"]
+      # the analysed sources: their git commit and branch, "" if they are no git checkout
+      - [source_commit, string, ""]
+      - [source_branch, string, ""]
+      # what the run was compared with: a store revision or a file, "" none
+      - [baseline, string, ""]
+      - [baseline_commit, string, ""]
+      - [units, i32, 0]
+      - [elapsed_ms, i64, 0]
+      - [findings, i32, 0]
+      - [new_findings, i32, 0]
+      - [absent_findings, i32, 0]
+      - [by_severity, list<RunCount>]
+      - [by_rule, list<RunCount>]
+
+# The baseline: `wanted` a file, else a revision of the store (store.git_dir ""
+# no store).  Nothing wanted: with a store its tag `baseline`, else the tip of
+# `branch` (the run before).  A wanted baseline that is not there is a problem;
+# a store without runs is not (the first run has nothing to compare with).
+- def:
+    name: choose_baseline
+    args: [[wanted, string], [store, ref<RunStore>], [branch, string], [problem, list<string>]]
+    return: BaselineChoice
+    body:
+      - decl: [choice, BaselineChoice]
+      - if:
+          condition: { gt: [wanted.len, 0] }
+          then:
+            - decl: [where, path, { call: [path.from_string, wanted] }]
+            - if:
+                condition: { call: [io.is_file, where] }
+                then:
+                  - set: [choice.findings, { call: [read_baseline, { call: [io.read_file, where] }, wanted, problem] }]
+                  - set: [choice.found, true]
+                  - set: [choice.label, wanted]
+                  - return: choice
+            - if:
+                condition: { eq: [store.git_dir.len, 0] }
+                then:
+                  - call: [problem.push, "baseline ${wanted}: no such file (a store revision needs --store)"]
+                  - return: choice
+      - decl: [revision, string, wanted]
+      - if:
+          condition: { eq: [revision.len, 0] }
+          then:
+            - if: { condition: { eq: [store.git_dir.len, 0] }, then: [{ return: choice }] }
+            - set: [revision, "refs/heads/${branch}"]
+            - decl: [tagged, string, { call: [store.resolve, "refs/tags/baseline"] }]
+            - if: { condition: { gt: [tagged.len, 0] }, then: [{ set: [revision, "refs/tags/baseline"] }] }
+      - decl: [commit, string, { call: [store.resolve, revision] }]
+      - if:
+          condition: { eq: [commit.len, 0] }
+          then:
+            - if: { condition: { gt: [wanted.len, 0] }, then: [{ call: [problem.push, "baseline ${wanted}: no such file or revision in the store"] }] }
+            - return: choice
+      - decl: [text, string, { call: [store.read_file, commit, "findings.json"] }]
+      - if:
+          condition: { eq: [text.len, 0] }
+          then:
+            - call: [problem.push, "baseline ${revision}: the store commit ${commit} has no findings.json"]
+            - return: choice
+      - set: [choice.findings, { call: [read_baseline, text, revision, problem] }]
+      - set: [choice.found, true]
+      - set: [choice.commit, commit]
+      - decl: [short, string, { call: [commit.substr, 0, 10] }]
+      - decl: [shown, string, { call: [regex.replace, "^refs/(heads|tags)/", revision, ""] }]
+      - set: [choice.label, "${shown} (${short})"]
+      - return: choice
+
+# Counts per name, in first-seen order.
+- def:
+    name: run_counts
+    args: [[names, list<string>]]
+    return: list<RunCount>
+    body:
+      - decl: [rows, list<RunCount>]
+      - decl: [slot, map<string:i32>]
+      - decl: [nix, i32, 0]
+      - while:
+          condition: { lt: [nix, names.len] }
+          body:
+            - decl: [name, string, { at: [names, nix] }]
+            - if:
+                condition: { eq: [{ call: [slot.has, name] }, 0] }
+                then:
+                  - call: [slot.set, name, rows.len]
+                  - decl: [row, RunCount]
+                  - set: [row.name, name]
+                  - call: [rows.push, row]
+            - decl: [one, ref<RunCount>, { at: [rows, { call: [slot.get, name, 0] }] }]
+            - set: [one.count, { "+": [one.count, 1] }]
+            - set: [nix, { "+": [nix, 1] }]
+      - return: rows

@@ -47,7 +47,7 @@
                           condition: { gt: [unit.info.compile_errors, 0] }
                           then: [{ call: [<.unclean_units.push, "${unit.file_name}: ${unit.info.compile_errors} compile error(s), first: ${unit.info.first_error}"] }]
                       # --loc, and the metrics part of the HTML report
-                      - if: { condition: { "||": [opts.loc, { eq: [{ call: [report_format_code, opts.format] }, 4] }] }, then: [{ call: [loc_collect, unit, <.loc_report, <.loc_seen] }] }
+                      - if: { condition: { "||": [{ "||": [opts.loc, opts.fingerprints] }, { eq: [{ call: [report_format_code, opts.format] }, 4] }] }, then: [{ call: [loc_collect, unit, <.loc_report, <.loc_seen] }] }
                       # A unit Clang could not compile cleanly gets no findings at all: the
                       # rules would see a partial AST (missing includes or defines turn
                       # types into errors), and a broken parse must never produce findings.

@@ -63,6 +63,18 @@
             - if: { condition: cli.no_macro_uses, then: [{ set: [opts.macro_use_findings, false] }] }
             - set: [opts.count_macro_uses, { "||": [project.count_macro_uses, cli.count_macro_uses] }]
             - set: [opts.exported, project.exported]
+            - set: [opts.store, project.store]
+            - if: { condition: { gt: [cli.store.len, 0] }, then: [{ set: [opts.store, cli.store] }] }
+            - set: [opts.store_branch, project.store_branch]
+            - if: { condition: { gt: [cli.store_branch.len, 0] }, then: [{ set: [opts.store_branch, cli.store_branch] }] }
+            - set: [opts.baseline, project.baseline]
+            - if: { condition: { gt: [cli.baseline.len, 0] }, then: [{ set: [opts.baseline, cli.baseline] }] }
+            - set: [opts.source_root, project.source_root]
+            - if: { condition: { gt: [cli.source_root.len, 0] }, then: [{ set: [opts.source_root, cli.source_root] }] }
+            - set: [opts.save_baseline, cli.save_baseline]
+            - set: [opts.tag, cli.tag]
+            - set: [opts.no_record, cli.no_record]
+            - call: [<.check_history, opts, problems]
             - set: [opts.paths, cli.positional]
             - set: [opts.fallback, project.fallback]
             - decl: [cli_dirs, list<string>, cli.include_dirs]
@@ -88,3 +100,28 @@
                   - call: [problems.push, "nothing to scan: give -p BUILD_DIR or source paths"]
             - set: [opts.problem, { call: [problems.join, "\n"] }]
             - return: opts
+
+      # The baseline and store options; sets `fingerprints`.
+      - def:
+          name: check_history
+          args: [[opts, ref<ScanOptions>], [problems, list<string>]]
+          return: void
+          body:
+            - decl: [code, i32, { call: [report_format_code, opts.format] }]
+            - decl: [history, bool, { "||": [{ gt: [opts.store.len, 0] }, { gt: [opts.baseline.len, 0] }] }]
+            - set: [history, { "||": [history, { gt: [opts.save_baseline.len, 0] }] }]
+            - set: [opts.fingerprints, { "||": [history, { "&&": [{ gte: [code, 1] }, { neq: [code, 2] }] }] }]
+            - if:
+                condition: { "&&": [opts.loc, history] }
+                then: [{ call: [problems.push, "--loc writes metrics only; --baseline, --save-baseline and --store need a scan for findings"] }]
+            - decl: [plain, string, "[A-Za-z0-9_][A-Za-z0-9._/-]*"]
+            - if:
+                condition: { eq: [{ call: [regex.match, plain, opts.store_branch] }, 0] }
+                then: [{ call: [problems.push, "bad store branch name '${opts.store_branch}'"] }]
+            - if:
+                condition: { "&&": [{ gt: [opts.tag.len, 0] }, { eq: [{ call: [regex.match, plain, opts.tag] }, 0] }] }
+                then: [{ call: [problems.push, "bad tag name '${opts.tag}'"] }]
+            - decl: [store_only, bool, { "||": [{ gt: [opts.tag.len, 0] }, opts.no_record] }]
+            - if:
+                condition: { "&&": [store_only, { eq: [opts.store.len, 0] }] }
+                then: [{ call: [problems.push, "--tag and --no-record need a run store (--store DIR)"] }]

@@ -13,13 +13,15 @@
 - import: "src/report/html_report.aiml"
 - import: "src/runtime.aiml"
 - import: "src/scan/program_split.aiml"
+- import: "src/report/fingerprint.aiml"
+- import: "src/report/history.aiml"
 
 - def:
     name: usage_text
     args: []
     return: string
     body:
-      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv|sarif|html]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\n              [-k|--keep-going]   (project rules also when units had compile errors)\n              [--no-macro-uses]   (a violation in a macro body once at the macro, not at each use)\n              [--count-macro-uses]   (the finding at the macro says how often the macro is used)\n              [--loc]   (lines per file and language, function sizes and their statistics, no findings)\n              [-o|--output FILE]   (the report to FILE instead of stdout)\n       oculus split-db -p BUILD_DIR -o OUT_DIR   (one compilation database per program of a CMake/Ninja build)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings, 2 error\n"
+      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv|sarif|html]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\n              [-k|--keep-going]   (project rules also when units had compile errors)\n              [--no-macro-uses]   (a violation in a macro body once at the macro, not at each use)\n              [--count-macro-uses]   (the finding at the macro says how often the macro is used)\n              [--loc]   (lines per file and language, function sizes and their statistics, no findings)\n              [-o|--output FILE]   (the report to FILE instead of stdout)\n              [--baseline FILE|REVISION]   (report only new findings: text and csv list them, json, sarif and html mark new, unchanged and fixed)\n              [--save-baseline FILE]   (also write the JSON report with fingerprints, a baseline for later runs)\n              [--store DIR [--store-branch NAME] [--tag NAME] [--no-record]]   (keep the run as a commit of the bare git repository DIR; compared with its tag baseline, else the run before)\n              [--source-root DIR]   (fingerprint paths relative to DIR, default .)\n       oculus split-db -p BUILD_DIR -o OUT_DIR   (one compilation database per program of a CMake/Ninja build)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings (with a baseline: new findings), 2 error\n"
 
 # The translation units of this scan: the compilation database, else the paths.
 - def:
@@ -58,6 +60,17 @@
       - if: { condition: { eq: [{ call: [io.write_file, where, text] }, 0] }, then: [{ return: true }] }
       - call: [io.write, io.stderr, "oculus: cannot write ${target}\n"]
       - return: false
+
+# The HTML page of --loc: metrics only.
+- def:
+    name: loc_page
+    args: [[scanned, list<Finding>], [report, LocReport], [specs, list<RuleSpec>], [elapsed, i64]]
+    return: string
+    body:
+      - decl: [page, HtmlRun]
+      - set: [page.specs, specs]
+      - set: [page.elapsed_ms, elapsed]
+      - return: { call: [render_html, scanned, report, false, page] }
 
 - def:
     name: main
@@ -136,19 +149,54 @@
             - call: [loc_totals, runtime.scanner.loc_report]
             - call: [loc_statistics, runtime.scanner.loc_report]
             - decl: [loc_text, string, { call: [render_loc, runtime.scanner.loc_report, opts.format] }]
-            - if: { condition: { eq: [{ call: [report_format_code, opts.format] }, 4] }, then: [{ set: [loc_text, { call: [render_html, scanned, runtime.scanner.loc_report, false, specs, elapsed] }] }] }
+            - if: { condition: { eq: [{ call: [report_format_code, opts.format] }, 4] }, then: [{ set: [loc_text, { call: [loc_page, scanned, runtime.scanner.loc_report, specs, elapsed] }] }] }
             - if: { condition: { eq: [{ call: [emit_report, loc_text, opts.output] }, false] }, then: [{ return: 2 }] }
             - return: 0
       - decl: [found, list<Finding>, { call: [fold_macro_uses, scanned, opts.macro_use_findings, opts.count_macro_uses] }]
-      - decl: [report_text, string, ""]
+      - if: { condition: opts.fingerprints, then: [{ call: [assign_fingerprints, found, runtime.scanner.loc_report.functions, { call: [source_root_dir, opts.source_root] }] }] }
+      # the baseline (a file or the run store) and what changed against it
+      - decl: [history, ptr<RunHistory>, { new: RunHistory }]
+      - if: { condition: { eq: [{ call: [history.prepare, found, opts] }, false] }, then: [{ return: { call: [history.fail] } }] }
+      - decl: [recording, bool, { "&&": [{ gt: [opts.store.len, 0] }, { eq: [opts.no_record, false] }] }]
+      - decl: [html, bool, { eq: [{ call: [report_format_code, opts.format] }, 4] }]
       - if:
-          condition: { eq: [{ call: [report_format_code, opts.format] }, 4] }
+          condition: { "||": [html, recording] }
           then:
             - call: [loc_totals, runtime.scanner.loc_report]
             - call: [loc_statistics, runtime.scanner.loc_report]
-            - set: [report_text, { call: [render_html, found, runtime.scanner.loc_report, true, specs, elapsed] }]
-      - if: { condition: { neq: [{ call: [report_format_code, opts.format] }, 4] }, then: [{ set: [report_text, { call: [runtime.reporter.render, found, opts.format] }] }] }
-      - if: { condition: { eq: [{ call: [emit_report, report_text, opts.output] }, false] }, then: [{ return: 2 }] }
+      - decl: [report_text, string, ""]
+      - if:
+          condition: html
+          then:
+            - decl: [page, HtmlRun]
+            - set: [page.specs, specs]
+            - set: [page.elapsed_ms, elapsed]
+            - set: [page.baseline, history.label]
+            - set: [page.fixed, history.fixed]
+            - set: [report_text, { call: [render_html, found, runtime.scanner.loc_report, true, page] }]
+      - if: { condition: { eq: [html, false] }, then: [{ set: [report_text, { call: [runtime.reporter.render_compared, found, history.fixed, opts.format] }] }] }
+      - if: { condition: { eq: [{ call: [emit_report, report_text, opts.output] }, false] }, then: [{ return: { call: [history.fail] } }] }
+      - decl: [json_text, string, ""]
+      - if: { condition: { "||": [recording, { gt: [opts.save_baseline.len, 0] }] }, then: [{ set: [json_text, { call: [runtime.reporter.render_json, found, history.fixed] }] }] }
+      - if:
+          condition: { "&&": [{ gt: [opts.save_baseline.len, 0] }, { eq: [{ call: [emit_report, json_text, opts.save_baseline] }, false] }] }
+          then: [{ return: { call: [history.fail] } }]
+      - if:
+          condition: recording
+          then:
+            - set: [history.elapsed_ms, elapsed]
+            - set: [history.units, units.len]
+            - decl: [texts, list<string>, [json_text, { call: [render_loc, runtime.scanner.loc_report, "json"] }]]
+            - decl: [commit, string, { call: [history.record, found, opts, texts] }]
+            - if: { condition: { gt: [history.problem.len, 0] }, then: [{ return: { call: [history.fail] } }] }
+            - decl: [short, string, { call: [commit.substr, 0, 10] }]
+            - call: [io.write, io.stderr, "oculus: note: run recorded in ${opts.store} as ${short}\n"]
+      - call: [history.finish]
+      - if:
+          condition: { gt: [history.label.len, 0] }
+          then:
+            - decl: [new_count, i32, { call: [count_state, found, "new"] }]
+            - call: [io.write, io.stderr, "oculus: note: against the baseline ${history.label}: ${new_count} new, ${history.fixed.len} fixed\n"]
       - if:
           condition: { gt: [runtime.scanner.dropped_flags.len, 0] }
           then:
@@ -169,5 +217,10 @@
             - call: [io.write, io.stderr, "oculus: ${failed}\n"]
             - return: 2
       - if: { condition: { gt: [runtime.scanner.unclean_units.len, 0] }, then: [{ return: 2 }] }
+      - if:
+          condition: { gt: [history.label.len, 0] }
+          then:
+            - if: { condition: { gt: [{ call: [count_state, found, "new"] }, 0] }, then: [{ return: 1 }] }
+            - return: 0
       - if: { condition: { gt: [found.len, 0] }, then: [{ return: 1 }] }
       - return: 0

@@ -42,14 +42,29 @@
     args: [[findings, list<Finding>]]
     return: string
     body:
+      - decl: [none, list<Finding>]
+      - return: { call: [render_sarif_compared, findings, none] }
+
+# With a baseline every result has its baselineState ("new", "unchanged"), and
+# the findings of the baseline that are gone follow as results "absent" (SARIF
+# 2.1.0 section 3.27.24).  Each result carries the fingerprint as
+# partialFingerprints "oculus/v1".
+- def:
+    name: render_sarif_compared
+    args: [[findings, list<Finding>], [fixed, list<Finding>]]
+    return: string
+    body:
       - decl: [rules, list<string>]
       - decl: [known, map<string:i32>]
       - decl: [results, list<string>]
+      - decl: [listed, list<Finding>]
+      - call: [listed.extend, findings]
+      - call: [listed.extend, fixed]
       - decl: [idx, i32, 0]
       - while:
-          condition: { lt: [idx, findings.len] }
+          condition: { lt: [idx, listed.len] }
           body:
-            - decl: [hit, Finding, { at: [findings, idx] }]
+            - decl: [hit, Finding, { at: [listed, idx] }]
             - decl: [rid, string, { call: [format_rule_id, hit.rule_id] }]
             - if:
                 condition: { eq: [{ call: [known.has, rid] }, 0] }
@@ -64,7 +79,10 @@
             - if: { condition: { lt: [column, 1] }, then: [{ set: [column, 1] }] }
             - decl: [line, i32, hit.line]
             - if: { condition: { lt: [line, 1] }, then: [{ set: [line, 1] }] }
-            - call: [results.push, "      { \"ruleId\": \"${rid}\", \"ruleIndex\": ${slot}, \"level\": \"${level}\", \"message\": { \"text\": ${message} }, \"locations\": [ { \"physicalLocation\": { \"artifactLocation\": { \"uri\": ${uri} }, \"region\": { \"startLine\": ${line}, \"startColumn\": ${column} } } } ] }"]
+            - decl: [extra, string, ""]
+            - if: { condition: { gt: [hit.fingerprint.len, 0] }, then: [{ set: [extra, ", \"partialFingerprints\": { \"oculus/v1\": \"${hit.fingerprint}\" }"] }] }
+            - if: { condition: { gt: [hit.baseline_state.len, 0] }, then: [{ set: [extra, "${extra}, \"baselineState\": \"${hit.baseline_state}\""] }] }
+            - call: [results.push, "      { \"ruleId\": \"${rid}\", \"ruleIndex\": ${slot}, \"level\": \"${level}\", \"message\": { \"text\": ${message} }, \"locations\": [ { \"physicalLocation\": { \"artifactLocation\": { \"uri\": ${uri} }, \"region\": { \"startLine\": ${line}, \"startColumn\": ${column} } } } ]${extra} }"]
             - set: [idx, { "+": [idx, 1] }]
       - decl: [rule_text, string, { call: [rules.join, ",\n"] }]
       - decl: [result_text, string, { call: [results.join, ",\n"] }]

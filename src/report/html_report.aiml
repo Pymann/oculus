@@ -6,6 +6,7 @@
 - import: "src/report/finding.aiml"
 - import: "src/metrics/loc_report.aiml"
 - import: "src/rules/rule.aiml"
+- import: "src/report/baseline.aiml"
 
 # Text for HTML: & < > " ' escaped.
 - def:
@@ -57,6 +58,17 @@
             - if: { condition: { "||": [{ lt: [numeric, 0] }, { lt: [nix, numeric] }] }, then: [{ set: [out, "${out}<th>${label}</th>"] }] }
             - set: [nix, { "+": [nix, 1] }]
       - return: "${out}</tr></thead><tbody>\n"
+
+# What a page shows besides the findings: the rules (catalogue data), the
+# analysis time and, against a baseline (`baseline` its label, "" none), the
+# findings of the baseline that are gone.
+- model:
+    name: HtmlRun
+    fields:
+      - [specs, list<RuleSpec>]
+      - [elapsed_ms, i64, 0]
+      - [baseline, string, ""]
+      - [fixed, list<Finding>]
 
 # A count per key in first-seen order: keys and counts side by side.
 - model:
@@ -159,10 +171,10 @@
     body:
       - return: |
           :root { --bg: #ffffff; --fg: #1d2330; --muted: #5d6675; --line: #dde1e7; --head: #f3f5f8; --accent: #2f5fb3;
-                  --error: #b3261e; --warn: #9a6700; --info: #3b6ea8; }
+                  --error: #b3261e; --warn: #9a6700; --info: #3b6ea8; --ok: #1a7f37; }
           @media (prefers-color-scheme: dark) {
             :root { --bg: #15181d; --fg: #e4e7ec; --muted: #9aa3b2; --line: #2c323b; --head: #1d2229; --accent: #8fb4ff;
-                    --error: #ff8a80; --warn: #e3b341; --info: #8fb4ff; }
+                    --error: #ff8a80; --warn: #e3b341; --info: #8fb4ff; --ok: #6fdc8c; }
           }
           * { box-sizing: border-box; }
           body { margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--fg);
@@ -187,6 +199,10 @@
           .sev-error { color: var(--error); font-weight: 600; }
           .sev-warn { color: var(--warn); font-weight: 600; }
           .sev-info { color: var(--info); }
+          .state-new { color: var(--error); font-weight: 600; }
+          .state-absent { color: var(--ok); font-weight: 600; }
+          .state-unchanged { color: var(--muted); }
+          td.state-new, td.state-unchanged { white-space: nowrap; }
           .toc { margin: 8px 0 4px; line-height: 1.8; }
           .toc a { color: var(--accent); text-decoration: none; }
           h2.part { margin-top: 40px; font-size: 22px; border-bottom: 2px solid var(--accent); }
@@ -225,11 +241,14 @@
             var text = document.getElementById("filter").value.toLowerCase();
             var severity = document.getElementById("severity").value;
             var category = document.getElementById("category").value;
+            var stateBox = document.getElementById("state");
+            var state = stateBox ? stateBox.value : "";
             var shown = 0;
             document.querySelectorAll("#findings tbody tr").forEach(function (row) {
               var ok = row.textContent.toLowerCase().indexOf(text) >= 0 &&
                        (severity == "" || row.getAttribute("data-severity") == severity) &&
-                       (category == "" || row.getAttribute("data-category") == category);
+                       (category == "" || row.getAttribute("data-category") == category) &&
+                       (state == "" || row.getAttribute("data-state") == state);
               row.style.display = ok ? "" : "none";
               if (ok) shown++;
             });
@@ -240,17 +259,19 @@
             filterBox.addEventListener("input", applyFilter);
             document.getElementById("severity").addEventListener("change", applyFilter);
             document.getElementById("category").addEventListener("change", applyFilter);
+            if (document.getElementById("state")) document.getElementById("state").addEventListener("change", applyFilter);
           }
 
 - def:
     name: html_findings
-    args: [[findings, list<Finding>], [keys, map<string:string>]]
+    args: [[findings, list<Finding>], [keys, map<string:string>], [run, HtmlRun]]
     return: string
     body:
       - decl: [out, list<string>]
       - decl: [severities, HtmlTally]
       - decl: [rules, HtmlTally]
       - decl: [files, HtmlTally]
+      - decl: [compared, bool, { gt: [run.baseline.len, 0] }]
       - decl: [rows, list<string>]
       - decl: [idx, i32, 0]
       - while:
@@ -265,7 +286,9 @@
             - decl: [rkey, string, { call: [html_text, { call: [keys.get, rid, ""] }] }]
             - decl: [key_parts, list<string>, { call: [rkey.split, "."] }]
             - decl: [cat, string, { at: [key_parts, 0] }]
-            - call: [rows.push, "<tr data-severity=\"${sev}\" data-category=\"${cat}\"><td>${{ call: [html_text, hit.file_name] }}</td><td class=\"num\">${hit.line}</td><td class=\"num\">${hit.column}</td><td>${cat}</td><td>${rid}</td><td>${rkey}</td><td class=\"sev-${sev}\">${sev}</td><td>${{ call: [html_text, hit.message] }}</td></tr>\n"]
+            - decl: [state_cell, string, ""]
+            - if: { condition: compared, then: [{ set: [state_cell, "<td class=\"state-${hit.baseline_state}\">${hit.baseline_state}</td>"] }] }
+            - call: [rows.push, "<tr data-severity=\"${sev}\" data-category=\"${cat}\" data-state=\"${hit.baseline_state}\"><td>${{ call: [html_text, hit.file_name] }}</td><td class=\"num\">${hit.line}</td><td class=\"num\">${hit.column}</td><td>${cat}</td><td>${rid}</td><td>${rkey}</td><td class=\"sev-${sev}\">${sev}</td><td>${{ call: [html_text, hit.message] }}</td>${state_cell}</tr>\n"]
             - set: [idx, { "+": [idx, 1] }]
       - call: [out.push, "<div class=\"tiles\"><div class=\"tile\"><b>${findings.len}</b>findings</div>"]
       - decl: [order, list<string>, ["error", "warn", "info"]]
@@ -278,7 +301,13 @@
             - if: { condition: { gt: [{ call: [severities.slot.has, name] }, 0] }, then: [{ set: [count, { at: [severities.counts, { call: [severities.slot.get, name, 0] }] }] }] }
             - call: [out.push, "<div class=\"tile\"><b class=\"sev-${name}\">${count}</b>${name}</div>"]
             - set: [six, { "+": [six, 1] }]
+      - if:
+          condition: compared
+          then:
+            - decl: [new_count, i32, { call: [count_state, findings, "new"] }]
+            - call: [out.push, "<div class=\"tile\"><b class=\"state-new\">${new_count}</b>new</div><div class=\"tile\"><b class=\"state-absent\">${run.fixed.len}</b>fixed</div>"]
       - call: [out.push, "<div class=\"tile\"><b>${rules.keys.len}</b>rules</div><div class=\"tile\"><b>${files.keys.len}</b>files</div></div>\n"]
+      - if: { condition: compared, then: [{ call: [out.push, "<p class=\"muted\">Compared with the baseline <code>${{ call: [html_text, run.baseline] }}</code>: findings are new, unchanged, or fixed (in the baseline, gone now).</p>\n"] }] }
       - call: [out.push, "<h2 id=\"by-rules\">By rule</h2><div class=\"box\">"]
       - call: [out.push, { call: [html_head, "by-rule", ["rule", "rule key", "findings"], 2] }]
       - call: [out.push, { call: [rule_rows, rules, keys] }]
@@ -286,9 +315,34 @@
       - call: [out.push, { call: [html_head, "by-file", ["file", "findings"], 1] }]
       - call: [out.push, { call: [tally_rows, files, 50] }]
       - call: [out.push, "</tbody></table></div>\n"]
-      - call: [out.push, "<!--list--><h2 id=\"all-findings\">Findings</h2><div class=\"filters\"><input id=\"filter\" type=\"search\" placeholder=\"Filter by file, rule or message\"><select id=\"severity\"><option value=\"\">all severities</option><option>error</option><option>warn</option><option>info</option></select><select id=\"category\"><option value=\"\">all categories</option><option>safety</option><option>security</option><option>style</option><option>metric</option></select><span class=\"muted\"><span id=\"shown\">${findings.len}</span> shown</span></div>\n<div class=\"scroll\">"]
-      - call: [out.push, { call: [html_head, "findings", ["file", "line", "col", "category", "rule", "rule key", "severity", "message"], -1] }]
+      - decl: [state_select, string, ""]
+      - if: { condition: compared, then: [{ set: [state_select, "<select id=\"state\"><option value=\"\">new and unchanged</option><option>new</option><option>unchanged</option></select>"] }] }
+      - call: [out.push, "<!--list--><h2 id=\"all-findings\">Findings</h2><div class=\"filters\"><input id=\"filter\" type=\"search\" placeholder=\"Filter by file, rule or message\"><select id=\"severity\"><option value=\"\">all severities</option><option>error</option><option>warn</option><option>info</option></select><select id=\"category\"><option value=\"\">all categories</option><option>safety</option><option>security</option><option>style</option><option>metric</option></select>${state_select}<span class=\"muted\"><span id=\"shown\">${findings.len}</span> shown</span></div>\n<div class=\"scroll\">"]
+      - decl: [columns, list<string>, ["file", "line", "col", "category", "rule", "rule key", "severity", "message"]]
+      - if: { condition: compared, then: [{ call: [columns.push, "baseline"] }] }
+      - call: [out.push, { call: [html_head, "findings", columns, -1] }]
       - call: [out.push, { call: [rows.join, ""] }]
+      - call: [out.push, "</tbody></table></div>\n"]
+      - if: { condition: compared, then: [{ call: [out.push, { call: [html_fixed, run.fixed] }] }] }
+      - return: { call: [out.join, ""] }
+
+# The findings of the baseline that are gone.
+- def:
+    name: html_fixed
+    args: [[fixed, list<Finding>]]
+    return: string
+    body:
+      - decl: [out, list<string>]
+      - call: [out.push, "<h2 id=\"fixed\">Fixed since the baseline</h2><p class=\"muted\">Findings of the baseline that are gone: ${fixed.len}, at their places in the baseline.</p><div class=\"scroll\">"]
+      - call: [out.push, { call: [html_head, "fixed-findings", ["file", "line", "function", "rule", "severity", "message"], -1] }]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, fixed.len] }
+          body:
+            - decl: [gone, Finding, { at: [fixed, idx] }]
+            - decl: [cells, list<string>, [gone.file_name, "${gone.line}", gone.function_name, { call: [format_rule_id, gone.rule_id] }, gone.severity, gone.message]]
+            - call: [out.push, { call: [html_row, cells, -1] }]
+            - set: [idx, { "+": [idx, 1] }]
       - call: [out.push, "</tbody></table></div>\n"]
       - return: { call: [out.join, ""] }
 
@@ -393,7 +447,7 @@
 # The whole page.  `with_findings` false for --loc (metrics only).
 - def:
     name: render_html
-    args: [[findings, list<Finding>], [report, LocReport], [with_findings, bool], [specs, list<RuleSpec>], [elapsed_ms, i64]]
+    args: [[findings, list<Finding>], [report, LocReport], [with_findings, bool], [run, HtmlRun]]
     return: string
     body:
       - decl: [paths, list<string>]
@@ -419,7 +473,7 @@
       - if:
           condition: with_findings
           then:
-            - decl: [both, string, { call: [html_findings, findings, { call: [rule_keys, specs] }] }]
+            - decl: [both, string, { call: [html_findings, findings, { call: [rule_keys, run.specs] }, run] }]
             - decl: [cut, i32, { call: [both.index_of, "<!--list-->"] }]
             - set: [summary, { call: [both.substr, 0, cut] }]
             - set: [listing, { call: [both.substr, cut, { "-": [both.len, cut] }] }]
@@ -427,6 +481,7 @@
       - if: { condition: with_findings, then: [{ call: [links.push, "<a href=\"#by-rules\">By rule</a>"] }, { call: [links.push, "<a href=\"#by-files\">By file</a>"] }] }
       - if: { condition: { gt: [report.files.len, 0] }, then: [{ call: [links.push, "<a href=\"#metrics\">Metrics</a>"] }, { call: [links.push, "<a href=\"#stats\">Statistics</a>"] }, { call: [links.push, "<a href=\"#complex\">Complex functions</a>"] }, { call: [links.push, "<a href=\"#file-lines\">Lines per file</a>"] }] }
       - if: { condition: with_findings, then: [{ call: [links.push, "<a href=\"#all-findings\">Findings</a>"] }] }
+      - if: { condition: { "&&": [with_findings, { gt: [run.baseline.len, 0] }] }, then: [{ call: [links.push, "<a href=\"#fixed\">Fixed</a>"] }] }
       - decl: [nav_text, string, { call: [links.join, " · "] }]
       - call: [body.push, "<nav class=\"toc\">${nav_text}</nav>\n"]
       - call: [body.push, summary]
@@ -443,8 +498,8 @@
       - call: [out.push, "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Oculus report</title><style>\n"]
       - call: [out.push, { call: [html_style] }]
       - call: [out.push, "</style></head><body><main>\n<h1>Oculus report</h1><p class=\"muted\">Static analysis of C and C++, oculus 0.0.1</p>\n"]
-      - decl: [secs, i64, { "/": [elapsed_ms, 1000] }]
-      - decl: [tenths, i64, { "/": [{ "-": [elapsed_ms, { "*": [secs, 1000] }] }, 100] }]
+      - decl: [secs, i64, { "/": [run.elapsed_ms, 1000] }]
+      - decl: [tenths, i64, { "/": [{ "-": [run.elapsed_ms, { "*": [secs, 1000] }] }, 100] }]
       - decl: [took, string, "${secs}.${tenths} s"]
       - decl: [mins, i64, { "/": [secs, 60] }]
       - decl: [rest, i64, { "-": [secs, { "*": [mins, 60] }] }]

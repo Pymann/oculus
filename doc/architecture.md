@@ -109,6 +109,33 @@ flowchart TD
    findings table (sortable, filter by text and severity) and the `--loc`
    metrics (languages, statistics, the 25 most complex functions, files). Paths
    are shown relative to the directory all of them share.
+8. **Baseline and run store.** Findings in JSON, SARIF and HTML, and in every
+   run with a baseline or store, carry the enclosing function and a fingerprint
+   (`src/report/fingerprint.aiml`): the first 32 hex digits of SHA-256 over
+   rule, file relative to `--source-root` (default `.`), function, the code line
+   with its white space collapsed and the message with numbers replaced by `#`;
+   equal keys in a file are numbered by line and column. The fingerprint does
+   not contain the line number, so findings keep it when lines are added or
+   removed above them. `--baseline` compares a run with an earlier JSON report
+   (`--format json`, or `--save-baseline FILE` alongside any format), or with a
+   revision of the store: each finding is `new` or `unchanged`, each finding of
+   the baseline left over is `absent` (fixed) (`src/report/baseline.aiml`).
+   Text and CSV then list only the new findings, JSON marks all of them
+   (`baseline_state`) and lists the fixed ones under `fixed`, SARIF sets
+   `baselineState` (new, unchanged, absent) and `partialFingerprints`
+   (`oculus/v1`), HTML adds new/fixed tiles, a baseline column with a filter
+   and the table "Fixed since the baseline". The exit code counts only new
+   findings. `--store DIR` keeps every run as a commit of a bare git
+   repository (created if `DIR` does not exist; `src/report/run_store.aiml`,
+   git plumbing only, no work tree): `findings.json`, `metrics.json` (the
+   `--loc` JSON) and `run.json` (counts per severity and rule, new and fixed,
+   the baseline, the git commit and branch of the sources) on the branch
+   `runs` (`--store-branch`), the run before as parent. `--tag NAME` points a
+   tag at the run; without `--baseline` a run is compared with the tag
+   `baseline`, else with the run before. `--baseline` takes any revision
+   (`baseline`, `v1.2`, `runs~3`, a commit) when it is no file. `--no-record`
+   compares without committing. The history of findings and metrics over the
+   runs is `git log runs` of the store.
 
 ## 4. Rules and metrics
 
@@ -172,6 +199,12 @@ oculus [-p BUILD_DIR] [PATHS ...]
     --single-rule ID
     -o, --output FILE    the report to FILE instead of stdout
     --loc                line counts and function sizes instead of findings
+    --baseline FILE|REV  report only new findings against an earlier JSON report or store revision
+    --save-baseline FILE also write the JSON report (with fingerprints) to FILE
+    --store DIR          keep the run as a commit of the bare git repository DIR
+    --store-branch NAME  its branch (default runs); --tag NAME marks the run
+    --no-record          compare with the store, do not commit
+    --source-root DIR    fingerprint paths relative to DIR (default .)
 
 oculus split-db -p BUILD_DIR -o OUT_DIR
 ```
@@ -215,6 +248,10 @@ function. Text, JSON, CSV or HTML (not SARIF); files outside the database are no
     compilation database holds one program: a second `main` is an OC-0051 finding
     and a note on stderr (doc/compile_commands.md, "One program per database"). `-k` / `--keep-going` runs the project rules
     although units had compile errors.
+
+    Baseline keys (section 3, step 8): `store`, `store_branch`, `baseline` and
+    `source_root`, overridden by `--store`, `--store-branch`, `--baseline` and
+    `--source-root`.
 
     Findings in a user macro body (doc/ir.md section 5, "(via macro NAME)"):
     `macro_use_findings` (default true; `--no-macro-uses` sets it false) reports

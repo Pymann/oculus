@@ -31,6 +31,18 @@
       - [loc, bool, false]
       # -o FILE: the report goes to FILE instead of stdout
       - [output, string, "", { alias: "o" }]
+      # baseline and run store (src/report/run_history.aiml): --baseline FILE or a
+      # store revision, --save-baseline FILE writes the JSON report as a baseline,
+      # --store DIR keeps each run as a commit of a bare git repository on
+      # --store-branch (runs), --tag NAME marks it, --no-record only compares;
+      # --source-root DIR: paths in fingerprints relative to it (default: .)
+      - [baseline, string, ""]
+      - [save_baseline, string, ""]
+      - [store, string, ""]
+      - [store_branch, string, ""]
+      - [tag, string, ""]
+      - [no_record, bool, false]
+      - [source_root, string, ""]
       - [version, bool, false]
       - [help, bool, false]
       - [positional, list<string>]
@@ -56,6 +68,11 @@
       # the macro), and the number of uses at the macro's finding
       - [macro_use_findings, bool, true]
       - [count_macro_uses, bool, false]
+      # the run store, its branch, the baseline and the source root as on the command line
+      - [store, string, ""]
+      - [store_branch, string, "runs"]
+      - [baseline, string, ""]
+      - [source_root, string, ""]
 
 - model:
     name: ScanOptions
@@ -78,3 +95,13 @@
       - [count_macro_uses, bool, false]
       - [loc, bool, false]
       - [output, string, ""]
+      - [baseline, string, ""]
+      - [save_baseline, string, ""]
+      - [store, string, ""]
+      - [store_branch, string, "runs"]
+      - [tag, string, ""]
+      - [no_record, bool, false]
+      - [source_root, string, ""]
+      # findings get function and fingerprint (json, sarif, html, baseline, store);
+      # the function definitions are collected for it
+      - [fingerprints, bool, false]

@@ -102,6 +102,28 @@ for fe in inproc json; do
     expect "loc-html/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --loc --format html $MU/flags.c 2>/dev/null | grep -q 'id=\"files\"'"
     rm -rf "$OUTDIR"
 
+    # Baseline and run store (tests/e2e/baseline): v2 shifts the finding of v1's
+    # area by three lines and reformats it (unchanged), drops the one in volume
+    # (fixed) and adds one in perimeter (new).  Fingerprint paths are relative to
+    # --source-root, so both versions are calc.c.
+    BL="$(realpath tests/e2e/baseline)"
+    BLT="$(mktemp -d)"
+    V1="--frontend $fe --single-rule 11 --source-root $BL/v1 $BL/v1/calc.c"
+    V2="--frontend $fe --single-rule 11 --source-root $BL/v2 $BL/v2/calc.c"
+    expect "baseline-save/$fe" 0 - sh -c "\"$OCULUS\" $V1 --save-baseline $BLT/base.json >/dev/null 2>&1; [ \$? -eq 1 ] && grep -q '\"fingerprint\": \"[0-9a-f]\\{32\\}\"' $BLT/base.json"
+    expect "baseline-text/$fe" 0 - sh -c "out=\$(\"$OCULUS\" $V2 --baseline $BLT/base.json 2>/dev/null); rc=\$?; [ \$rc -eq 1 ] && [ \"\$out\" = \"$BL/v2/calc.c:17:5: OC-0011: this statement has no effect: removing it would not change the program\" ]"
+    expect "baseline-same/$fe" 0 - sh -c "out=\$(\"$OCULUS\" $V1 --baseline $BLT/base.json 2>/dev/null); [ \$? -eq 0 ] && [ -z \"\$out\" ]"
+    expect "baseline-json/$fe" 0 - sh -c "\"$OCULUS\" $V2 --baseline $BLT/base.json --format json 2>/dev/null > $BLT/r.json; [ \$(grep -c '\"baseline_state\": \"unchanged\"' $BLT/r.json) -eq 1 ] && [ \$(grep -c '\"baseline_state\": \"new\"' $BLT/r.json) -eq 1 ] && [ \$(grep -c '\"baseline_state\": \"absent\"' $BLT/r.json) -eq 1 ] && grep -q '\"function_name\": \"perimeter\"' $BLT/r.json"
+    expect "baseline-sarif/$fe" 0 - sh -c "\"$OCULUS\" $V2 --baseline $BLT/base.json --format sarif 2>/dev/null > $BLT/r.sarif; grep -q '\"baselineState\": \"new\"' $BLT/r.sarif && grep -q '\"baselineState\": \"unchanged\"' $BLT/r.sarif && grep -q '\"baselineState\": \"absent\"' $BLT/r.sarif && grep -q '\"partialFingerprints\": { \"oculus/v1\"' $BLT/r.sarif"
+    expect "baseline-html/$fe" 0 - sh -c "\"$OCULUS\" $V2 --baseline $BLT/base.json --format html 2>/dev/null > $BLT/r.html; grep -q 'Fixed since the baseline' $BLT/r.html && grep -q '<td class=\"state-new\">new</td>' $BLT/r.html && grep -q '<select id=\"state\">' $BLT/r.html"
+    expect "baseline-missing/$fe" 2 - "$OCULUS" $V2 --baseline $BLT/nothing.json
+    expect "store-first/$fe" 0 - sh -c "\"$OCULUS\" $V1 --store $BLT/store --tag baseline >/dev/null 2>&1; [ \$? -eq 1 ] && git --git-dir=$BLT/store cat-file -e runs:findings.json && git --git-dir=$BLT/store cat-file -e runs:metrics.json && git --git-dir=$BLT/store cat-file -e baseline:run.json"
+    expect "store-second/$fe" 0 - sh -c "out=\$(\"$OCULUS\" $V2 --store $BLT/store 2>&1 >/dev/null); [ \$? -eq 1 ] && echo \"\$out\" | grep -q 'against the baseline baseline (.*): 1 new, 1 fixed' && [ \$(git --git-dir=$BLT/store rev-list --count runs) -eq 2 ] && git --git-dir=$BLT/store show runs:run.json | grep -q '\"new_findings\": 1'"
+    expect "store-revision/$fe" 0 - sh -c "out=\$(\"$OCULUS\" $V2 --store $BLT/store --baseline runs --no-record 2>/dev/null); [ \$? -eq 0 ] && [ -z \"\$out\" ] && [ \$(git --git-dir=$BLT/store rev-list --count runs) -eq 2 ]"
+    expect "store-bad-revision/$fe" 2 - "$OCULUS" $V2 --store $BLT/store --baseline no-such-run
+    expect "store-tag-needs-store/$fe" 2 - "$OCULUS" $V2 --tag baseline
+    rm -rf "$BLT"
+
     if tests/run_catalog.sh "$OCULUS" $fe; then :; else fails=$((fails + 1)); fi
 done
 

@@ -17,6 +17,14 @@
       - [macro_column, i32, 0]
       # uses of the macro folded into this finding (macro_use_findings, count_macro_uses)
       - [uses, i32, 0]
+      # the function the finding lies in ("" outside of any), filled with the
+      # fingerprint (src/report/fingerprint.aiml)
+      - [function_name, string, ""]
+      # stable over line shifts: rule, file, function, normalized code and message
+      - [fingerprint, string, ""]
+      # against a baseline (src/report/baseline.aiml): "" no baseline, "new",
+      # "unchanged", or "absent" for a finding of the baseline that is gone
+      - [baseline_state, string, ""]
 
 # The displayed form of a rule id: 7 -> "OC-0007".  The id itself is the number.
 - def:

@@ -1,0 +1,203 @@
+# The fingerprint of a finding: what identifies it from one run to the next, also
+# when lines above it are added or removed.  It is the SHA-256 (first 32 hex
+# digits) of
+#
+#   rule | file relative to the source root | function | code line | message
+#
+# with the code line's white space collapsed and every number in the message
+# replaced by "#" (messages name limits and line numbers that move).  Findings
+# with the same key in one file are told apart by their order: the second one
+# gets "|2", and so on.  A finding is "the same" in two runs when the
+# fingerprints are equal (src/report/baseline.aiml).
+
+- import: "src/report/finding.aiml"
+- import: "src/metrics/loc_model.aiml"
+
+# White space runs to one blank, none at the ends.
+- def:
+    name: normalize_code
+    args: [[text, string]]
+    return: string
+    body:
+      - decl: [out, string, { call: [regex.replace, "\\s+", text, " "] }]
+      - set: [out, { call: [regex.replace, "^ ", out, ""] }]
+      - return: { call: [regex.replace, " $", out, ""] }
+
+# Every run of digits to "#".
+- def:
+    name: normalize_message
+    args: [[text, string]]
+    return: string
+    body:
+      - return: { call: [regex.replace, "\\d+", text, "#"] }
+
+# `file` relative to `root` (absolute, ending in "/") when it lies below it,
+# else the absolute path, else the name as given.
+- def:
+    name: relative_to_root
+    args: [[file, string], [root, string]]
+    return: string
+    body:
+      - decl: [full, string, { call: [io.realpath, file] }]
+      - if: { condition: { eq: [full.len, 0] }, then: [{ return: file }] }
+      - if:
+          condition: { "&&": [{ gt: [root.len, 0] }, { call: [full.starts_with, root] }] }
+          then: [{ return: { call: [full.substr, root.len, { "-": [full.len, root.len] }] } }]
+      - return: full
+
+# The source root as an absolute directory with a final "/" ("" if it does not exist).
+- def:
+    name: source_root_dir
+    args: [[given, string]]
+    return: string
+    body:
+      - decl: [name, string, given]
+      - if: { condition: { eq: [name.len, 0] }, then: [{ set: [name, "."] }] }
+      - decl: [full, string, { call: [io.realpath, name] }]
+      - if: { condition: { eq: [full.len, 0] }, then: [{ return: "" }] }
+      - if: { condition: { call: [full.ends_with, "/"] }, then: [{ return: full }] }
+      - return: "${full}/"
+
+# The innermost function definition around `line` of those of `functions` named by
+# `candidates` (the ones in the finding's file); "" if none.
+- def:
+    name: enclosing_function
+    args: [[functions, list<LocFunction>], [candidates, list<i32>], [line, i32]]
+    return: string
+    body:
+      - decl: [best, i32, -1]
+      - decl: [cix, i32, 0]
+      - while:
+          condition: { lt: [cix, candidates.len] }
+          body:
+            - decl: [gix, i32, { at: [candidates, cix] }]
+            - decl: [one, ref<LocFunction>, { at: [functions, gix] }]
+            - decl: [inside, bool, { "&&": [{ lte: [one.line, line] }, { gt: [{ "+": [one.line, one.lines] }, line] }] }]
+            - if:
+                condition: inside
+                then:
+                  - if: { condition: { lt: [best, 0] }, then: [{ set: [best, gix] }] }
+                  - decl: [lead, ref<LocFunction>, { at: [functions, best] }]
+                  - if: { condition: { gt: [one.line, lead.line] }, then: [{ set: [best, gix] }] }
+            - set: [cix, { "+": [cix, 1] }]
+      - if: { condition: { lt: [best, 0] }, then: [{ return: "" }] }
+      - decl: [found, ref<LocFunction>, { at: [functions, best] }]
+      - return: found.name
+
+# Line `line` (from 1) of `rows`, "" outside.
+- def:
+    name: source_line
+    args: [[rows, list<string>], [line, i32]]
+    return: string
+    body:
+      - if: { condition: { "||": [{ lt: [line, 1] }, { gt: [line, rows.len] }] }, then: [{ return: "" }] }
+      - return: { at: [rows, { "-": [line, 1] }] }
+
+# The key of one finding before the order number; `rows` are the lines of its file.
+- def:
+    name: fingerprint_key
+    args: [[hit, Finding], [relative, string], [rows, list<string>]]
+    return: string
+    body:
+      - decl: [rid, string, { call: [format_rule_id, hit.rule_id] }]
+      - decl: [code, string, { call: [normalize_code, { call: [source_line, rows, hit.line] }] }]
+      - decl: [message, string, { call: [normalize_message, hit.message] }]
+      - return: "${rid}|${relative}|${hit.function_name}|${code}|${message}"
+
+# Fills function_name and fingerprint of every finding.  `functions` are the
+# function definitions of the scan (LocReport.functions), `root` the source root
+# (source_root_dir).
+- def:
+    name: assign_fingerprints
+    args: [[findings, list<Finding>], [functions, list<LocFunction>], [root, string]]
+    return: void
+    body:
+      - decl: [texts, map<string:i32>]
+      - decl: [files, list<list<string>>]
+      - decl: [relatives, map<string:string>]
+      # the function definitions per file (slot 0: none)
+      - decl: [by_file, map<string:i32>]
+      - decl: [per_file, list<list<i32>>]
+      - call: [per_file.push, { call: [list_of_none] }]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, functions.len] }
+          body:
+            - decl: [one, LocFunction, { at: [functions, fix] }]
+            - if: { condition: { eq: [{ call: [by_file.has, one.path] }, 0] }, then: [{ call: [by_file.set, one.path, per_file.len] }, { call: [per_file.push, { call: [list_of_none] }] }] }
+            - decl: [owned, list<i32>, { at: [per_file, { call: [by_file.get, one.path, 0] }] }]
+            - call: [owned.push, fix]
+            - set: [fix, { "+": [fix, 1] }]
+      - decl: [keys, list<string>]
+      - decl: [groups, map<string:i32>]
+      - decl: [members, list<list<i32>>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, findings.len] }
+          body:
+            - decl: [hit, ref<Finding>, { at: [findings, idx] }]
+            - if:
+                condition: { eq: [{ call: [texts.has, hit.file_name] }, 0] }
+                then:
+                  - call: [texts.set, hit.file_name, files.len]
+                  - decl: [rows, list<string>]
+                  - decl: [where, path, { call: [path.from_string, hit.file_name] }]
+                  - if:
+                      condition: { call: [io.is_file, where] }
+                      then:
+                        - decl: [content, string, { call: [io.read_file, where] }]
+                        - set: [rows, { call: [content.split, "\n"] }]
+                  - call: [files.push, rows]
+                  - call: [relatives.set, hit.file_name, { call: [relative_to_root, hit.file_name, root] }]
+            - decl: [candidates, list<i32>, { at: [per_file, { call: [by_file.get, hit.file_name, 0] }] }]
+            - set: [hit.function_name, { call: [enclosing_function, functions, candidates, hit.line] }]
+            - decl: [slot, i32, { call: [texts.get, hit.file_name, 0] }]
+            - decl: [relative, string, { call: [relatives.get, hit.file_name, hit.file_name] }]
+            - decl: [plain, Finding, { at: [findings, idx] }]
+            - decl: [key, string, { call: [fingerprint_key, plain, relative, { at: [files, slot] }] }]
+            - call: [keys.push, key]
+            - if: { condition: { eq: [{ call: [groups.has, key] }, 0] }, then: [{ call: [groups.set, key, members.len] }, { call: [members.push, { call: [list_of_none] }] }] }
+            - decl: [group, i32, { call: [groups.get, key, 0] }]
+            - decl: [mates, list<i32>, { at: [members, group] }]
+            - call: [mates.push, idx]
+            - set: [idx, { "+": [idx, 1] }]
+      # the same key more than once: numbered in the order of line and column
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, findings.len] }
+          body:
+            - decl: [hit, ref<Finding>, { at: [findings, idx] }]
+            - decl: [key, string, { at: [keys, idx] }]
+            - decl: [mates, list<i32>, { at: [members, { call: [groups.get, key, 0] }] }]
+            - decl: [count, i32, 1]
+            - decl: [mix, i32, 0]
+            - while:
+                condition: { lt: [mix, mates.len] }
+                body:
+                  - decl: [other, i32, { at: [mates, mix] }]
+                  - decl: [mate, Finding, { at: [findings, other] }]
+                  - decl: [own, Finding, { at: [findings, idx] }]
+                  - if: { condition: { call: [finding_before, mate, other, own, idx] }, then: [{ set: [count, { "+": [count, 1] }] }] }
+                  - set: [mix, { "+": [mix, 1] }]
+            - if: { condition: { gt: [count, 1] }, then: [{ set: [key, "${key}|${count}"] }] }
+            - decl: [digest, string, { call: [hash.sha256, key] }]
+            - set: [hit.fingerprint, { call: [digest.substr, 0, 32] }]
+            - set: [idx, { "+": [idx, 1] }]
+
+- def:
+    name: list_of_none
+    args: []
+    return: list<i32>
+    body:
+      - decl: [none, list<i32>]
+      - return: none
+
+# `first` (at index `first_idx`) comes before `second` by line, column, then index.
+- def:
+    name: finding_before
+    args: [[first, Finding], [first_idx, i32], [second, Finding], [second_idx, i32]]
+    return: bool
+    body:
+      - if: { condition: { neq: [first.line, second.line] }, then: [{ return: { lt: [first.line, second.line] } }] }
+      - if: { condition: { neq: [first.column, second.column] }, then: [{ return: { lt: [first.column, second.column] } }] }
+      - return: { lt: [first_idx, second_idx] }

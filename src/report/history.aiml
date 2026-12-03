@@ -1,0 +1,122 @@
+# The baseline and the run store of one scan, for main: compares the findings
+# with the baseline (src/report/run_history.aiml) and records the run in the
+# store (src/report/run_store.aiml).
+
+- import: "src/config/options.aiml"
+- import: "src/report/run_history.aiml"
+- import: "src/report/fingerprint.aiml"
+
+- class:
+    name: RunHistory
+    members:
+      - [store, ptr<RunStore>, null, { access: public }]
+      # the baseline for the reports ("" no comparison), its store commit, and
+      # the findings of the baseline that are gone
+      - [label, string, "", { access: public }]
+      - [commit, string, "", { access: public }]
+      - [fixed, list<Finding>, null, { access: public }]
+      - [problem, list<string>, null, { access: public }]
+      - [elapsed_ms, i64, 0, { access: public }]
+      - [units, i32, 0, { access: public }]
+    methods:
+      # Opens the store and compares `found` with the baseline, if any; false on a problem.
+      - def:
+          name: prepare
+          args: [[found, list<Finding>], [opts, ScanOptions]]
+          return: bool
+          body:
+            - set: [<.store, { new: RunStore }]
+            - if: { condition: { "&&": [{ eq: [opts.store.len, 0] }, { eq: [opts.baseline.len, 0] }] }, then: [{ return: true }] }
+            - set: [<.store.work, { call: [io.mkdtemp, "/tmp/oculus-history-"] }]
+            - if:
+                condition: { eq: [<.store.work.len, 0] }
+                then:
+                  - call: [<.problem.push, "cannot create a temporary directory"]
+                  - return: false
+            - if:
+                condition: { gt: [opts.store.len, 0] }
+                then:
+                  - if: { condition: { eq: [{ call: [<.store.open, opts.store, <.problem] }, false] }, then: [{ return: false }] }
+            - decl: [choice, BaselineChoice, { call: [choose_baseline, opts.baseline, <.store, opts.store_branch, <.problem] }]
+            - if: { condition: { gt: [<.problem.len, 0] }, then: [{ return: false }] }
+            - if:
+                condition: choice.found
+                then:
+                  - set: [<.fixed, { call: [compare_with_baseline, found, choice.findings] }]
+                  - set: [<.label, choice.label]
+                  - set: [<.commit, choice.commit]
+            - return: true
+
+      # The run as a commit of the store; `texts` are findings.json and
+      # metrics.json.  The commit, "" on a problem.
+      - def:
+          name: record
+          args: [[found, list<Finding>], [opts, ScanOptions], [texts, list<string>]]
+          return: string
+          body:
+            - decl: [run, StoreRun]
+            - decl: [source, list<string>, { call: [<.store.source_revision, { call: [source_root_dir, opts.source_root] }] }]
+            - set: [run.source_commit, { at: [source, 0] }]
+            - set: [run.source_branch, { at: [source, 1] }]
+            - set: [run.baseline, <.label]
+            - set: [run.baseline_commit, <.commit]
+            - set: [run.units, <.units]
+            - set: [run.elapsed_ms, <.elapsed_ms]
+            - set: [run.findings, found.len]
+            - set: [run.new_findings, { call: [count_state, found, "new"] }]
+            - set: [run.absent_findings, <.fixed.len]
+            - decl: [severities, list<string>]
+            - decl: [rules, list<string>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, found.len] }
+                body:
+                  - decl: [hit, Finding, { at: [found, idx] }]
+                  - call: [severities.push, hit.severity]
+                  - call: [rules.push, { call: [format_rule_id, hit.rule_id] }]
+                  - set: [idx, { "+": [idx, 1] }]
+            - set: [run.by_severity, { call: [run_counts, severities] }]
+            - set: [run.by_rule, { call: [run_counts, rules] }]
+            - decl: [style, JsonStyle]
+            - set: [style.bare, 1]
+            - set: [style.pretty, 1]
+            - decl: [run_text, string, { call: [sys.serialize, run, style] }]
+            - decl: [entry, StoreCommit]
+            - set: [entry.branch, opts.store_branch]
+            - set: [entry.tag, opts.tag]
+            - decl: [names, list<string>, ["findings.json", "metrics.json", "run.json"]]
+            - set: [entry.names, names]
+            - decl: [contents, list<string>]
+            - call: [contents.extend, texts]
+            - call: [contents.push, "${run_text}\n"]
+            - set: [entry.contents, contents]
+            - decl: [summary, string, "oculus run: ${found.len} findings"]
+            - if: { condition: { gt: [<.label.len, 0] }, then: [{ set: [summary, "${summary}, ${run.new_findings} new, ${run.absent_findings} fixed against ${<.label}"] }] }
+            - if: { condition: { gt: [run.source_commit.len, 0] }, then: [{ set: [summary, "${summary}\n\nsource ${run.source_commit} (${run.source_branch})"] }] }
+            - set: [entry.message, "${summary}\n"]
+            - return: { call: [<.store.commit, entry, <.problem] }
+
+      # Removes the scratch directory.
+      - def:
+          name: finish
+          args: []
+          return: void
+          body:
+            - if: { condition: { eq: [<.store, null] }, then: [{ return: null }] }
+            - if: { condition: { gt: [<.store.work.len, 0] }, then: [{ call: [io.remove_all, { call: [path.from_string, <.store.work] }] }] }
+            - free: [<.store]
+            - set: [<.store, null]
+
+      # Says the problems on stderr and cleans up; exit code 2.
+      - def:
+          name: fail
+          args: []
+          return: i32
+          body:
+            - call: [<.finish]
+            - if:
+                condition: { gt: [<.problem.len, 0] }
+                then:
+                  - decl: [why, string, { call: [<.problem.join, "\noculus: "] }]
+                  - call: [io.write, io.stderr, "oculus: ${why}\n"]
+            - return: 2

@@ -1,0 +1,223 @@
+# The run store: a bare git repository that keeps every run of oculus as one
+# commit (--store DIR).  Each commit holds
+#
+#   findings.json   the JSON report of the run (with fingerprints and states)
+#   metrics.json    the line and function metrics (--loc --format json)
+#   run.json        StoreRun (src/report/run_history.aiml): counts, baseline, source commit
+#
+# on the branch `runs` (--store-branch), the parent is the run before.  A
+# baseline is any revision of the store: a tag set with --tag (`baseline` is the
+# default one), a commit, or `runs~3`.  Only git plumbing is used, so the store
+# needs no work tree; git must be on PATH.
+
+- model:
+    name: GitResult
+    fields:
+      - [code, i32, -1]
+      - [out, string, ""]
+      - [err, string, ""]
+
+- model:
+    name: StoreCommit
+    fields:
+      - [branch, string, "runs"]
+      - [names, list<string>]
+      - [contents, list<string>]
+      - [message, string, ""]
+      # also point refs/tags/<tag> at the new commit ("" none)
+      - [tag, string, ""]
+
+# `git_dir` the store as an absolute directory ("" no store), `work` a scratch
+# directory for git's input and output.
+- class:
+    name: RunStore
+    members:
+      - [git_dir, string, "", { access: public }]
+      - [work, string, "", { access: public }]
+    methods:
+      # git with `args` (in the store unless `bare_call`); stdin from `input` ("" none).
+      - def:
+          name: git
+          args: [[args, list<string>], [input, string], [bare_call, bool]]
+          return: GitResult
+          body:
+            - decl: [result, GitResult]
+            - decl: [argv, list<string>, ["git"]]
+            - if: { condition: { "&&": [{ eq: [bare_call, false] }, { gt: [<.git_dir.len, 0] }] }, then: [{ call: [argv.push, "--git-dir=${<.git_dir}"] }] }
+            - call: [argv.extend, args]
+            - decl: [out_file, string, "${<.work}/git.out"]
+            - decl: [err_file, string, "${<.work}/git.err"]
+            - decl: [stdin_file, string, input]
+            - if: { condition: { eq: [stdin_file.len, 0] }, then: [{ set: [stdin_file, "/dev/null"] }] }
+            - decl: [child, process, { call: [sys.exe, argv, { stdin: stdin_file, stdout: out_file, stderr: err_file, timeout: 600000 }] }]
+            - set: [result.code, { call: [child.wait] }]
+            - if:
+                condition: { lt: [result.code, 0] }
+                then:
+                  - set: [result.err, "cannot run git (is it on PATH?)"]
+                  - return: result
+            - decl: [out_path, path, { call: [path.from_string, out_file] }]
+            - decl: [err_path, path, { call: [path.from_string, err_file] }]
+            - if: { condition: { call: [io.is_file, out_path] }, then: [{ set: [result.out, { call: [io.read_file, out_path] }] }] }
+            - if: { condition: { call: [io.is_file, err_path] }, then: [{ set: [result.err, { call: [io.read_file, err_path] }] }] }
+            - return: result
+
+      # Opens the store `dir`, creating the bare repository when it does not exist.
+      - def:
+          name: open
+          args: [[dir, string], [problem, list<string>]]
+          return: bool
+          body:
+            - decl: [where, path, { call: [path.from_string, dir] }]
+            - if:
+                condition: { eq: [{ call: [io.is_dir, where] }, false] }
+                then:
+                  - decl: [init_args, list<string>, ["init", "--bare", "--quiet", "--", dir]]
+                  - decl: [made, GitResult, { call: [<.git, init_args, "", true] }]
+                  - if:
+                      condition: { neq: [made.code, 0] }
+                      then:
+                        - call: [problem.push, "store ${dir}: git init failed: ${made.err}"]
+                        - return: false
+            - set: [<.git_dir, { call: [io.realpath, dir] }]
+            - decl: [ask, list<string>, ["rev-parse", "--is-bare-repository"]]
+            - decl: [bare, GitResult, { call: [<.git, ask, "", false] }]
+            - if:
+                condition: { "||": [{ neq: [bare.code, 0] }, { neq: [{ call: [first_line, bare.out] }, "true"] }] }
+                then:
+                  - call: [problem.push, "store ${dir}: not a bare git repository (a directory that does not exist yet is created as one)"]
+                  - set: [<.git_dir, ""]
+                  - return: false
+            - return: true
+
+      # The commit a revision of the store names, "" if none.
+      - def:
+          name: resolve
+          args: [[revision, string]]
+          return: string
+          body:
+            - if: { condition: { eq: [{ call: [store_name_ok, revision] }, false] }, then: [{ return: "" }] }
+            - decl: [ask, list<string>, ["rev-parse", "--verify", "--quiet", "${revision}^{commit}"]]
+            - decl: [found, GitResult, { call: [<.git, ask, "", false] }]
+            - if: { condition: { neq: [found.code, 0] }, then: [{ return: "" }] }
+            - return: { call: [first_line, found.out] }
+
+      # One file of a commit of the store, "" if it has none.
+      - def:
+          name: read_file
+          args: [[commit, string], [name, string]]
+          return: string
+          body:
+            - decl: [ask, list<string>, ["cat-file", "blob", "${commit}:${name}"]]
+            - decl: [found, GitResult, { call: [<.git, ask, "", false] }]
+            - if: { condition: { neq: [found.code, 0] }, then: [{ return: "" }] }
+            - return: found.out
+
+      # A text as a blob of the store; its id, "" on failure.
+      - def:
+          name: blob
+          args: [[content, string]]
+          return: string
+          body:
+            - decl: [file, string, "${<.work}/blob"]
+            - if: { condition: { neq: [{ call: [io.write_file, { call: [path.from_string, file] }, content] }, 0] }, then: [{ return: "" }] }
+            - decl: [ask, list<string>, ["hash-object", "-w", "--", file]]
+            - decl: [made, GitResult, { call: [<.git, ask, "", false] }]
+            - if: { condition: { neq: [made.code, 0] }, then: [{ return: "" }] }
+            - return: { call: [first_line, made.out] }
+
+      # The run as a commit on its branch; the commit, "" and a problem on
+      # failure.  The branch moves only if no other run moved it meanwhile.
+      - def:
+          name: commit
+          args: [[entry, StoreCommit], [problem, list<string>]]
+          return: string
+          body:
+            - decl: [tree_lines, list<string>]
+            - decl: [nix, i32, 0]
+            - while:
+                condition: { lt: [nix, entry.names.len] }
+                body:
+                  - decl: [name, string, { at: [entry.names, nix] }]
+                  - decl: [blob_id, string, { call: [<.blob, { at: [entry.contents, nix] }] }]
+                  - if:
+                      condition: { eq: [blob_id.len, 0] }
+                      then:
+                        - call: [problem.push, "store: cannot write ${name}"]
+                        - return: ""
+                  - call: [tree_lines.push, "100644 blob ${blob_id}\t${name}\n"]
+                  - set: [nix, { "+": [nix, 1] }]
+            - decl: [tree_file, string, "${<.work}/tree"]
+            - call: [io.write_file, { call: [path.from_string, tree_file] }, { call: [tree_lines.join, ""] }]
+            - decl: [mktree, list<string>, ["mktree"]]
+            - decl: [tree, GitResult, { call: [<.git, mktree, tree_file, false] }]
+            - if:
+                condition: { neq: [tree.code, 0] }
+                then:
+                  - call: [problem.push, "store: git mktree failed: ${tree.err}"]
+                  - return: ""
+            - decl: [ref_name, string, "refs/heads/${entry.branch}"]
+            - decl: [parent, string, { call: [<.resolve, ref_name] }]
+            - decl: [message_file, string, "${<.work}/message"]
+            - call: [io.write_file, { call: [path.from_string, message_file] }, entry.message]
+            - decl: [make, list<string>, ["-c", "user.name=oculus", "-c", "user.email=oculus@localhost", "commit-tree", { call: [first_line, tree.out] }, "-F", message_file]]
+            - if: { condition: { gt: [parent.len, 0] }, then: [{ call: [make.push, "-p"] }, { call: [make.push, parent] }] }
+            - decl: [made, GitResult, { call: [<.git, make, "", false] }]
+            - if:
+                condition: { neq: [made.code, 0] }
+                then:
+                  - call: [problem.push, "store: git commit-tree failed: ${made.err}"]
+                  - return: ""
+            - decl: [commit_id, string, { call: [first_line, made.out] }]
+            # the old value guards against a run that committed meanwhile (all
+            # zeros: the branch must not exist yet)
+            - decl: [old, string, parent]
+            - if: { condition: { eq: [old.len, 0] }, then: [{ set: [old, "0000000000000000000000000000000000000000"] }] }
+            - decl: [move, list<string>, ["update-ref", "-m", "oculus run", ref_name, commit_id, old]]
+            - decl: [moved, GitResult, { call: [<.git, move, "", false] }]
+            - if:
+                condition: { neq: [moved.code, 0] }
+                then:
+                  - call: [problem.push, "store: branch ${entry.branch} moved meanwhile, run not recorded: ${moved.err}"]
+                  - return: ""
+            - if:
+                condition: { gt: [entry.tag.len, 0] }
+                then:
+                  - decl: [mark, list<string>, ["update-ref", "refs/tags/${entry.tag}", commit_id]]
+                  - decl: [marked, GitResult, { call: [<.git, mark, "", false] }]
+                  - if: { condition: { neq: [marked.code, 0] }, then: [{ call: [problem.push, "store: cannot set tag ${entry.tag}: ${marked.err}"] }] }
+            - return: commit_id
+
+      # The git commit and branch of the sources at `root`, "" each if it is no checkout.
+      - def:
+          name: source_revision
+          args: [[root, string]]
+          return: list<string>
+          body:
+            - decl: [out, list<string>, ["", ""]]
+            - decl: [ask, list<string>, ["-C", root, "rev-parse", "HEAD"]]
+            - decl: [head, GitResult, { call: [<.git, ask, "", true] }]
+            - if: { condition: { neq: [head.code, 0] }, then: [{ return: out }] }
+            - idx: [out, 0, { call: [first_line, head.out] }]
+            - decl: [ask_branch, list<string>, ["-C", root, "rev-parse", "--abbrev-ref", "HEAD"]]
+            - decl: [branch, GitResult, { call: [<.git, ask_branch, "", true] }]
+            - if: { condition: { eq: [branch.code, 0] }, then: [{ idx: [out, 1, { call: [first_line, branch.out] }] }] }
+            - return: out
+
+# The first line of `text` without the line end.
+- def:
+    name: first_line
+    args: [[text, string]]
+    return: string
+    body:
+      - decl: [rows, list<string>, { call: [text.split, "\n"] }]
+      - if: { condition: { eq: [rows.len, 0] }, then: [{ return: "" }] }
+      - return: { at: [rows, 0] }
+
+# A ref or revision name that git will not take for an option.
+- def:
+    name: store_name_ok
+    args: [[name, string]]
+    return: bool
+    body:
+      - return: { eq: [{ call: [regex.match, "[A-Za-z0-9_][A-Za-z0-9._/~^-]*", name] }, 1] }
