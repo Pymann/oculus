@@ -210,7 +210,7 @@
           body:
             - decl: [row, ref<LocFile>, { at: [report.files, fix] }]
             - if:
-                condition: { "||": [all, { eq: [{ call: [regex.search, "^${language}$", row.language] }, 0] }] }
+                condition: { "||": [all, { eq: [row.language, language] }] }
                 then:
                   - decl: [value, i32, row.code]
                   - if: { condition: { eq: [which, 0] }, then: [{ set: [value, row.blank] }] }
@@ -233,7 +233,7 @@
           body:
             - decl: [one, ref<LocFunction>, { at: [report.functions, gix] }]
             - if:
-                condition: { "||": [all, { eq: [{ call: [regex.search, "^${language}$", one.language] }, 0] }] }
+                condition: { "||": [all, { eq: [one.language, language] }] }
                 then:
                   - decl: [value, i32, one.nesting]
                   - if: { condition: { eq: [which, 0] }, then: [{ set: [value, one.lines] }] }
