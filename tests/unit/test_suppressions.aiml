@@ -1,0 +1,62 @@
+# The oculus-ignore comment parser and the split into kept and suppressed findings.
+
+- import: "src/report/suppressions.aiml"
+- import: "src/report/reporter.aiml"
+
+- def:
+    name: expect_text
+    args: [[what, string], [got, string], [want, string]]
+    return: i32
+    body:
+      - if: { condition: { eq: [got, want] }, then: [{ return: 0 }] }
+      - call: [io.write, io.stderr, "FAIL ${what}: got [${got}] want [${want}]\n"]
+      - return: 1
+
+- def:
+    name: parsed
+    args: [[text, string]]
+    return: string
+    body:
+      - decl: [parts, list<string>, { call: [suppression_of, text] }]
+      - if: { condition: { eq: [parts.len, 0] }, then: [{ return: "none" }] }
+      - return: "${{ at: [parts, 0] }}|${{ at: [parts, 1] }}"
+
+- def:
+    name: main
+    args: []
+    return: i32
+    body:
+      - decl: [fails, i32, 0]
+      - set: [fails, { "+": [fails, { call: [expect_text, "line comment", { call: [parsed, "  x = 1; // oculus-ignore OC-0248: sized by the header"] }, "OC-0248|sized by the header"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "block comment", { call: [parsed, "/* oculus-ignore OC-0011, OC-0248: two rules */"] }, "OC-0011, OC-0248|two rules"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "no reason", { call: [parsed, "// oculus-ignore OC-0011"] }, "OC-0011|"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "empty reason", { call: [parsed, "// oculus-ignore OC-0011:   "] }, "OC-0011|"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "no rule", { call: [parsed, "// oculus-ignore: everything"] }, "none"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "not a comment", { call: [parsed, "puts(\"oculus-ignore OC-0011: x\");"] }, "none"] }] }]
+      - decl: [both, bool, { call: [names_rule, "OC-0011, OC-0248", 248] }]
+      - decl: [other, bool, { call: [names_rule, "OC-0011", 248] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "names rule", "${both} ${other}", "true false"] }] }]
+      - decl: [alone, bool, { call: [comment_only, "    // oculus-ignore OC-0011: x"] }]
+      - decl: [code, bool, { call: [comment_only, "  x; // oculus-ignore OC-0011: x"] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "comment only", "${alone} ${code}", "true false"] }] }]
+      # a suppressed finding leaves the text report
+      - decl: [hit, Finding]
+      - set: [hit.file_name, "a.c"]
+      - set: [hit.rule_id, 11]
+      - set: [hit.justification, "reason"]
+      - decl: [found, list<Finding>]
+      - call: [found.push, hit]
+      - decl: [kept, list<Finding>, { call: [pick_suppressed, found, false] }]
+      - decl: [taken, list<Finding>, { call: [pick_suppressed, found, true] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "split", "${kept.len} ${taken.len}", "0 1"] }] }]
+      - decl: [rep, ptr<Reporter>, { new: Reporter }]
+      - decl: [json, string, { call: [rep.render_json, kept, kept, taken] }]
+      - if:
+          condition: { lt: [{ call: [json.index_of, "\"justification\": \"reason\""] }, 0] }
+          then:
+            - call: [io.write, io.stderr, "FAIL json suppressed: ${json}\n"]
+            - set: [fails, { "+": [fails, 1] }]
+      - free: [rep]
+      - if: { condition: { gt: [fails, 0] }, then: [{ return: 1 }] }
+      - call: [io.write, io.stdout, "PASS test_suppressions\n"]
+      - return: 0

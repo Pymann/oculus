@@ -136,6 +136,18 @@ flowchart TD
    (`baseline`, `v1.2`, `runs~3`, a commit) when it is no file. `--no-record`
    compares without committing. The history of findings and metrics over the
    runs is `git log runs` of the store.
+9. **Inline suppressions.** A comment `// oculus-ignore OC-0248: reason` (or
+   `/* ... */`, several ids separated by commas) on the line of a finding, or
+   alone on the line above it, takes that rule's finding out of the report
+   (`src/report/suppressions.aiml`). The justification after the colon is
+   mandatory: a comment without one suppresses nothing and is a warning on
+   stderr. A suppressed finding is a deviation: it does not count for the exit
+   code and is not listed in text and CSV; JSON lists it under `suppressed`
+   with its `justification`, SARIF as a result with `suppressions` (kind
+   `inSource`, the justification), HTML as a deviation record (rule, rule key,
+   place, function, justification, line of the comment, message). Against a
+   baseline a suppressed finding is not "fixed"; `run.json` of the store
+   counts the deviations (`suppressed_findings`).
 
 ## 4. Rules and metrics
 

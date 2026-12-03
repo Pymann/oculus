@@ -25,6 +25,10 @@
       # against a baseline (src/report/baseline.aiml): "" no baseline, "new",
       # "unchanged", or "absent" for a finding of the baseline that is gone
       - [baseline_state, string, ""]
+      # an inline suppression (src/report/suppressions.aiml): its justification and
+      # the line of its comment; "" and 0 when the finding is not suppressed
+      - [justification, string, ""]
+      - [suppression_line, i32, 0]
 
 # The displayed form of a rule id: 7 -> "OC-0007".  The id itself is the number.
 - def:

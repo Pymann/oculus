@@ -15,6 +15,7 @@
 - import: "src/scan/program_split.aiml"
 - import: "src/report/fingerprint.aiml"
 - import: "src/report/history.aiml"
+- import: "src/report/suppressions.aiml"
 
 - def:
     name: usage_text
@@ -152,11 +153,26 @@
             - if: { condition: { eq: [{ call: [report_format_code, opts.format] }, 4] }, then: [{ set: [loc_text, { call: [loc_page, scanned, runtime.scanner.loc_report, specs, elapsed] }] }] }
             - if: { condition: { eq: [{ call: [emit_report, loc_text, opts.output] }, false] }, then: [{ return: 2 }] }
             - return: 0
-      - decl: [found, list<Finding>, { call: [fold_macro_uses, scanned, opts.macro_use_findings, opts.count_macro_uses] }]
-      - if: { condition: opts.fingerprints, then: [{ call: [assign_fingerprints, found, runtime.scanner.loc_report.functions, { call: [source_root_dir, opts.source_root] }] }] }
+      - decl: [folded, list<Finding>, { call: [fold_macro_uses, scanned, opts.macro_use_findings, opts.count_macro_uses] }]
+      - if: { condition: opts.fingerprints, then: [{ call: [assign_fingerprints, folded, runtime.scanner.loc_report.functions, { call: [source_root_dir, opts.source_root] }] }] }
+      # oculus-ignore comments (src/report/suppressions.aiml)
+      - decl: [split, SuppressionResult, { call: [apply_suppressions, folded] }]
+      - decl: [nix, i32, 0]
+      - while:
+          condition: { lt: [nix, split.notes.len] }
+          body:
+            - call: [io.write, io.stderr, "oculus: warning: ${{ at: [split.notes, nix] }}\n"]
+            - set: [nix, { "+": [nix, 1] }]
+      - decl: [every, list<Finding>]
+      - decl: [kept_part, list<Finding>, split.kept]
+      - decl: [suppressed_part, list<Finding>, split.suppressed]
+      - call: [every.extend, kept_part]
+      - call: [every.extend, suppressed_part]
       # the baseline (a file or the run store) and what changed against it
       - decl: [history, ptr<RunHistory>, { new: RunHistory }]
-      - if: { condition: { eq: [{ call: [history.prepare, found, opts] }, false] }, then: [{ return: { call: [history.fail] } }] }
+      - if: { condition: { eq: [{ call: [history.prepare, every, opts] }, false] }, then: [{ return: { call: [history.fail] } }] }
+      - decl: [found, list<Finding>, { call: [pick_suppressed, every, false] }]
+      - decl: [suppressed, list<Finding>, { call: [pick_suppressed, every, true] }]
       - decl: [recording, bool, { "&&": [{ gt: [opts.store.len, 0] }, { eq: [opts.no_record, false] }] }]
       - decl: [html, bool, { eq: [{ call: [report_format_code, opts.format] }, 4] }]
       - if:
@@ -173,11 +189,12 @@
             - set: [page.elapsed_ms, elapsed]
             - set: [page.baseline, history.label]
             - set: [page.fixed, history.fixed]
+            - set: [page.suppressed, suppressed]
             - set: [report_text, { call: [render_html, found, runtime.scanner.loc_report, true, page] }]
-      - if: { condition: { eq: [html, false] }, then: [{ set: [report_text, { call: [runtime.reporter.render_compared, found, history.fixed, opts.format] }] }] }
+      - if: { condition: { eq: [html, false] }, then: [{ set: [report_text, { call: [runtime.reporter.render_compared, found, history.fixed, suppressed, opts.format] }] }] }
       - if: { condition: { eq: [{ call: [emit_report, report_text, opts.output] }, false] }, then: [{ return: { call: [history.fail] } }] }
       - decl: [json_text, string, ""]
-      - if: { condition: { "||": [recording, { gt: [opts.save_baseline.len, 0] }] }, then: [{ set: [json_text, { call: [runtime.reporter.render_json, found, history.fixed] }] }] }
+      - if: { condition: { "||": [recording, { gt: [opts.save_baseline.len, 0] }] }, then: [{ set: [json_text, { call: [runtime.reporter.render_json, found, history.fixed, suppressed] }] }] }
       - if:
           condition: { "&&": [{ gt: [opts.save_baseline.len, 0] }, { eq: [{ call: [emit_report, json_text, opts.save_baseline] }, false] }] }
           then: [{ return: { call: [history.fail] } }]
@@ -186,6 +203,7 @@
           then:
             - set: [history.elapsed_ms, elapsed]
             - set: [history.units, units.len]
+            - set: [history.suppressed, suppressed.len]
             - decl: [texts, list<string>, [json_text, { call: [render_loc, runtime.scanner.loc_report, "json"] }]]
             - decl: [commit, string, { call: [history.record, found, opts, texts] }]
             - if: { condition: { gt: [history.problem.len, 0] }, then: [{ return: { call: [history.fail] } }] }

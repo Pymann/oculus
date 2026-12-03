@@ -1,0 +1,145 @@
+# Inline suppressions: a comment
+#
+#   // oculus-ignore OC-0248: the buffer is sized by the protocol header
+#   /* oculus-ignore OC-0011, OC-0248: reason */
+#
+# on the line of a finding, or alone on the line above it, takes the finding of
+# each named rule out of the report and keeps it as a deviation: the finding
+# with the justification.  The justification is mandatory; a comment without
+# one suppresses nothing and is noted on stderr.  Deviations are listed in JSON
+# (`suppressed`), SARIF (`suppressions`, kind inSource) and HTML (deviation
+# records), and do not count for the exit code.
+
+- import: "src/report/finding.aiml"
+
+- model:
+    name: SuppressionResult
+    fields:
+      # the findings still reported, the suppressed ones (with justification)
+      - [kept, list<Finding>]
+      - [suppressed, list<Finding>]
+      # comments that suppress nothing because the justification is missing
+      - [notes, list<string>]
+
+# The suppression comment of a line: [rules, justification], with rules as
+# written ("OC-0011, OC-0248"); [] if the line has none.
+- def:
+    name: suppression_of
+    args: [[text, string]]
+    return: list<string>
+    body:
+      - decl: [none, list<string>]
+      - if: { condition: { lt: [{ call: [text.index_of, "oculus-ignore"] }, 0] }, then: [{ return: none }] }
+      - decl: [parts, list<string>, { call: [regex.find, "(?://|/\\*)\\s*oculus-ignore\\s+(OC-\\d+(?:\\s*,\\s*OC-\\d+)*)\\s*(?::(.*))?$", text] }]
+      - if: { condition: { lt: [parts.len, 3] }, then: [{ return: none }] }
+      - decl: [why, string, { at: [parts, 2] }]
+      - set: [why, { call: [regex.replace, "\\*/\\s*$", why, ""] }]
+      - set: [why, { call: [regex.replace, "^\\s+", why, ""] }]
+      - set: [why, { call: [regex.replace, "\\s+$", why, ""] }]
+      - decl: [out, list<string>, [{ at: [parts, 1] }, why]]
+      - return: out
+
+# True when the line holds nothing but a comment.
+- def:
+    name: comment_only
+    args: [[text, string]]
+    return: bool
+    body:
+      - return: { eq: [{ call: [regex.match, "\\s*(?://.*|/\\*.*)", text] }, 1] }
+
+# Whether `rules` ("OC-0011, OC-0248") names the rule id.
+- def:
+    name: names_rule
+    args: [[rules, string], [rule_id, i32]]
+    return: bool
+    body:
+      - decl: [wanted, string, { call: [format_rule_id, rule_id] }]
+      - decl: [ids, list<string>, { call: [regex.find_all, "OC-\\d+", rules] }]
+      - return: { call: [ids.contains, wanted] }
+
+# Splits `findings` into the ones still reported and the suppressed ones.
+- def:
+    name: apply_suppressions
+    args: [[findings, list<Finding>]]
+    return: SuppressionResult
+    body:
+      - decl: [result, SuppressionResult]
+      - decl: [texts, map<string:i32>]
+      - decl: [files, list<list<string>>]
+      - decl: [noted, map<string:i32>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, findings.len] }
+          body:
+            - decl: [hit, Finding, { at: [findings, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - if:
+                condition: { eq: [{ call: [texts.has, hit.file_name] }, 0] }
+                then:
+                  - call: [texts.set, hit.file_name, files.len]
+                  - decl: [rows, list<string>]
+                  - decl: [where, path, { call: [path.from_string, hit.file_name] }]
+                  - if:
+                      condition: { call: [io.is_file, where] }
+                      then:
+                        - decl: [content, string, { call: [io.read_file, where] }]
+                        - if: { condition: { gte: [{ call: [content.index_of, "oculus-ignore"] }, 0] }, then: [{ set: [rows, { call: [content.split, "\n"] }] }] }
+                  - call: [files.push, rows]
+            - decl: [rows, list<string>, { at: [files, { call: [texts.get, hit.file_name, 0] }] }]
+            # the comment on the finding's line, else alone on the line above
+            - decl: [found, list<string>]
+            - decl: [at_line, i32, 0]
+            - if:
+                condition: { "&&": [{ gte: [hit.line, 1] }, { lte: [hit.line, rows.len] }] }
+                then:
+                  - set: [found, { call: [suppression_of, { at: [rows, { "-": [hit.line, 1] }] }] }]
+                  - set: [at_line, hit.line]
+            - if:
+                condition: { "&&": [{ eq: [found.len, 0] }, { "&&": [{ gte: [hit.line, 2] }, { lte: [hit.line, { "+": [rows.len, 1] }] }] }] }
+                then:
+                  - decl: [above, string, { at: [rows, { "-": [hit.line, 2] }] }]
+                  - if:
+                      condition: { call: [comment_only, above] }
+                      then:
+                        - set: [found, { call: [suppression_of, above] }]
+                        - set: [at_line, { "-": [hit.line, 1] }]
+            - decl: [applies, bool, false]
+            - if: { condition: { gt: [found.len, 0] }, then: [{ set: [applies, { call: [names_rule, { at: [found, 0] }, hit.rule_id] }] }] }
+            - decl: [why, string, ""]
+            - if: { condition: applies, then: [{ set: [why, { at: [found, 1] }] }] }
+            - if:
+                condition: { "&&": [applies, { eq: [why.len, 0] }] }
+                then:
+                  - decl: [place, string, "${hit.file_name}:${at_line}"]
+                  - if:
+                      condition: { eq: [{ call: [noted.has, place] }, 0] }
+                      then:
+                        - call: [noted.set, place, 1]
+                        - call: [result.notes.push, "${place}: oculus-ignore without a justification suppresses nothing (write `oculus-ignore OC-nnnn: reason`)"]
+            - if:
+                condition: { gt: [why.len, 0] }
+                then:
+                  - set: [hit.justification, why]
+                  - set: [hit.suppression_line, at_line]
+                  - call: [result.suppressed.push, hit]
+                else:
+                  - call: [result.kept.push, hit]
+      - return: result
+
+# The findings with (`suppressed` true) or without a justification.
+- def:
+    name: pick_suppressed
+    args: [[findings, list<Finding>], [suppressed, bool]]
+    return: list<Finding>
+    body:
+      - decl: [out, list<Finding>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, findings.len] }
+          body:
+            - decl: [hit, Finding, { at: [findings, idx] }]
+            - decl: [has_one, bool, { gt: [hit.justification.len, 0] }]
+            - if: { condition: { "&&": [has_one, suppressed] }, then: [{ call: [out.push, hit] }] }
+            - if: { condition: { "&&": [{ eq: [has_one, false] }, { eq: [suppressed, false] }] }, then: [{ call: [out.push, hit] }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - return: out

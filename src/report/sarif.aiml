@@ -43,15 +43,16 @@
     return: string
     body:
       - decl: [none, list<Finding>]
-      - return: { call: [render_sarif_compared, findings, none] }
+      - return: { call: [render_sarif_compared, findings, none, none] }
 
 # With a baseline every result has its baselineState ("new", "unchanged"), and
 # the findings of the baseline that are gone follow as results "absent" (SARIF
 # 2.1.0 section 3.27.24).  Each result carries the fingerprint as
-# partialFingerprints "oculus/v1".
+# partialFingerprints "oculus/v1".  The findings an oculus-ignore comment takes
+# out follow with a suppression of kind inSource and its justification (3.35).
 - def:
     name: render_sarif_compared
-    args: [[findings, list<Finding>], [fixed, list<Finding>]]
+    args: [[findings, list<Finding>], [fixed, list<Finding>], [suppressed, list<Finding>]]
     return: string
     body:
       - decl: [rules, list<string>]
@@ -60,6 +61,7 @@
       - decl: [listed, list<Finding>]
       - call: [listed.extend, findings]
       - call: [listed.extend, fixed]
+      - call: [listed.extend, suppressed]
       - decl: [idx, i32, 0]
       - while:
           condition: { lt: [idx, listed.len] }
@@ -82,6 +84,7 @@
             - decl: [extra, string, ""]
             - if: { condition: { gt: [hit.fingerprint.len, 0] }, then: [{ set: [extra, ", \"partialFingerprints\": { \"oculus/v1\": \"${hit.fingerprint}\" }"] }] }
             - if: { condition: { gt: [hit.baseline_state.len, 0] }, then: [{ set: [extra, "${extra}, \"baselineState\": \"${hit.baseline_state}\""] }] }
+            - if: { condition: { gt: [hit.justification.len, 0] }, then: [{ set: [extra, "${extra}, \"suppressions\": [ { \"kind\": \"inSource\", \"justification\": ${{ call: [json_text, hit.justification] }} } ]"] }] }
             - call: [results.push, "      { \"ruleId\": \"${rid}\", \"ruleIndex\": ${slot}, \"level\": \"${level}\", \"message\": { \"text\": ${message} }, \"locations\": [ { \"physicalLocation\": { \"artifactLocation\": { \"uri\": ${uri} }, \"region\": { \"startLine\": ${line}, \"startColumn\": ${column} } } } ]${extra} }"]
             - set: [idx, { "+": [idx, 1] }]
       - decl: [rule_text, string, { call: [rules.join, ",\n"] }]

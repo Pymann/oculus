@@ -124,6 +124,18 @@ for fe in inproc json; do
     expect "store-tag-needs-store/$fe" 2 - "$OCULUS" $V2 --tag baseline
     rm -rf "$BLT"
 
+    # Inline suppressions (tests/e2e/suppressions/calc.c): a justified
+    # oculus-ignore on the line or alone on the line above takes the finding out;
+    # one without a justification or for another rule does not.
+    SUP="$(realpath tests/e2e/suppressions)"
+    SUPT="$(mktemp -d)"
+    expect "suppress-text/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --single-rule 11 $SUP/calc.c 2>$SUPT/err); [ \$? -eq 1 ] && [ \"\$(echo \"\$out\" | cut -d: -f2 | tr '\n' ' ')\" = '17 24 ' ] && grep -q 'calc.c:16: oculus-ignore without a justification suppresses nothing' $SUPT/err"
+    expect "suppress-json/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 11 --format json $SUP/calc.c 2>/dev/null > $SUPT/r.json; [ \$(grep -c '\"justification\": \"kept to test' $SUPT/r.json) -eq 2 ]"
+    expect "suppress-sarif/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 11 --format sarif $SUP/calc.c 2>/dev/null > $SUPT/r.sarif; [ \$(grep -c '\"suppressions\": \[ { \"kind\": \"inSource\", \"justification\": \"kept to test' $SUPT/r.sarif) -eq 2 ]"
+    expect "suppress-html/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 11 --format html $SUP/calc.c 2>/dev/null > $SUPT/r.html; grep -q 'id=\"deviation-records\"' $SUPT/r.html && grep -q '<td>kept to test a comment on the line above</td>' $SUPT/r.html"
+    expect "suppress-all-gone/$fe" 0 - sh -c "sed -e 's|// oculus-ignore OC-0011\$|// oculus-ignore OC-0011: justified now|' -e 's|OC-0248: names|OC-0011: names|' $SUP/calc.c > $SUPT/calc.c; out=\$(\"$OCULUS\" --frontend $fe --single-rule 11 $SUPT/calc.c 2>/dev/null); [ \$? -eq 0 ] && [ -z \"\$out\" ]"
+    rm -rf "$SUPT"
+
     if tests/run_catalog.sh "$OCULUS" $fe; then :; else fails=$((fails + 1)); fi
 done
 

@@ -65,7 +65,7 @@
       - set: [fails, { "+": [fails, { call: [expect_text, "new count", "${news}", "1"] }] }]
       # text lists only the new findings
       - decl: [rep, ptr<Reporter>, { new: Reporter }]
-      - set: [fails, { "+": [fails, { call: [expect_text, "text new only", { call: [rep.render_compared, found, fixed, "text"] }, "a.c:0:0: OC-0011: \n"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "text new only", { call: [rep.render_compared, found, fixed, fixed, "text"] }, "a.c:0:0: OC-0011: \n"] }] }]
       - free: [rep]
       - if: { condition: { gt: [fails, 0] }, then: [{ return: 1 }] }
       - call: [io.write, io.stdout, "PASS test_baseline\n"]

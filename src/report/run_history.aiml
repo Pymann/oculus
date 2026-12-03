@@ -36,6 +36,8 @@
       - [findings, i32, 0]
       - [new_findings, i32, 0]
       - [absent_findings, i32, 0]
+      # findings an oculus-ignore comment takes out (deviations)
+      - [suppressed_findings, i32, 0]
       - [by_severity, list<RunCount>]
       - [by_rule, list<RunCount>]
 

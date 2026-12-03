@@ -18,6 +18,8 @@
       - [function_name, string, ""]
       - [fingerprint, string, ""]
       - [baseline_state, string, ""]
+      # a suppressed finding: the justification of its oculus-ignore comment
+      - [justification, string, ""]
 
 # `fixed`: the findings of the baseline that are gone (baseline_state "absent").
 - model:
@@ -25,6 +27,8 @@
     fields:
       - [findings, list<JsonFinding>]
       - [fixed, list<JsonFinding>]
+      # findings taken out by an oculus-ignore comment, with their justification
+      - [suppressed, list<JsonFinding>]
 
 - class:
     name: Reporter
@@ -35,20 +39,22 @@
           return: string
           body:
             - decl: [none, list<Finding>]
-            - return: { call: [<.render_compared, findings, none, format] }
+            - return: { call: [<.render_compared, findings, none, none, format] }
 
       # Against a baseline (src/report/baseline.aiml): `findings` carry their
       # baseline_state, `fixed` are the findings of the baseline that are gone.
       # Text and CSV list only the new findings then; JSON and SARIF all of them
-      # with their state, and the fixed ones.
+      # with their state, and the fixed ones.  `suppressed`: the findings an
+      # oculus-ignore comment takes out (src/report/suppressions.aiml), only in
+      # JSON and SARIF.
       - def:
           name: render_compared
-          args: [[findings, list<Finding>], [fixed, list<Finding>], [format, string]]
+          args: [[findings, list<Finding>], [fixed, list<Finding>], [suppressed, list<Finding>], [format, string]]
           return: string
           body:
             - decl: [code, i32, { call: [report_format_code, format] }]
-            - if: { condition: { eq: [code, 1] }, then: [{ return: { call: [<.render_json, findings, fixed] } }] }
-            - if: { condition: { eq: [code, 3] }, then: [{ return: { call: [render_sarif_compared, findings, fixed] } }] }
+            - if: { condition: { eq: [code, 1] }, then: [{ return: { call: [<.render_json, findings, fixed, suppressed] } }] }
+            - if: { condition: { eq: [code, 3] }, then: [{ return: { call: [render_sarif_compared, findings, fixed, suppressed] } }] }
             - decl: [listed, list<Finding>, { call: [new_findings_only, findings] }]
             - if: { condition: { eq: [code, 2] }, then: [{ return: { call: [<.render_csv, listed] } }] }
             - return: { call: [<.render_text, listed] }
@@ -99,12 +105,13 @@
 
       - def:
           name: render_json
-          args: [[findings, list<Finding>], [fixed, list<Finding>]]
+          args: [[findings, list<Finding>], [fixed, list<Finding>], [suppressed, list<Finding>]]
           return: string
           body:
             - decl: [report, JsonReport]
             - set: [report.findings, { call: [json_findings, findings] }]
             - set: [report.fixed, { call: [json_findings, fixed] }]
+            - set: [report.suppressed, { call: [json_findings, suppressed] }]
             - decl: [style, JsonStyle]
             - set: [style.bare, 1]
             - set: [style.pretty, 1]
@@ -132,6 +139,7 @@
             - set: [row.function_name, hit.function_name]
             - set: [row.fingerprint, hit.fingerprint]
             - set: [row.baseline_state, hit.baseline_state]
+            - set: [row.justification, hit.justification]
             - call: [rows.push, row]
             - set: [idx, { "+": [idx, 1] }]
       - return: rows

@@ -69,6 +69,8 @@
       - [elapsed_ms, i64, 0]
       - [baseline, string, ""]
       - [fixed, list<Finding>]
+      # findings an oculus-ignore comment takes out: the deviation records
+      - [suppressed, list<Finding>]
 
 # A count per key in first-seen order: keys and counts side by side.
 - model:
@@ -194,6 +196,7 @@
           th { background: var(--head); position: sticky; top: 0; cursor: pointer; user-select: none; white-space: nowrap; }
           #findings td:nth-child(5), #findings td:nth-child(6), #findings td:nth-child(7) { white-space: nowrap; }
           #findings td:first-child { min-width: 12ch; }
+          #deviation-records td:nth-child(-n+5), #fixed-findings td:nth-child(-n+4) { white-space: nowrap; }
           td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
           td { word-break: break-word; }
           .sev-error { color: var(--error); font-weight: 600; }
@@ -306,6 +309,7 @@
           then:
             - decl: [new_count, i32, { call: [count_state, findings, "new"] }]
             - call: [out.push, "<div class=\"tile\"><b class=\"state-new\">${new_count}</b>new</div><div class=\"tile\"><b class=\"state-absent\">${run.fixed.len}</b>fixed</div>"]
+      - if: { condition: { gt: [run.suppressed.len, 0] }, then: [{ call: [out.push, "<div class=\"tile\"><b>${run.suppressed.len}</b>deviations</div>"] }] }
       - call: [out.push, "<div class=\"tile\"><b>${rules.keys.len}</b>rules</div><div class=\"tile\"><b>${files.keys.len}</b>files</div></div>\n"]
       - if: { condition: compared, then: [{ call: [out.push, "<p class=\"muted\">Compared with the baseline <code>${{ call: [html_text, run.baseline] }}</code>: findings are new, unchanged, or fixed (in the baseline, gone now).</p>\n"] }] }
       - call: [out.push, "<h2 id=\"by-rules\">By rule</h2><div class=\"box\">"]
@@ -324,6 +328,7 @@
       - call: [out.push, { call: [rows.join, ""] }]
       - call: [out.push, "</tbody></table></div>\n"]
       - if: { condition: compared, then: [{ call: [out.push, { call: [html_fixed, run.fixed] }] }] }
+      - if: { condition: { gt: [run.suppressed.len, 0] }, then: [{ call: [out.push, { call: [html_deviations, run.suppressed, keys] }] }] }
       - return: { call: [out.join, ""] }
 
 # The findings of the baseline that are gone.
@@ -341,6 +346,28 @@
           body:
             - decl: [gone, Finding, { at: [fixed, idx] }]
             - decl: [cells, list<string>, [gone.file_name, "${gone.line}", gone.function_name, { call: [format_rule_id, gone.rule_id] }, gone.severity, gone.message]]
+            - call: [out.push, { call: [html_row, cells, -1] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - call: [out.push, "</tbody></table></div>\n"]
+      - return: { call: [out.join, ""] }
+
+# The deviation records: each finding an oculus-ignore comment takes out, with
+# the place of the comment and its justification.
+- def:
+    name: html_deviations
+    args: [[suppressed, list<Finding>], [keys, map<string:string>]]
+    return: string
+    body:
+      - decl: [out, list<string>]
+      - call: [out.push, "<h2 id=\"deviations\">Deviations</h2><p class=\"muted\">Findings taken out by an <code>oculus-ignore</code> comment in the source, one record each: rule, place, the justification written there. They do not count as findings.</p><div class=\"scroll\">"]
+      - call: [out.push, { call: [html_head, "deviation-records", ["rule", "rule key", "file", "line", "function", "justification", "comment at", "message"], -1] }]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, suppressed.len] }
+          body:
+            - decl: [hit, Finding, { at: [suppressed, idx] }]
+            - decl: [rid, string, { call: [format_rule_id, hit.rule_id] }]
+            - decl: [cells, list<string>, [rid, { call: [keys.get, rid, ""] }, hit.file_name, "${hit.line}", hit.function_name, hit.justification, "line ${hit.suppression_line}", hit.message]]
             - call: [out.push, { call: [html_row, cells, -1] }]
             - set: [idx, { "+": [idx, 1] }]
       - call: [out.push, "</tbody></table></div>\n"]
@@ -482,6 +509,7 @@
       - if: { condition: { gt: [report.files.len, 0] }, then: [{ call: [links.push, "<a href=\"#metrics\">Metrics</a>"] }, { call: [links.push, "<a href=\"#stats\">Statistics</a>"] }, { call: [links.push, "<a href=\"#complex\">Complex functions</a>"] }, { call: [links.push, "<a href=\"#file-lines\">Lines per file</a>"] }] }
       - if: { condition: with_findings, then: [{ call: [links.push, "<a href=\"#all-findings\">Findings</a>"] }] }
       - if: { condition: { "&&": [with_findings, { gt: [run.baseline.len, 0] }] }, then: [{ call: [links.push, "<a href=\"#fixed\">Fixed</a>"] }] }
+      - if: { condition: { "&&": [with_findings, { gt: [run.suppressed.len, 0] }] }, then: [{ call: [links.push, "<a href=\"#deviations\">Deviations</a>"] }] }
       - decl: [nav_text, string, { call: [links.join, " · "] }]
       - call: [body.push, "<nav class=\"toc\">${nav_text}</nav>\n"]
       - call: [body.push, summary]

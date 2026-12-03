@@ -18,6 +18,7 @@
       - [problem, list<string>, null, { access: public }]
       - [elapsed_ms, i64, 0, { access: public }]
       - [units, i32, 0, { access: public }]
+      - [suppressed, i32, 0, { access: public }]
     methods:
       # Opens the store and compares `found` with the baseline, if any; false on a problem.
       - def:
@@ -65,6 +66,7 @@
             - set: [run.findings, found.len]
             - set: [run.new_findings, { call: [count_state, found, "new"] }]
             - set: [run.absent_findings, <.fixed.len]
+            - set: [run.suppressed_findings, <.suppressed]
             - decl: [severities, list<string>]
             - decl: [rules, list<string>]
             - decl: [idx, i32, 0]
