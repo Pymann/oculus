@@ -211,6 +211,9 @@
           .state-absent { color: var(--ok); font-weight: 600; }
           .state-unchanged { color: var(--muted); }
           td.state-new, td.state-unchanged { white-space: nowrap; }
+          .pager { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+          .pager button { font: inherit; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; }
+          .pager button:disabled { opacity: 0.4; cursor: default; }
           #findings tbody tr[data-spot]:not([data-spot="-1"]):not(.detail) { cursor: pointer; }
           #findings tbody tr:not(.detail):hover { background: var(--head); }
           tr.detail > td { background: var(--head); padding: 8px 12px; }
@@ -285,7 +288,6 @@
             });
           }
           function sortTable(table, col) {
-            if (table.id == "findings") closeDetails();
             var body = table.tBodies[0], rows = Array.prototype.slice.call(body.rows);
             var numeric = table.tHead.rows[0].cells[col].className == "num";
             var same = table.getAttribute("data-col") == col;
@@ -305,6 +307,26 @@
               th.addEventListener("click", function () { sortTable(table, col); });
             });
           });
+          // the findings list: rows from the JSON block, filtered, sorted and shown
+          // one page at a time (a report can hold 100 000 findings)
+          var listData = null, listView = { rows: [], col: -1, down: false, page: 0, size: 200 };
+          function listInfo() {
+            if (!listData) {
+              var block = document.getElementById("findings-data");
+              try { listData = JSON.parse(block ? block.textContent : "{}"); } catch (e) { listData = {}; }
+              listData.rows = listData.rows || [];
+            }
+            return listData;
+          }
+          // the cells of a row: file, line, col, category, rule, rule key, severity, message, state
+          function listCells(r) {
+            var d = listInfo(), rule = d.rules[r[3]] || ["", "", ""];
+            return [d.files[r[0]], r[1], r[2], rule[2], rule[0], rule[1], r[4], d.messages[r[5]], r[6]];
+          }
+          function listText(r) {
+            if (r.text === undefined) { var c = listCells(r); r.text = (c[0] + " " + c[4] + " " + c[5] + " " + c[7]).toLowerCase(); }
+            return r.text;
+          }
           function applyFilter() {
             closeDetails();
             var text = document.getElementById("filter").value.toLowerCase();
@@ -312,23 +334,75 @@
             var category = document.getElementById("category").value;
             var stateBox = document.getElementById("state");
             var state = stateBox ? stateBox.value : "";
-            var shown = 0;
-            document.querySelectorAll("#findings tbody tr").forEach(function (row) {
-              var ok = row.textContent.toLowerCase().indexOf(text) >= 0 &&
-                       (severity == "" || row.getAttribute("data-severity") == severity) &&
-                       (category == "" || row.getAttribute("data-category") == category) &&
-                       (state == "" || row.getAttribute("data-state") == state);
-              row.style.display = ok ? "" : "none";
-              if (ok) shown++;
+            listView.rows = listInfo().rows.filter(function (r) {
+              var c = listCells(r);
+              return (text == "" || listText(r).indexOf(text) >= 0) && (severity == "" || c[6] == severity) &&
+                     (category == "" || c[3] == category) && (state == "" || c[8] == state);
             });
-            document.getElementById("shown").textContent = shown;
+            sortList();
+            listView.page = 0;
+            renderList();
           }
-          var filterBox = document.getElementById("filter");
-          if (filterBox) {
-            filterBox.addEventListener("input", applyFilter);
+          function sortList() {
+            if (listView.col < 0) return;
+            var col = listView.col, sign = listView.down ? -1 : 1;
+            listView.rows.sort(function (a, b) {
+              var x = listCells(a)[col], y = listCells(b)[col];
+              var r = (typeof x == "number") ? x - y : String(x).localeCompare(String(y));
+              return r != 0 ? sign * r : a[1] - b[1];
+            });
+          }
+          function renderList() {
+            var table = document.getElementById("findings");
+            if (!table) return;
+            closeDetails();
+            var compared = table.tHead.rows[0].cells.length > 8, pages = Math.max(1, Math.ceil(listView.rows.length / listView.size));
+            if (listView.page >= pages) listView.page = pages - 1;
+            var first = listView.page * listView.size, html = [];
+            listView.rows.slice(first, first + listView.size).forEach(function (r) {
+              var c = listCells(r);
+              html.push("<tr data-spot=\"" + r[7] + "\"><td>" + esc(c[0]) + "</td><td class=\"num\">" + c[1] + "</td><td class=\"num\">" + c[2] +
+                        "</td><td>" + esc(c[3]) + "</td><td>" + esc(c[4]) + "</td><td>" + esc(c[5]) + "</td><td class=\"sev-" + esc(c[6]) + "\">" + esc(c[6]) +
+                        "</td><td>" + esc(c[7]) + "</td>" + (compared ? "<td class=\"state-" + esc(c[8]) + "\">" + esc(c[8]) + "</td>" : "") + "</tr>");
+            });
+            table.tBodies[0].innerHTML = html.join("");
+            document.getElementById("shown").textContent = listView.rows.length;
+            var last = Math.min(first + listView.size, listView.rows.length);
+            document.querySelectorAll(".pager .where").forEach(function (span) {
+              span.textContent = listView.rows.length ? (first + 1) + "–" + last + " of " + listView.rows.length + ", page " + (listView.page + 1) + " of " + pages : "no findings";
+            });
+            document.querySelectorAll(".pager button").forEach(function (button) {
+              var go = button.getAttribute("data-go");
+              button.disabled = (go == "first" || go == "prev") ? listView.page == 0 : listView.page >= pages - 1;
+            });
+          }
+          var listTable = document.getElementById("findings");
+          if (listTable) {
+            listTable.querySelectorAll("th").forEach(function (th, col) {
+              th.addEventListener("click", function () {
+                listView.down = listView.col == col ? !listView.down : (col == 1 || col == 2);
+                listView.col = col;
+                sortList();
+                renderList();
+              });
+            });
+            document.querySelectorAll(".pager button").forEach(function (button) {
+              button.addEventListener("click", function () {
+                var go = button.getAttribute("data-go"), pages = Math.ceil(listView.rows.length / listView.size);
+                listView.page = go == "first" ? 0 : go == "prev" ? listView.page - 1 : go == "next" ? listView.page + 1 : pages - 1;
+                renderList();
+              });
+            });
+            document.getElementById("page-size").addEventListener("change", function () {
+              listView.size = parseInt(this.value, 10) || 200;
+              listView.page = 0;
+              renderList();
+            });
+            document.getElementById("filter").addEventListener("input", applyFilter);
             document.getElementById("severity").addEventListener("change", applyFilter);
             document.getElementById("category").addEventListener("change", applyFilter);
             if (document.getElementById("state")) document.getElementById("state").addEventListener("change", applyFilter);
+            applyFilter();
           }
 
 - def:
@@ -341,7 +415,6 @@
       - decl: [rules, HtmlTally]
       - decl: [files, HtmlTally]
       - decl: [compared, bool, { gt: [run.baseline.len, 0] }]
-      - decl: [rows, list<string>]
       - decl: [idx, i32, 0]
       - while:
           condition: { lt: [idx, findings.len] }
@@ -351,15 +424,6 @@
             - call: [tally_add, severities, hit.severity]
             - call: [tally_add, rules, rid]
             - call: [tally_add, files, hit.file_name]
-            - decl: [sev, string, { call: [html_text, hit.severity] }]
-            - decl: [rkey, string, { call: [html_text, { call: [keys.get, rid, ""] }] }]
-            - decl: [key_parts, list<string>, { call: [rkey.split, "."] }]
-            - decl: [cat, string, { at: [key_parts, 0] }]
-            - decl: [spot, i32, -1]
-            - if: { condition: { lt: [idx, run.spots.len] }, then: [{ set: [spot, { at: [run.spots, idx] }] }] }
-            - decl: [state_cell, string, ""]
-            - if: { condition: compared, then: [{ set: [state_cell, "<td class=\"state-${hit.baseline_state}\">${hit.baseline_state}</td>"] }] }
-            - call: [rows.push, "<tr data-severity=\"${sev}\" data-category=\"${cat}\" data-state=\"${hit.baseline_state}\" data-spot=\"${spot}\"><td>${{ call: [html_text, hit.file_name] }}</td><td class=\"num\">${hit.line}</td><td class=\"num\">${hit.column}</td><td>${cat}</td><td>${rid}</td><td>${rkey}</td><td class=\"sev-${sev}\">${sev}</td><td>${{ call: [html_text, hit.message] }}</td>${state_cell}</tr>\n"]
             - set: [idx, { "+": [idx, 1] }]
       - call: [out.push, "<div class=\"tiles\"><div class=\"tile\"><b>${findings.len}</b>findings</div>"]
       - decl: [order, list<string>, ["error", "warn", "info"]]
@@ -387,17 +451,76 @@
       - call: [out.push, { call: [html_head, "by-file", ["file", "findings"], 1] }]
       - call: [out.push, { call: [tally_rows, files, 50] }]
       - call: [out.push, "</tbody></table></div>\n"]
+      - decl: [pager, string, "<button data-go=\"first\">«</button><button data-go=\"prev\">‹</button><span class=\"where muted\"></span><button data-go=\"next\">›</button><button data-go=\"last\">»</button>"]
       - decl: [state_select, string, ""]
       - if: { condition: compared, then: [{ set: [state_select, "<select id=\"state\"><option value=\"\">new and unchanged</option><option>new</option><option>unchanged</option></select>"] }] }
-      - call: [out.push, "<!--list--><h2 id=\"all-findings\">Findings</h2><div class=\"filters\"><input id=\"filter\" type=\"search\" placeholder=\"Filter by file, rule or message\"><select id=\"severity\"><option value=\"\">all severities</option><option>error</option><option>warn</option><option>info</option></select><select id=\"category\"><option value=\"\">all categories</option><option>safety</option><option>security</option><option>style</option><option>metric</option></select>${state_select}<span class=\"muted\"><span id=\"shown\">${findings.len}</span> shown</span></div>\n<div class=\"scroll\">"]
+      - call: [out.push, "<!--list--><h2 id=\"all-findings\">Findings</h2><div class=\"filters\"><input id=\"filter\" type=\"search\" placeholder=\"Filter by file, rule or message\"><select id=\"severity\"><option value=\"\">all severities</option><option>error</option><option>warn</option><option>info</option></select><select id=\"category\"><option value=\"\">all categories</option><option>safety</option><option>security</option><option>style</option><option>metric</option></select>${state_select}<select id=\"page-size\"><option>100</option><option selected>200</option><option>500</option><option>1000</option></select><span class=\"muted\"><span id=\"shown\">${findings.len}</span> shown</span></div>\n<div class=\"pager\">${pager}</div><div class=\"scroll\">"]
       - decl: [columns, list<string>, ["file", "line", "col", "category", "rule", "rule key", "severity", "message"]]
       - if: { condition: compared, then: [{ call: [columns.push, "baseline"] }] }
-      - call: [out.push, { call: [html_head, "findings", columns, -1] }]
-      - call: [out.push, { call: [rows.join, ""] }]
-      - call: [out.push, "</tbody></table></div>\n"]
+      - decl: [head, string, { call: [html_head, "findings", columns, -1] }]
+      - call: [out.push, { call: [head.replace, "class=\"sortable\"", "class=\"paged\""] }]
+      - call: [out.push, "</tbody></table></div>\n<div class=\"pager\">${pager}</div>\n<script type=\"application/json\" id=\"findings-data\">"]
+      - call: [out.push, { call: [findings_data, findings, keys, run.spots] }]
+      - call: [out.push, "</script>\n"]
       - if: { condition: compared, then: [{ call: [out.push, { call: [html_fixed, run.fixed] }] }] }
       - if: { condition: { gt: [run.suppressed.len, 0] }, then: [{ call: [out.push, { call: [html_deviations, run.suppressed, keys] }] }] }
       - return: { call: [out.join, ""] }
+
+# The findings list as JSON for the paged table: file names, rules and messages
+# once each, one row per finding.
+#   { "files": [...], "rules": [[id, key, category], ...], "messages": [...],
+#     "rows": [[file, line, col, rule, severity, message, state, spot], ...] }
+- def:
+    name: findings_data
+    args: [[findings, list<Finding>], [keys, map<string:string>], [spots, list<i32>]]
+    return: string
+    body:
+      - decl: [file_slot, map<string:i32>]
+      - decl: [file_names, list<string>]
+      - decl: [rule_slot, map<string:i32>]
+      - decl: [rule_rows, list<string>]
+      - decl: [message_slot, map<string:i32>]
+      - decl: [messages, list<string>]
+      - decl: [rows, list<string>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, findings.len] }
+          body:
+            - decl: [hit, Finding, { at: [findings, idx] }]
+            - if:
+                condition: { eq: [{ call: [file_slot.has, hit.file_name] }, 0] }
+                then:
+                  - call: [file_slot.set, hit.file_name, file_names.len]
+                  - call: [file_names.push, { call: [page_json, hit.file_name] }]
+            - decl: [rid, string, { call: [format_rule_id, hit.rule_id] }]
+            - if:
+                condition: { eq: [{ call: [rule_slot.has, rid] }, 0] }
+                then:
+                  - call: [rule_slot.set, rid, rule_rows.len]
+                  - decl: [rkey, string, { call: [keys.get, rid, ""] }]
+                  - decl: [key_parts, list<string>, { call: [rkey.split, "."] }]
+                  - decl: [cat, string, ""]
+                  - if: { condition: { gt: [key_parts.len, 1] }, then: [{ set: [cat, { at: [key_parts, 0] }] }] }
+                  - call: [rule_rows.push, "[\"${rid}\",${{ call: [page_json, rkey] }},${{ call: [page_json, cat] }}]"]
+            - if:
+                condition: { eq: [{ call: [message_slot.has, hit.message] }, 0] }
+                then:
+                  - call: [message_slot.set, hit.message, messages.len]
+                  - call: [messages.push, { call: [page_json, hit.message] }]
+            - decl: [spot, i32, -1]
+            - if: { condition: { lt: [idx, spots.len] }, then: [{ set: [spot, { at: [spots, idx] }] }] }
+            - decl: [fid, i32, { call: [file_slot.get, hit.file_name, 0] }]
+            - decl: [rule_index, i32, { call: [rule_slot.get, rid, 0] }]
+            - decl: [mid, i32, { call: [message_slot.get, hit.message, 0] }]
+            - decl: [sev, string, { call: [page_json, hit.severity] }]
+            - decl: [state, string, { call: [page_json, hit.baseline_state] }]
+            - call: [rows.push, "[${fid},${hit.line},${hit.column},${rule_index},${sev},${mid},${state},${spot}]"]
+            - set: [idx, { "+": [idx, 1] }]
+      - decl: [file_text, string, { call: [file_names.join, ","] }]
+      - decl: [rule_text, string, { call: [rule_rows.join, ","] }]
+      - decl: [message_text, string, { call: [messages.join, ",\n"] }]
+      - decl: [row_text, string, { call: [rows.join, ",\n"] }]
+      - return: "{\"files\":[${file_text}],\n\"rules\":[${rule_text}],\n\"messages\":[${message_text}],\n\"rows\":[${row_text}]}"
 
 # The findings of the baseline that are gone.
 - def:
