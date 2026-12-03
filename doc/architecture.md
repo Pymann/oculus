@@ -104,7 +104,8 @@ flowchart TD
    warn -> warning, error -> error). The report goes to stdout or, with
    `-o FILE` (`output` in oculus.json), to a file. `--format html`
    (`src/report/html_report.aiml`) writes one self-contained page without
-   external files: totals per severity, findings per rule and per file, the
+   external files: analysis time, totals per severity, findings per rule (id and
+   rule key such as `safety.c90-.4.1.boolean_condition`) and per file, the
    findings table (sortable, filter by text and severity) and the `--loc`
    metrics (languages, statistics, the 25 most complex functions, files). Paths
    are shown relative to the directory all of them share.

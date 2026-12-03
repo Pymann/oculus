@@ -5,6 +5,7 @@
 
 - import: "src/report/finding.aiml"
 - import: "src/metrics/loc_report.aiml"
+- import: "src/rules/rule.aiml"
 
 # Text for HTML: & < > " ' escaped.
 - def:
@@ -106,6 +107,51 @@
             - set: [rounds, { "+": [rounds, 1] }]
       - return: { call: [out.join, ""] }
 
+# The rule key of each rule id ("OC-0103" -> "safety.c90-.4.1.boolean_condition").
+- def:
+    name: rule_keys
+    args: [[specs, list<RuleSpec>]]
+    return: map<string:string>
+    body:
+      - decl: [keys, map<string:string>]
+      - decl: [six, i32, 0]
+      - while:
+          condition: { lt: [six, specs.len] }
+          body:
+            - decl: [spec, RuleSpec, { at: [specs, six] }]
+            - call: [keys.set, { call: [format_rule_id, spec.rule_id] }, spec.rule_key]
+            - set: [six, { "+": [six, 1] }]
+      - return: keys
+
+# The rules with findings, most findings first: id, rule key, findings.
+- def:
+    name: rule_rows
+    args: [[tally, HtmlTally], [keys, map<string:string>]]
+    return: string
+    body:
+      - decl: [out, list<string>]
+      - decl: [used, map<string:i32>]
+      - decl: [rounds, i32, 0]
+      - while:
+          condition: { lt: [rounds, tally.keys.len] }
+          body:
+            - decl: [best, i32, -1]
+            - decl: [kix, i32, 0]
+            - while:
+                condition: { lt: [kix, tally.keys.len] }
+                body:
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [used.has, "${kix}"] }, 0] }, { "||": [{ lt: [best, 0] }, { gt: [{ at: [tally.counts, kix] }, { at: [tally.counts, best] }] }] }] }
+                      then: [{ set: [best, kix] }]
+                  - set: [kix, { "+": [kix, 1] }]
+            - call: [used.set, "${best}", 1]
+            - set: [rounds, { "+": [rounds, 1] }]
+            - decl: [rid, string, { at: [tally.keys, best] }]
+            - decl: [count, i32, { at: [tally.counts, best] }]
+            - decl: [key, string, { call: [html_text, { call: [keys.get, rid, ""] }] }]
+            - call: [out.push, "<tr><td>${rid}</td><td>${key}</td><td class=\"num\">${count}</td></tr>\n"]
+      - return: { call: [out.join, ""] }
+
 - def:
     name: html_style
     args: []
@@ -134,7 +180,7 @@
           table { border-collapse: collapse; width: 100%; }
           th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
           th { background: var(--head); position: sticky; top: 0; cursor: pointer; user-select: none; white-space: nowrap; }
-          #findings td:nth-child(4), #findings td:nth-child(5) { white-space: nowrap; }
+          #findings td:nth-child(4), #findings td:nth-child(6) { white-space: nowrap; }
           #findings td:first-child { min-width: 12ch; }
           td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
           td { word-break: break-word; }
@@ -192,7 +238,7 @@
 
 - def:
     name: html_findings
-    args: [[findings, list<Finding>]]
+    args: [[findings, list<Finding>], [keys, map<string:string>]]
     return: string
     body:
       - decl: [out, list<string>]
@@ -210,7 +256,8 @@
             - call: [tally_add, rules, rid]
             - call: [tally_add, files, hit.file_name]
             - decl: [sev, string, { call: [html_text, hit.severity] }]
-            - call: [rows.push, "<tr data-severity=\"${sev}\"><td>${{ call: [html_text, hit.file_name] }}</td><td class=\"num\">${hit.line}</td><td class=\"num\">${hit.column}</td><td>${rid}</td><td class=\"sev-${sev}\">${sev}</td><td>${{ call: [html_text, hit.message] }}</td></tr>\n"]
+            - decl: [rkey, string, { call: [html_text, { call: [keys.get, rid, ""] }] }]
+            - call: [rows.push, "<tr data-severity=\"${sev}\"><td>${{ call: [html_text, hit.file_name] }}</td><td class=\"num\">${hit.line}</td><td class=\"num\">${hit.column}</td><td>${rid}</td><td>${rkey}</td><td class=\"sev-${sev}\">${sev}</td><td>${{ call: [html_text, hit.message] }}</td></tr>\n"]
             - set: [idx, { "+": [idx, 1] }]
       - call: [out.push, "<div class=\"tiles\"><div class=\"tile\"><b>${findings.len}</b>findings</div>"]
       - decl: [order, list<string>, ["error", "warn", "info"]]
@@ -224,15 +271,15 @@
             - call: [out.push, "<div class=\"tile\"><b class=\"sev-${name}\">${count}</b>${name}</div>"]
             - set: [six, { "+": [six, 1] }]
       - call: [out.push, "<div class=\"tile\"><b>${rules.keys.len}</b>rules</div><div class=\"tile\"><b>${files.keys.len}</b>files</div></div>\n"]
-      - call: [out.push, "<div class=\"grid\"><div><h2>By rule</h2><div class=\"box\">"]
-      - call: [out.push, { call: [html_head, "by-rule", ["rule", "findings"], 1] }]
-      - call: [out.push, { call: [tally_rows, rules, 100000] }]
-      - call: [out.push, "</tbody></table></div></div><div><h2>By file (top 50)</h2><div class=\"box\">"]
+      - call: [out.push, "<h2>By rule</h2><div class=\"box\">"]
+      - call: [out.push, { call: [html_head, "by-rule", ["rule", "rule key", "findings"], 2] }]
+      - call: [out.push, { call: [rule_rows, rules, keys] }]
+      - call: [out.push, "</tbody></table></div>\n<h2>By file (top 50)</h2><div class=\"box\">"]
       - call: [out.push, { call: [html_head, "by-file", ["file", "findings"], 1] }]
       - call: [out.push, { call: [tally_rows, files, 50] }]
-      - call: [out.push, "</tbody></table></div></div></div>\n"]
+      - call: [out.push, "</tbody></table></div>\n"]
       - call: [out.push, "<h2>Findings</h2><div class=\"filters\"><input id=\"filter\" type=\"search\" placeholder=\"Filter by file, rule or message\"><select id=\"severity\"><option value=\"\">all severities</option><option>error</option><option>warn</option><option>info</option></select><span class=\"muted\"><span id=\"shown\">${findings.len}</span> shown</span></div>\n<div class=\"scroll\">"]
-      - call: [out.push, { call: [html_head, "findings", ["file", "line", "col", "rule", "severity", "message"], -1] }]
+      - call: [out.push, { call: [html_head, "findings", ["file", "line", "col", "rule", "rule key", "severity", "message"], -1] }]
       - call: [out.push, { call: [rows.join, ""] }]
       - call: [out.push, "</tbody></table></div>\n"]
       - return: { call: [out.join, ""] }
@@ -338,7 +385,7 @@
 # The whole page.  `with_findings` false for --loc (metrics only).
 - def:
     name: render_html
-    args: [[findings, list<Finding>], [report, LocReport], [with_findings, bool]]
+    args: [[findings, list<Finding>], [report, LocReport], [with_findings, bool], [specs, list<RuleSpec>], [elapsed_ms, i64]]
     return: string
     body:
       - decl: [paths, list<string>]
@@ -358,7 +405,7 @@
             - set: [fid, { "+": [fid, 1] }]
       - decl: [root, string, { call: [html_root, paths] }]
       - decl: [body, list<string>]
-      - if: { condition: with_findings, then: [{ call: [body.push, { call: [html_findings, findings] }] }] }
+      - if: { condition: with_findings, then: [{ call: [body.push, { call: [html_findings, findings, { call: [rule_keys, specs] }] }] }] }
       - if: { condition: { gt: [report.files.len, 0] }, then: [{ call: [body.push, { call: [html_metrics, report] }] }] }
       - decl: [inner, string, { call: [body.join, ""] }]
       - decl: [shown, string, "."]
@@ -371,6 +418,13 @@
       - call: [out.push, "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Oculus report</title><style>\n"]
       - call: [out.push, { call: [html_style] }]
       - call: [out.push, "</style></head><body><main>\n<h1>Oculus report</h1><p class=\"muted\">Static analysis of C and C++, oculus 0.0.1</p>\n"]
+      - decl: [secs, i64, { "/": [elapsed_ms, 1000] }]
+      - decl: [tenths, i64, { "/": [{ "-": [elapsed_ms, { "*": [secs, 1000] }] }, 100] }]
+      - decl: [took, string, "${secs}.${tenths} s"]
+      - decl: [mins, i64, { "/": [secs, 60] }]
+      - decl: [rest, i64, { "-": [secs, { "*": [mins, 60] }] }]
+      - if: { condition: { gt: [mins, 0] }, then: [{ set: [took, "${mins} min ${rest} s"] }] }
+      - call: [out.push, "<p class=\"muted\">Analysis time ${took}</p>\n"]
       - call: [out.push, "<p class=\"muted\">Paths relative to <code>${{ call: [html_text, shown] }}</code></p>\n"]
       - call: [out.push, inner]
       - call: [out.push, "</main><script>\n"]

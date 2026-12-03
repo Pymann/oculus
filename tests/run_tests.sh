@@ -98,7 +98,7 @@ for fe in inproc json; do
     OUTDIR="$(mktemp -d)"
     expect "output-file/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 103 -o $OUTDIR/f.txt $MU/flags.c 2>/dev/null; [ \$? -eq 1 ] && [ \$(wc -l < $OUTDIR/f.txt) -eq 3 ]"
     expect "sarif/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 103 --format sarif $MU/flags.c 2>/dev/null > $OUTDIR/r.sarif; grep -q '\"version\": \"2.1.0\"' $OUTDIR/r.sarif && [ \$(grep -c '\"ruleId\": \"OC-0103\"' $OUTDIR/r.sarif) -eq 3 ]"
-    expect "html/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 103 --format html $MU/flags.c 2>/dev/null > $OUTDIR/r.html; grep -q '<table class=\"sortable\" id=\"findings\">' $OUTDIR/r.html && [ \$(grep -o '<td>OC-0103</td>' $OUTDIR/r.html | wc -l) -ge 3 ]"
+    expect "html/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 103 --format html $MU/flags.c 2>/dev/null > $OUTDIR/r.html; grep -q '<table class=\"sortable\" id=\"findings\">' $OUTDIR/r.html && [ \$(grep -o '<td>OC-0103</td>' $OUTDIR/r.html | wc -l) -ge 3 ] && grep -q '<td>safety.c90-.4.1.boolean_condition</td>' $OUTDIR/r.html && grep -q 'Analysis time' $OUTDIR/r.html"
     expect "loc-html/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --loc --format html $MU/flags.c 2>/dev/null | grep -q 'id=\"files\"'"
     rm -rf "$OUTDIR"
 

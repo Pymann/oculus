@@ -64,6 +64,7 @@
     args: []
     return: i32
     body:
+      - decl: [started, i64, { call: [time.mono_ms] }]
       - decl: [cli, CliArgs]
       - call: [sys.arg_dump, cli]
       - if:
@@ -112,13 +113,30 @@
             - call: [io.write, io.stderr, "oculus: ${why}\n"]
             - return: 2
       - decl: [scanned, list<Finding>, { call: [runtime.scanner.scan_units, units, opts] }]
+      # the rules' catalogue data and the analysis time for the HTML report
+      - decl: [specs, list<RuleSpec>]
+      - decl: [rix, i32, 0]
+      - while:
+          condition: { lt: [rix, runtime.registry.rules.len] }
+          body:
+            - decl: [unit_rule, ref<Rule>, { at: [runtime.registry.rules, rix] }]
+            - call: [specs.push, { call: [unit_rule.spec] }]
+            - set: [rix, { "+": [rix, 1] }]
+      - set: [rix, 0]
+      - while:
+          condition: { lt: [rix, runtime.registry.project_rules.len] }
+          body:
+            - decl: [whole_rule, ref<ProjectRule>, { at: [runtime.registry.project_rules, rix] }]
+            - call: [specs.push, { call: [whole_rule.spec] }]
+            - set: [rix, { "+": [rix, 1] }]
+      - decl: [elapsed, i64, { "-": [{ call: [time.mono_ms] }, started] }]
       - if:
           condition: opts.loc
           then:
             - call: [loc_totals, runtime.scanner.loc_report]
             - call: [loc_statistics, runtime.scanner.loc_report]
             - decl: [loc_text, string, { call: [render_loc, runtime.scanner.loc_report, opts.format] }]
-            - if: { condition: { eq: [{ call: [report_format_code, opts.format] }, 4] }, then: [{ set: [loc_text, { call: [render_html, scanned, runtime.scanner.loc_report, false] }] }] }
+            - if: { condition: { eq: [{ call: [report_format_code, opts.format] }, 4] }, then: [{ set: [loc_text, { call: [render_html, scanned, runtime.scanner.loc_report, false, specs, elapsed] }] }] }
             - if: { condition: { eq: [{ call: [emit_report, loc_text, opts.output] }, false] }, then: [{ return: 2 }] }
             - return: 0
       - decl: [found, list<Finding>, { call: [fold_macro_uses, scanned, opts.macro_use_findings, opts.count_macro_uses] }]
@@ -128,7 +146,7 @@
           then:
             - call: [loc_totals, runtime.scanner.loc_report]
             - call: [loc_statistics, runtime.scanner.loc_report]
-            - set: [report_text, { call: [render_html, found, runtime.scanner.loc_report, true] }]
+            - set: [report_text, { call: [render_html, found, runtime.scanner.loc_report, true, specs, elapsed] }]
       - if: { condition: { neq: [{ call: [report_format_code, opts.format] }, 4] }, then: [{ set: [report_text, { call: [runtime.reporter.render, found, opts.format] }] }] }
       - if: { condition: { eq: [{ call: [emit_report, report_text, opts.output] }, false] }, then: [{ return: 2 }] }
       - if:
