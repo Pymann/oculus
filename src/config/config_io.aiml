@@ -74,11 +74,11 @@
             - if:
                 condition: { lt: [{ call: [report_format_code, opts.format] }, 0] }
                 then:
-                  - call: [problems.push, "unknown format '${opts.format}' (text, json, csv or sarif)"]
+                  - call: [problems.push, "unknown format '${opts.format}' (text, json, csv, sarif or html)"]
             - if:
                 condition: { "&&": [opts.loc, { eq: [{ call: [report_format_code, opts.format] }, 3] }] }
                 then:
-                  - call: [problems.push, "--loc writes text, json or csv, not sarif"]
+                  - call: [problems.push, "--loc writes text, json, csv or html, not sarif"]
             - if:
                 condition: { lt: [{ call: [severity_rank, opts.threshold] }, 0] }
                 then:

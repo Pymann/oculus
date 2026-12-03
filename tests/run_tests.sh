@@ -88,12 +88,15 @@ for fe in inproc json; do
     expect "macro-uses-count/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --single-rule 103 --config $MU/oculus.json $MU/flags.c 2>/dev/null); [ \"\$out\" = \"$MU/flags.c:2:21: OC-0103: this condition is not Boolean; compare it explicitly, for example with != 0 or != NULL (macro FLAG_ON used 3 times)\" ]"
 
     # --loc: lines per language, statistics, files and functions; -o writes the
-    # report to a file; --format sarif is SARIF 2.1.0 JSON
+    # report to a file; --format sarif is SARIF 2.1.0 JSON,
+    # --format html a single page
     expect "loc/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --loc $MU/flags.c 2>/dev/null | grep -q '^C  *1  *1  *0  *9\$'"
     expect "loc-stats/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --loc $MU/flags.c 2>/dev/null | grep -q '^complexity per function, SUM: 1 1.00 1 1 1.00 0.00\$'"
     OUTDIR="$(mktemp -d)"
     expect "output-file/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 103 -o $OUTDIR/f.txt $MU/flags.c 2>/dev/null; [ \$? -eq 1 ] && [ \$(wc -l < $OUTDIR/f.txt) -eq 3 ]"
     expect "sarif/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 103 --format sarif $MU/flags.c 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); r=d[\"runs\"][0]; sys.exit(0 if d[\"version\"]==\"2.1.0\" and len(r[\"results\"])==3 and r[\"results\"][0][\"ruleId\"]==\"OC-0103\" else 1)'"
+    expect "html/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 103 --format html $MU/flags.c 2>/dev/null > $OUTDIR/r.html; grep -q '<table class=\"sortable\" id=\"findings\">' $OUTDIR/r.html && [ \$(grep -o '<td>OC-0103</td>' $OUTDIR/r.html | wc -l) -ge 3 ]"
+    expect "loc-html/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --loc --format html $MU/flags.c 2>/dev/null | grep -q 'id=\"files\"'"
     rm -rf "$OUTDIR"
 
     if tests/run_catalog.sh "$OCULUS" $fe; then :; else fails=$((fails + 1)); fi

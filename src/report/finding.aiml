@@ -38,11 +38,11 @@
       - decl: [ranks, map<string:i32>, { info: 0, warn: 1, error: 2 }]
       - return: { call: [ranks.get, severity, -1] }
 
-# text 0, json 1, csv 2, sarif 3; anything else is -1.
+# text 0, json 1, csv 2, sarif 3, html 4; anything else is -1.
 - def:
     name: report_format_code
     args: [[format, string]]
     return: i32
     body:
-      - decl: [codes, map<string:i32>, { text: 0, json: 1, csv: 2, sarif: 3 }]
+      - decl: [codes, map<string:i32>, { text: 0, json: 1, csv: 2, sarif: 3, html: 4 }]
       - return: { call: [codes.get, format, -1] }

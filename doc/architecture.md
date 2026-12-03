@@ -62,7 +62,7 @@ flowchart TD
     pool["Thread pool on the IR<br/>expensive analyses, metrics"]
     out{{"per TU: findings + facts"}}
     merge["Phase 2: cross-TU merge<br/>facts to findings"]
-    rep["Reporter<br/>text / json / csv / sarif"]
+    rep["Reporter<br/>text / json / csv / sarif / html"]
     exit(["Exit 0 clean, 1 findings, 2 error"])
     cli --> opts
     cfg -.-> opts
@@ -102,7 +102,12 @@ flowchart TD
    severity; SARIF 2.1.0 (`--format sarif`, `src/report/sarif.aiml`) has one run
    with the rules that have findings and one result per finding (info -> note,
    warn -> warning, error -> error). The report goes to stdout or, with
-   `-o FILE` (`output` in oculus.json), to a file. An HTML report is planned.
+   `-o FILE` (`output` in oculus.json), to a file. `--format html`
+   (`src/report/html_report.aiml`) writes one self-contained page without
+   external files: totals per severity, findings per rule and per file, the
+   findings table (sortable, filter by text and severity) and the `--loc`
+   metrics (languages, statistics, the 25 most complex functions, files). Paths
+   are shown relative to the directory all of them share.
 
 ## 4. Rules and metrics
 
@@ -160,7 +165,7 @@ flowchart TD
 ```
 oculus [-p BUILD_DIR] [PATHS ...]
     --config FILE        default: oculus.json in the project root
-    --format text|json|csv|sarif
+    --format text|json|csv|sarif|html
     --threshold info|warn|error
     --jobs N             upper limit, see section 3
     --single-rule ID
@@ -176,7 +181,7 @@ function definition: physical lines, cyclomatic complexity and nesting depth as
 OC-0382 and OC-0383 count them. Totals per language and `SUM`, and per language
 the statistics (count, mean, min, max, median, population standard deviation) of
 blank, comment and code lines per file and of lines, complexity and nesting per
-function. Text, JSON or CSV; files outside the database are not counted.
+function. Text, JSON, CSV or HTML (not SARIF); files outside the database are not counted.
 
 - One configuration format: JSON (`oculus.json`). No YAML.
 - Precedence: CLI over file over default.

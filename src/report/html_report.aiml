@@ -1,0 +1,378 @@
+# --format html: one self-contained HTML file (no external resources) with the
+# findings (summary by severity, rule and file; every finding with a filter and
+# sortable columns) and the metrics of --loc (languages, statistics, the most
+# complex functions, files).
+
+- import: "src/report/finding.aiml"
+- import: "src/metrics/loc_report.aiml"
+
+# Text for HTML: & < > " ' escaped.
+- def:
+    name: html_text
+    args: [[raw, string]]
+    return: string
+    body:
+      - decl: [out, string, { call: [raw.replace, "&", "&amp;"] }]
+      - set: [out, { call: [out.replace, "<", "&lt;"] }]
+      - set: [out, { call: [out.replace, ">", "&gt;"] }]
+      - set: [out, { call: [out.replace, "\"", "&quot;"] }]
+      - set: [out, { call: [out.replace, "'", "&#39;"] }]
+      - return: out
+
+# One table row of plain cells; `numeric` from that column on right-aligned.
+- def:
+    name: html_row
+    args: [[cells, list<string>], [numeric, i32]]
+    return: string
+    body:
+      - decl: [out, string, "<tr>"]
+      - decl: [cix, i32, 0]
+      - while:
+          condition: { lt: [cix, cells.len] }
+          body:
+            - decl: [cell, string, { call: [html_text, { at: [cells, cix] }] }]
+            - if:
+                condition: { "&&": [{ gte: [numeric, 0] }, { gte: [cix, numeric] }] }
+                then: [{ set: [out, "${out}<td class=\"num\">${cell}</td>"] }]
+            - if:
+                condition: { "||": [{ lt: [numeric, 0] }, { lt: [cix, numeric] }] }
+                then: [{ set: [out, "${out}<td>${cell}</td>"] }]
+            - set: [cix, { "+": [cix, 1] }]
+      - return: "${out}</tr>\n"
+
+# The head of a sortable table.
+- def:
+    name: html_head
+    args: [[table_id, string], [names, list<string>], [numeric, i32]]
+    return: string
+    body:
+      - decl: [out, string, "<table class=\"sortable\" id=\"${table_id}\"><thead><tr>"]
+      - decl: [nix, i32, 0]
+      - while:
+          condition: { lt: [nix, names.len] }
+          body:
+            - decl: [label, string, { call: [html_text, { at: [names, nix] }] }]
+            - if: { condition: { "&&": [{ gte: [numeric, 0] }, { gte: [nix, numeric] }] }, then: [{ set: [out, "${out}<th class=\"num\">${label}</th>"] }] }
+            - if: { condition: { "||": [{ lt: [numeric, 0] }, { lt: [nix, numeric] }] }, then: [{ set: [out, "${out}<th>${label}</th>"] }] }
+            - set: [nix, { "+": [nix, 1] }]
+      - return: "${out}</tr></thead><tbody>\n"
+
+# A count per key in first-seen order: keys and counts side by side.
+- model:
+    name: HtmlTally
+    fields:
+      - [keys, list<string>]
+      - [counts, list<i32>]
+      - [slot, map<string:i32>]
+
+- def:
+    name: tally_add
+    args: [[tally, ref<HtmlTally>], [key, string]]
+    return: void
+    body:
+      - if:
+          condition: { eq: [{ call: [tally.slot.has, key] }, 0] }
+          then:
+            - call: [tally.slot.set, key, tally.keys.len]
+            - call: [tally.keys.push, key]
+            - call: [tally.counts.push, 0]
+      - decl: [at_slot, i32, { call: [tally.slot.get, key, 0] }]
+      - idx: [tally.counts, at_slot, { "+": [{ at: [tally.counts, at_slot] }, 1] }]
+
+# The rows of a tally, most frequent first.
+- def:
+    name: tally_rows
+    args: [[tally, HtmlTally], [limit, i32]]
+    return: string
+    body:
+      - decl: [out, list<string>]
+      - decl: [used, map<string:i32>]
+      - decl: [rounds, i32, 0]
+      - while:
+          condition: { "&&": [{ lt: [rounds, tally.keys.len] }, { lt: [rounds, limit] }] }
+          body:
+            - decl: [best, i32, -1]
+            - decl: [kix, i32, 0]
+            - while:
+                condition: { lt: [kix, tally.keys.len] }
+                body:
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [used.has, "${kix}"] }, 0] }, { "||": [{ lt: [best, 0] }, { gt: [{ at: [tally.counts, kix] }, { at: [tally.counts, best] }] }] }] }
+                      then: [{ set: [best, kix] }]
+                  - set: [kix, { "+": [kix, 1] }]
+            - call: [used.set, "${best}", 1]
+            - decl: [cells, list<string>, [{ at: [tally.keys, best] }, "${{ at: [tally.counts, best] }}"]]
+            - call: [out.push, { call: [html_row, cells, 1] }]
+            - set: [rounds, { "+": [rounds, 1] }]
+      - return: { call: [out.join, ""] }
+
+- def:
+    name: html_style
+    args: []
+    return: string
+    body:
+      - return: |
+          :root { --bg: #ffffff; --fg: #1d2330; --muted: #5d6675; --line: #dde1e7; --head: #f3f5f8; --accent: #2f5fb3;
+                  --error: #b3261e; --warn: #9a6700; --info: #3b6ea8; }
+          @media (prefers-color-scheme: dark) {
+            :root { --bg: #15181d; --fg: #e4e7ec; --muted: #9aa3b2; --line: #2c323b; --head: #1d2229; --accent: #8fb4ff;
+                    --error: #ff8a80; --warn: #e3b341; --info: #8fb4ff; }
+          }
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--fg);
+                 font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+          main { max-width: 1200px; margin: 0 auto; }
+          h1 { font-size: 22px; margin: 0 0 4px; }
+          h2 { font-size: 17px; margin: 32px 0 8px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+          .muted { color: var(--muted); }
+          .tiles { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
+          .tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; min-width: 120px; }
+          .tile b { display: block; font-size: 22px; }
+          .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+          .scroll { overflow-x: auto; }
+          .box { max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+          table { border-collapse: collapse; width: 100%; }
+          th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+          th { background: var(--head); position: sticky; top: 0; cursor: pointer; user-select: none; white-space: nowrap; }
+          #findings td:nth-child(4), #findings td:nth-child(5) { white-space: nowrap; }
+          td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+          td { word-break: break-word; }
+          .sev-error { color: var(--error); font-weight: 600; }
+          .sev-warn { color: var(--warn); font-weight: 600; }
+          .sev-info { color: var(--info); }
+          .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+          input, select { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px;
+                          background: var(--bg); color: var(--fg); }
+          input { flex: 1 1 260px; }
+
+- def:
+    name: html_script
+    args: []
+    return: string
+    body:
+      - return: |
+          function sortTable(table, col) {
+            var body = table.tBodies[0], rows = Array.prototype.slice.call(body.rows);
+            var numeric = table.tHead.rows[0].cells[col].className == "num";
+            var same = table.getAttribute("data-col") == col;
+            var down = same ? table.getAttribute("data-dir") != "down" : numeric;
+            rows.sort(function (a, b) {
+              var x = a.cells[col].textContent, y = b.cells[col].textContent;
+              var nx = parseFloat(x), ny = parseFloat(y);
+              var r = (!isNaN(nx) && !isNaN(ny) && String(nx) == x.trim() && String(ny) == y.trim()) ? nx - ny : x.localeCompare(y);
+              return down ? -r : r;
+            });
+            rows.forEach(function (row) { body.appendChild(row); });
+            table.setAttribute("data-col", col);
+            table.setAttribute("data-dir", down ? "down" : "up");
+          }
+          document.querySelectorAll("table.sortable").forEach(function (table) {
+            table.querySelectorAll("th").forEach(function (th, col) {
+              th.addEventListener("click", function () { sortTable(table, col); });
+            });
+          });
+          function applyFilter() {
+            var text = document.getElementById("filter").value.toLowerCase();
+            var severity = document.getElementById("severity").value;
+            var shown = 0;
+            document.querySelectorAll("#findings tbody tr").forEach(function (row) {
+              var ok = row.textContent.toLowerCase().indexOf(text) >= 0 &&
+                       (severity == "" || row.getAttribute("data-severity") == severity);
+              row.style.display = ok ? "" : "none";
+              if (ok) shown++;
+            });
+            document.getElementById("shown").textContent = shown;
+          }
+          var filterBox = document.getElementById("filter");
+          if (filterBox) {
+            filterBox.addEventListener("input", applyFilter);
+            document.getElementById("severity").addEventListener("change", applyFilter);
+          }
+
+- def:
+    name: html_findings
+    args: [[findings, list<Finding>]]
+    return: string
+    body:
+      - decl: [out, list<string>]
+      - decl: [severities, HtmlTally]
+      - decl: [rules, HtmlTally]
+      - decl: [files, HtmlTally]
+      - decl: [rows, list<string>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, findings.len] }
+          body:
+            - decl: [hit, Finding, { at: [findings, idx] }]
+            - decl: [rid, string, { call: [format_rule_id, hit.rule_id] }]
+            - call: [tally_add, severities, hit.severity]
+            - call: [tally_add, rules, rid]
+            - call: [tally_add, files, hit.file_name]
+            - decl: [sev, string, { call: [html_text, hit.severity] }]
+            - call: [rows.push, "<tr data-severity=\"${sev}\"><td>${{ call: [html_text, hit.file_name] }}</td><td class=\"num\">${hit.line}</td><td class=\"num\">${hit.column}</td><td>${rid}</td><td class=\"sev-${sev}\">${sev}</td><td>${{ call: [html_text, hit.message] }}</td></tr>\n"]
+            - set: [idx, { "+": [idx, 1] }]
+      - call: [out.push, "<div class=\"tiles\"><div class=\"tile\"><b>${findings.len}</b>findings</div>"]
+      - decl: [order, list<string>, ["error", "warn", "info"]]
+      - decl: [six, i32, 0]
+      - while:
+          condition: { lt: [six, order.len] }
+          body:
+            - decl: [name, string, { at: [order, six] }]
+            - decl: [count, i32, 0]
+            - if: { condition: { gt: [{ call: [severities.slot.has, name] }, 0] }, then: [{ set: [count, { at: [severities.counts, { call: [severities.slot.get, name, 0] }] }] }] }
+            - call: [out.push, "<div class=\"tile\"><b class=\"sev-${name}\">${count}</b>${name}</div>"]
+            - set: [six, { "+": [six, 1] }]
+      - call: [out.push, "<div class=\"tile\"><b>${rules.keys.len}</b>rules</div><div class=\"tile\"><b>${files.keys.len}</b>files</div></div>\n"]
+      - call: [out.push, "<div class=\"grid\"><div><h2>By rule</h2><div class=\"box\">"]
+      - call: [out.push, { call: [html_head, "by-rule", ["rule", "findings"], 1] }]
+      - call: [out.push, { call: [tally_rows, rules, 100000] }]
+      - call: [out.push, "</tbody></table></div></div><div><h2>By file (top 50)</h2><div class=\"box\">"]
+      - call: [out.push, { call: [html_head, "by-file", ["file", "findings"], 1] }]
+      - call: [out.push, { call: [tally_rows, files, 50] }]
+      - call: [out.push, "</tbody></table></div></div></div>\n"]
+      - call: [out.push, "<h2>Findings</h2><div class=\"filters\"><input id=\"filter\" type=\"search\" placeholder=\"Filter by file, rule or message\"><select id=\"severity\"><option value=\"\">all severities</option><option>error</option><option>warn</option><option>info</option></select><span class=\"muted\"><span id=\"shown\">${findings.len}</span> shown</span></div>\n<div class=\"scroll\">"]
+      - call: [out.push, { call: [html_head, "findings", ["file", "line", "col", "rule", "severity", "message"], -1] }]
+      - call: [out.push, { call: [rows.join, ""] }]
+      - call: [out.push, "</tbody></table></div>\n"]
+      - return: { call: [out.join, ""] }
+
+# The functions with the highest complexity, at most `limit`.
+- def:
+    name: html_complex_functions
+    args: [[report, LocReport], [limit, i32]]
+    return: string
+    body:
+      - decl: [out, list<string>]
+      - decl: [used, map<string:i32>]
+      - decl: [rounds, i32, 0]
+      - while:
+          condition: { "&&": [{ lt: [rounds, report.functions.len] }, { lt: [rounds, limit] }] }
+          body:
+            - decl: [best, i32, -1]
+            - decl: [gix, i32, 0]
+            - while:
+                condition: { lt: [gix, report.functions.len] }
+                body:
+                  - decl: [one, LocFunction, { at: [report.functions, gix] }]
+                  - if:
+                      condition: { eq: [{ call: [used.has, "${gix}"] }, 0] }
+                      then:
+                        - if: { condition: { lt: [best, 0] }, then: [{ set: [best, gix] }] }
+                        - decl: [lead, LocFunction, { at: [report.functions, best] }]
+                        - if: { condition: { gt: [one.complexity, lead.complexity] }, then: [{ set: [best, gix] }] }
+                  - set: [gix, { "+": [gix, 1] }]
+            - call: [used.set, "${best}", 1]
+            - decl: [top, LocFunction, { at: [report.functions, best] }]
+            - decl: [cells, list<string>, [top.name, "${top.path}:${top.line}", "${top.complexity}", "${top.nesting}", "${top.lines}"]]
+            - call: [out.push, { call: [html_row, cells, 2] }]
+            - set: [rounds, { "+": [rounds, 1] }]
+      - return: { call: [out.join, ""] }
+
+- def:
+    name: html_metrics
+    args: [[report, LocReport]]
+    return: string
+    body:
+      - decl: [out, list<string>]
+      - call: [out.push, "<h2>Lines by language</h2><div class=\"scroll\">"]
+      - call: [out.push, { call: [html_head, "languages", ["language", "files", "blank", "comment", "code"], 1] }]
+      - decl: [lix, i32, 0]
+      - while:
+          condition: { lt: [lix, report.languages.len] }
+          body:
+            - decl: [one, LocLanguage, { at: [report.languages, lix] }]
+            - decl: [cells, list<string>, [one.language, "${one.files}", "${one.blank}", "${one.comment}", "${one.code}"]]
+            - call: [out.push, { call: [html_row, cells, 1] }]
+            - set: [lix, { "+": [lix, 1] }]
+      - call: [out.push, "</tbody></table></div>\n<h2>Statistics</h2><div class=\"scroll\">"]
+      - call: [out.push, { call: [html_head, "statistics", ["measure", "language", "count", "mean", "min", "max", "median", "std. deviation"], 2] }]
+      - decl: [six, i32, 0]
+      - while:
+          condition: { lt: [six, report.statistics.len] }
+          body:
+            - decl: [stat, LocStats, { at: [report.statistics, six] }]
+            - decl: [cells, list<string>, [stat.measure, stat.language, "${stat.count}", { call: [loc_fixed, stat.mean] }, "${stat.minimum}", "${stat.maximum}", { call: [loc_fixed, stat.median] }, { call: [loc_fixed, stat.deviation] }]]
+            - call: [out.push, { call: [html_row, cells, 2] }]
+            - set: [six, { "+": [six, 1] }]
+      - call: [out.push, "</tbody></table></div>\n<h2>Most complex functions (top 25)</h2><div class=\"scroll\">"]
+      - call: [out.push, { call: [html_head, "functions", ["function", "place", "complexity", "nesting", "lines"], 2] }]
+      - call: [out.push, { call: [html_complex_functions, report, 25] }]
+      - call: [out.push, "</tbody></table></div>\n<h2>Files</h2><div class=\"scroll\">"]
+      - call: [out.push, { call: [html_head, "files", ["file", "language", "blank", "comment", "code"], 2] }]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, report.files.len] }
+          body:
+            - decl: [row, LocFile, { at: [report.files, fix] }]
+            - decl: [cells, list<string>, [row.path, row.language, "${row.blank}", "${row.comment}", "${row.code}"]]
+            - call: [out.push, { call: [html_row, cells, 2] }]
+            - set: [fix, { "+": [fix, 1] }]
+      - call: [out.push, "</tbody></table></div>\n"]
+      - return: { call: [out.join, ""] }
+
+# The directory all paths share ("" if none), with a final "/".
+- def:
+    name: html_root
+    args: [[paths, list<string>]]
+    return: string
+    body:
+      - if: { condition: { eq: [paths.len, 0] }, then: [{ return: "" }] }
+      - decl: [root, string, { at: [paths, 0] }]
+      - decl: [pix, i32, 1]
+      - while:
+          condition: { lt: [pix, paths.len] }
+          body:
+            - decl: [one, string, { at: [paths, pix] }]
+            - while:
+                condition: { "&&": [{ gt: [root.len, 0] }, { eq: [{ call: [one.starts_with, root] }, false] }] }
+                body:
+                  - set: [root, { call: [root.substr, 0, { "-": [root.len, 1] }] }]
+            - set: [pix, { "+": [pix, 1] }]
+      - while:
+          condition: { "&&": [{ gt: [root.len, 0] }, { eq: [{ call: [root.ends_with, "/"] }, false] }] }
+          body:
+            - set: [root, { call: [root.substr, 0, { "-": [root.len, 1] }] }]
+      - return: root
+
+# The whole page.  `with_findings` false for --loc (metrics only).
+- def:
+    name: render_html
+    args: [[findings, list<Finding>], [report, LocReport], [with_findings, bool]]
+    return: string
+    body:
+      - decl: [paths, list<string>]
+      - decl: [fid, i32, 0]
+      - while:
+          condition: { "&&": [with_findings, { lt: [fid, findings.len] }] }
+          body:
+            - decl: [hit, Finding, { at: [findings, fid] }]
+            - call: [paths.push, hit.file_name]
+            - set: [fid, { "+": [fid, 1] }]
+      - set: [fid, 0]
+      - while:
+          condition: { lt: [fid, report.files.len] }
+          body:
+            - decl: [row, LocFile, { at: [report.files, fid] }]
+            - call: [paths.push, row.path]
+            - set: [fid, { "+": [fid, 1] }]
+      - decl: [root, string, { call: [html_root, paths] }]
+      - decl: [body, list<string>]
+      - if: { condition: with_findings, then: [{ call: [body.push, { call: [html_findings, findings] }] }] }
+      - if: { condition: { gt: [report.files.len, 0] }, then: [{ call: [body.push, { call: [html_metrics, report] }] }] }
+      - decl: [inner, string, { call: [body.join, ""] }]
+      - decl: [shown, string, "."]
+      - if:
+          condition: { gt: [root.len, 1] }
+          then:
+            - set: [inner, { call: [inner.replace, { call: [html_text, root] }, ""] }]
+            - set: [shown, root]
+      - decl: [out, list<string>]
+      - call: [out.push, "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Oculus report</title><style>\n"]
+      - call: [out.push, { call: [html_style] }]
+      - call: [out.push, "</style></head><body><main>\n<h1>Oculus report</h1><p class=\"muted\">Static analysis of C and C++, oculus 0.0.1</p>\n"]
+      - call: [out.push, "<p class=\"muted\">Paths relative to <code>${{ call: [html_text, shown] }}</code></p>\n"]
+      - call: [out.push, inner]
+      - call: [out.push, "</main><script>\n"]
+      - call: [out.push, { call: [html_script] }]
+      - call: [out.push, "</script></body></html>\n"]
+      - return: { call: [out.join, ""] }
