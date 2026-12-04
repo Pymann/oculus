@@ -206,6 +206,7 @@
                             - set: [eix, { "+": [eix, 1] }]
                       - decl: [wanted, bool, setting.enabled]
                       - if: { condition: { gt: [opts.single_rule, 0] }, then: [{ set: [wanted, { eq: [info.rule_id, opts.single_rule] }] }] }
+                      - if: { condition: { "&&": [{ eq: [opts.custom_rules, false] }, { gte: [{ call: [regex.search, "^custom$", info.category] }, 0] }] }, then: [{ set: [wanted, false] }] }
                       - decl: [sev, string, setting.severity]
                       - if: { condition: { eq: [sev.len, 0] }, then: [{ set: [sev, info.severity] }] }
                       - if: { condition: { "&&": [wanted, { gte: [{ call: [severity_rank, sev] }, floor] }] }, then: [{ call: [out.push, info.rule_id] }] }
@@ -301,6 +302,7 @@
                             - set: [six, { "+": [six, 1] }]
                       - decl: [wanted, bool, setting.enabled]
                       - if: { condition: { gt: [opts.single_rule, 0] }, then: [{ set: [wanted, { eq: [info.rule_id, opts.single_rule] }] }] }
+                      - if: { condition: { "&&": [{ eq: [opts.custom_rules, false] }, { gte: [{ call: [regex.search, "^custom$", info.category] }, 0] }] }, then: [{ set: [wanted, false] }] }
                       - decl: [sev, string, setting.severity]
                       - if: { condition: { eq: [sev.len, 0] }, then: [{ set: [sev, info.severity] }] }
                       - if:
@@ -359,6 +361,8 @@
                           condition: { gt: [opts.single_rule, 0] }
                           then:
                             - set: [wanted, { eq: [info.rule_id, opts.single_rule] }]
+                      # custom rules (category custom) only when they are switched on
+                      - if: { condition: { "&&": [{ eq: [opts.custom_rules, false] }, { gte: [{ call: [regex.search, "^custom$", info.category] }, 0] }] }, then: [{ set: [wanted, false] }] }
                       - if:
                           condition: { "&&": [wanted, speaks] }
                           then:

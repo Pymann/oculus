@@ -1,0 +1,5 @@
+tests/e2e/naming/src/pharma/dose.h:5:9: OC-0477: macro 'max_dose_alias' does not follow the naming convention 'macros' (PH_[A-Z0-9_]+)
+tests/e2e/naming/src/pharma/dose.h:10:5: OC-0477: function 'dose_for_child' does not follow the naming convention 'PH prefix' (PH_[A-Za-z0-9]+)
+tests/e2e/naming/src/pharma/dose.c:4:12: OC-0477: function 'scale' does not follow the naming convention 'static functions' (ph_[a-z0-9_]+)
+tests/e2e/naming/src/pharma/dose.c:7:5: OC-0477: global variable 'counter' does not follow the naming convention 'globals' (PH_[A-Za-z0-9]+)
+tests/e2e/naming/src/pharma/dose.c:11:9: OC-0477: local variable 'Result': local names are lower case

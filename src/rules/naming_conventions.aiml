@@ -1,0 +1,124 @@
+# OC-0477 naming_convention (catalogue in Pymann/coding-rules): the names of the
+# user's declarations and macros follow the naming conventions the project
+# configures in oculus.json (src/rules/naming_model.aiml).  Without conventions
+# the rule reports nothing.
+#
+# Each declaration is checked once, at its first declaration in the unit; a name
+# written in several units is reported once (the scanner folds equal places).
+# Implicit and instantiated declarations, system headers, unnamed entities,
+# `main`, operators, constructors and destructors are left out.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/rules/naming_model.aiml"
+
+# The kind of name a declaration declares, as the conventions name it ("" when no
+# convention can name it).
+- def:
+    name: naming_kind
+    args: [[info, RuleInformation], [rec, ref<IrDecl>]]
+    return: string
+    body:
+      - decl: [kinds, map<string:string>, { Function: "function", CXXMethod: "method", ParmVar: "parameter", Field: "field", Typedef: "typedef", TypeAlias: "typedef", Enum: "enum", EnumConstant: "enum_constant", Namespace: "namespace" }]
+      - if: { condition: { call: [kinds.has, rec.kind] }, then: [{ return: { call: [kinds.get, rec.kind, ""] } }] }
+      - if: { condition: { gte: [{ call: [regex.search, "^(Record|CXXRecord)$", rec.kind] }, 0] }, then: [{ return: rec.tag }] }
+      - if: { condition: { neq: [{ call: [regex.search, "^Var$", rec.kind] }, 0] }, then: [{ return: "" }] }
+      - if: { condition: rec.is_param, then: [{ return: "parameter" }] }
+      - if: { condition: rec.is_local, then: [{ return: "local_variable" }] }
+      - decl: [owner, string, { call: [parent_tag, info, rec.parent_uid] }]
+      - if: { condition: { gt: [owner.len, 0] }, then: [{ return: "field" }] }
+      - return: "global_variable"
+
+# The declaration is one whose name a convention looks at.
+- def:
+    name: naming_candidate
+    args: [[rec, ref<IrDecl>]]
+    return: bool
+    body:
+      - if: { condition: { "||": [{ eq: [rec.name.len, 0] }, rec.is_main, { eq: [rec.is_first_decl, false] }] }, then: [{ return: false }] }
+      - if: { condition: { gte: [{ call: [regex.search, "^operator\\W", rec.name] }, 0] }, then: [{ return: false }] }
+      - return: { call: [user_decl, rec] }
+
+# The linkage of a declaration as conventions name it: external, internal or ""
+# (none).
+- def:
+    name: naming_linkage
+    args: [[rec, ref<IrDecl>]]
+    return: string
+    body:
+      - if: { condition: rec.external_linkage, then: [{ return: "external" }] }
+      - if: { condition: rec.internal_linkage, then: [{ return: "internal" }] }
+      - return: ""
+
+# The message of the first convention for `kind` that the name breaks in this
+# file ("" when it breaks none).
+- def:
+    name: naming_breach
+    args: [[setting, RuleSetting], [kind, string], [name, string], [file_path, string], [linkage, string]]
+    return: string
+    body:
+      - decl: [cix, i32, 0]
+      - while:
+          condition: { lt: [cix, setting.conventions.len] }
+          body:
+            - decl: [conv, ref<NamingConvention>, { at: [setting.conventions, cix] }]
+            - decl: [applies, bool, { call: [conv.kinds.contains, kind] }]
+            - if: { condition: { gt: [conv.linkage.len, 0] }, then: [{ set: [applies, { "&&": [applies, { eq: [conv.linkage, linkage] }] }] }] }
+            - if: { condition: applies, then: [{ set: [applies, { call: [naming_in_scope, conv, file_path] }] }] }
+            - if: { condition: applies, then: [{ set: [applies, { eq: [{ call: [naming_exempt, conv, name] }, false] }] }] }
+            - if:
+                condition: { "&&": [applies, { eq: [{ call: [regex.match, conv.pattern, name] }, 0] }] }
+                then:
+                  - decl: [label, string, conv.name]
+                  - if: { condition: { eq: [label.len, 0] }, then: [{ set: [label, conv.pattern] }] }
+                  - decl: [shown, string, { call: [regex.replace, "_", kind, " "] }]
+                  - if: { condition: { gt: [conv.message.len, 0] }, then: [{ return: "${shown} '${name}': ${conv.message}" }] }
+                  - return: "${shown} '${name}' does not follow the naming convention '${label}' (${conv.pattern})"
+            - set: [cix, { "+": [cix, 1] }]
+      - return: ""
+
+- class:
+    name: NamingConventionRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 477, "custom.c90-.5.5.naming_convention", "Names follow the naming conventions the project configures", "warn", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - if: { condition: { eq: [setting.conventions.len, 0] }, then: [{ return: null }] }
+            - decl: [info, RuleInformation, unit.info]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, info.decls.len] }
+                body:
+                  - decl: [rec, ref<IrDecl>, { at: [info.decls, idx] }]
+                  - if:
+                      condition: { call: [naming_candidate, rec] }
+                      then:
+                        - decl: [kind, string, { call: [naming_kind, info, rec] }]
+                        - decl: [file_path, string, { call: [finding_file, unit, rec.name_pos.file_uid] }]
+                        - decl: [why, string, ""]
+                        - if: { condition: { gt: [kind.len, 0] }, then: [{ set: [why, { call: [naming_breach, setting, kind, rec.name, file_path, { call: [naming_linkage, rec] }] }] }] }
+                        - if: { condition: { gt: [why.len, 0] }, then: [{ call: [out.push, { call: [pos_finding, unit, rec.name_pos, 477, why] }] }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - set: [idx, 0]
+            - while:
+                condition: { lt: [idx, info.macros.len] }
+                body:
+                  - decl: [mac, ref<IrMacro>, { at: [info.macros, idx] }]
+                  - if:
+                      condition: { "&&": [{ gte: [{ call: [regex.search, "^define$", mac.kind] }, 0] }, { gt: [mac.name.len, 0] }] }
+                      then:
+                        - decl: [file_path, string, { call: [finding_file, unit, mac.name_pos.file_uid] }]
+                        - decl: [why, string, { call: [naming_breach, setting, "macro", mac.name, file_path, ""] }]
+                        - if: { condition: { gt: [why.len, 0] }, then: [{ call: [out.push, { call: [pos_finding, unit, mac.name_pos, 477, why] }] }] }
+                  - set: [idx, { "+": [idx, 1] }]

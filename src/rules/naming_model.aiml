@@ -1,0 +1,141 @@
+# The naming conventions of OC-0477 naming_convention: the project writes them in
+# its own entry of the `rules` list of oculus.json, one object per convention.
+#
+#   { "rules": [ { "rule": 477, "conventions": [
+#       { "name": "PH prefix", "kinds": ["function"], "pattern": "PH_[A-Za-z0-9_]+",
+#         "include": ["src/pharma/**"], "exclude": ["**/generated/**"],
+#         "exempt": ["main"] } ] } ] }
+#
+# `pattern` must match the whole name (regex syntax of the AIML runtime, linear in
+# time, no look-around).  `kinds` lists the kinds of names it applies to (see
+# naming_kind_codes); `linkage` narrows functions and variables to "external" or
+# "internal" ones.  `include` and `exclude` are path globs on the file that
+# declares the name: `*` and `?` stay within one path segment, `**` spans
+# directories, a glob without a leading / matches at any directory boundary, and
+# a glob that names a directory covers everything below it.  No `include` means
+# every file.  A name matching one of the `exempt` patterns (whole name) is left
+# alone.  `message` replaces the default text after the name.
+
+- model:
+    name: NamingConvention
+    fields:
+      - [name, string, ""]
+      - [kinds, list<string>]
+      - [pattern, string, ""]
+      - [linkage, string, ""]
+      - [include, list<string>]
+      - [exclude, list<string>]
+      - [exempt, list<string>]
+      - [message, string, ""]
+
+# The kinds of names a convention can name; the value only says it is known.
+- def:
+    name: naming_kind_codes
+    args: []
+    return: map<string:i32>
+    body:
+      - decl: [codes, map<string:i32>, { function: 1, method: 2, global_variable: 3, local_variable: 4, parameter: 5, field: 6, typedef: 7, struct: 8, union: 9, enum: 10, class: 11, enum_constant: 12, macro: 13, namespace: 14 }]
+      - return: codes
+
+# A path glob as a regular expression (see the top of this file).
+- def:
+    name: glob_regex
+    args: [[glob, string]]
+    return: string
+    body:
+      - decl: [parts, list<string>]
+      - decl: [specials, string, ".+()[]{}^$|\\"]
+      - decl: [wildcards, map<string:string>, { "*": "[^/]*", "?": "[^/]" }]
+      - decl: [idx, i32, 0]
+      - if:
+          condition: { call: [glob.starts_with, "/"] }
+          then: [{ call: [parts.push, "^"] }]
+          else: [{ call: [parts.push, "(?:^|/)"] }]
+      - while:
+          condition: { lt: [idx, glob.len] }
+          body:
+            - decl: [one, string, { call: [glob.substr, idx, 1] }]
+            - decl: [rest, string, { call: [glob.substr, idx, { "-": [glob.len, idx] }] }]
+            - decl: [step, i32, 1]
+            - decl: [piece, string, one]
+            - if: { condition: { gte: [{ call: [specials.index_of, one] }, 0] }, then: [{ set: [piece, "\\${one}"] }] }
+            - if: { condition: { call: [wildcards.has, one] }, then: [{ set: [piece, { call: [wildcards.get, one, one] }] }] }
+            - if: { condition: { call: [rest.starts_with, "**"] }, then: [{ set: [piece, ".*"] }, { set: [step, 2] }] }
+            - if: { condition: { call: [rest.starts_with, "**/"] }, then: [{ set: [piece, "(?:.*/)?"] }, { set: [step, 3] }] }
+            - call: [parts.push, piece]
+            - set: [idx, { "+": [idx, step] }]
+      - call: [parts.push, "(?:/.*)?$"]
+      - return: { call: [parts.join, ""] }
+
+# Whether a file path is in the scope of a convention.
+- def:
+    name: naming_in_scope
+    args: [[conv, ref<NamingConvention>], [file_path, string]]
+    return: bool
+    body:
+      - decl: [idx, i32, 0]
+      - decl: [inside, bool, { eq: [conv.include.len, 0] }]
+      - while:
+          condition: { "&&": [{ eq: [inside, false] }, { lt: [idx, conv.include.len] }] }
+          body:
+            - decl: [glob, string, { at: [conv.include, idx] }]
+            - if: { condition: { gte: [{ call: [regex.search, { call: [glob_regex, glob] }, file_path] }, 0] }, then: [{ set: [inside, true] }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - set: [idx, 0]
+      - while:
+          condition: { "&&": [inside, { lt: [idx, conv.exclude.len] }] }
+          body:
+            - decl: [glob, string, { at: [conv.exclude, idx] }]
+            - if: { condition: { gte: [{ call: [regex.search, { call: [glob_regex, glob] }, file_path] }, 0] }, then: [{ set: [inside, false] }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - return: inside
+
+# The name is exempt from the convention.
+- def:
+    name: naming_exempt
+    args: [[conv, ref<NamingConvention>], [name, string]]
+    return: bool
+    body:
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, conv.exempt.len] }
+          body:
+            - decl: [allowed, string, { at: [conv.exempt, idx] }]
+            - if: { condition: { eq: [{ call: [regex.match, allowed, name] }, 1] }, then: [{ return: true }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - return: false
+
+# What is wrong with one convention, for the configuration check (`where` names it
+# in the messages).
+- def:
+    name: naming_problems
+    args: [[conv, NamingConvention], [where, string], [problems, list<string>]]
+    return: void
+    body:
+      - if: { condition: { eq: [conv.pattern.len, 0] }, then: [{ call: [problems.push, "${where}: no pattern"] }] }
+      - decl: [ignored, i32, { call: [regex.match, conv.pattern, ""] }]
+      - decl: [why, string, { call: [regex.error] }]
+      - if: { condition: { gt: [why.len, 0] }, then: [{ call: [problems.push, "${where}: bad pattern '${conv.pattern}': ${why}"] }] }
+      - if: { condition: { eq: [conv.kinds.len, 0] }, then: [{ call: [problems.push, "${where}: no kinds"] }] }
+      - decl: [codes, map<string:i32>, { call: [naming_kind_codes] }]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, conv.kinds.len] }
+          body:
+            - decl: [kind, string, { at: [conv.kinds, idx] }]
+            - if:
+                condition: { eq: [{ call: [codes.has, kind] }, 0] }
+                then: [{ call: [problems.push, "${where}: unknown kind '${kind}' (function, method, global_variable, local_variable, parameter, field, typedef, struct, union, enum, class, enum_constant, macro, namespace)"] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - if:
+          condition: { lt: [{ call: [regex.search, "^(|external|internal)$", conv.linkage] }, 0] }
+          then: [{ call: [problems.push, "${where}: unknown linkage '${conv.linkage}' (external or internal)"] }]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, conv.exempt.len] }
+          body:
+            - decl: [allowed, string, { at: [conv.exempt, idx] }]
+            - set: [ignored, { call: [regex.match, allowed, ""] }]
+            - set: [why, { call: [regex.error] }]
+            - if: { condition: { gt: [why.len, 0] }, then: [{ call: [problems.push, "${where}: bad exempt pattern '${allowed}': ${why}"] }] }
+            - set: [idx, { "+": [idx, 1] }]

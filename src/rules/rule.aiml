@@ -3,6 +3,7 @@
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
+- import: "src/rules/naming_model.aiml"
 
 # What a rule is.  `rule_id` is the stable number (shown as OC-0042); the key,
 # category and languages are descriptive and may change, the id never does.
@@ -39,6 +40,8 @@
       - [names, list<string>]
       # OC-0470: the platform keeps signal handlers installed (BSD/glibc signal)
       - [handlers_persist, bool, false]
+      # OC-0477: the naming conventions of the project (src/rules/naming_model.aiml)
+      - [conventions, list<NamingConvention>]
 
 - interface:
     name: Rule

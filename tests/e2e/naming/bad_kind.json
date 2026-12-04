@@ -1,0 +1,1 @@
+{ "rules": [ { "rule": 477, "conventions": [ { "kinds": ["function", "functon"], "pattern": "PH_(" } ] } ] }

@@ -182,6 +182,7 @@
 - import: "src/rules/arithmetic_domains.aiml"
 - import: "src/rules/pointer_objects.aiml"
 - import: "src/rules/thread_sharing.aiml"
+- import: "src/rules/naming_conventions.aiml"
 
 - class:
     name: RuleRegistry
@@ -1060,6 +1061,8 @@
             - call: [<.rules.push, r0300]
             - decl: [r0003, ptr<Rule>, { new: CertainUndefinedBehaviourRule }]
             - call: [<.rules.push, r0003]
+            - decl: [r0477, ptr<Rule>, { new: NamingConventionRule }]
+            - call: [<.rules.push, r0477]
             - call: [<.register_project]
       # The project rules (phase 2, doc/ir.md section 8).
       - def:

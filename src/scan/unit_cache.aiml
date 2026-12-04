@@ -213,5 +213,5 @@
       - set: [style.bare, 1]
       - decl: [rules, string, { call: [sys.serialize, opts.rules, style] }]
       - decl: [fallback, string, { call: [sys.serialize, opts.fallback, style] }]
-      - decl: [text, string, "oculus-cache 1\n${{ call: [tool_digest] }}\nloc ${opts.loc}\nsingle ${opts.single_rule}\nthreshold ${opts.threshold}\nfrontend ${opts.frontend}\nproject ${project}\nrules ${rules}\nfallback ${fallback}"]
+      - decl: [text, string, "oculus-cache 1\n${{ call: [tool_digest] }}\nloc ${opts.loc}\nsingle ${opts.single_rule}\nthreshold ${opts.threshold}\nfrontend ${opts.frontend}\nproject ${project}\ncustom ${opts.custom_rules}\nrules ${rules}\nfallback ${fallback}"]
       - return: { call: [hash.sha256, text] }

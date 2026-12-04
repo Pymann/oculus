@@ -1,0 +1,17 @@
+{
+  "rules": [
+    { "rule": 477, "conventions": [
+      { "name": "PH prefix", "kinds": ["function"], "linkage": "external",
+        "pattern": "PH_[A-Za-z0-9]+", "include": ["src/pharma/**"],
+        "exclude": ["**/vendor/**"] },
+      { "name": "static functions", "kinds": ["function"], "linkage": "internal",
+        "pattern": "ph_[a-z0-9_]+", "include": ["src/pharma"] },
+      { "name": "globals", "kinds": ["global_variable"], "pattern": "PH_[A-Za-z0-9]+",
+        "include": ["src/pharma/*.c"] },
+      { "name": "macros", "kinds": ["macro"], "pattern": "PH_[A-Z0-9_]+" },
+      { "kinds": ["typedef"], "pattern": "PH_[A-Z][A-Za-z0-9]*" },
+      { "kinds": ["local_variable", "parameter"], "pattern": "[a-z][a-z0-9_]*",
+        "message": "local names are lower case" }
+    ] }
+  ]
+}
