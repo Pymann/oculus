@@ -78,6 +78,8 @@
       - [spots, list<i32>]
       # the trend part (src/report/trend_render.aiml) when the run was recorded in a store, else ""
       - [trend, string, ""]
+      # the compliance part (src/report/compliance.aiml) with --compliance, else ""
+      - [compliance, string, ""]
 
 # A count per key in first-seen order: keys and counts side by side.
 - model:
@@ -722,6 +724,7 @@
             - set: [listing, { call: [both.substr, cut, { "-": [both.len, cut] }] }]
       - decl: [links, list<string>]
       - if: { condition: with_findings, then: [{ call: [links.push, "<a href=\"#by-rules\">By rule</a>"] }, { call: [links.push, "<a href=\"#by-files\">By file</a>"] }] }
+      - if: { condition: { gt: [run.compliance.len, 0] }, then: [{ call: [links.push, "<a href=\"#compliance\">Compliance</a>"] }] }
       - if: { condition: { gt: [run.trend.len, 0] }, then: [{ call: [links.push, "<a href=\"#trend\">Trend</a>"] }] }
       - if: { condition: { gt: [report.files.len, 0] }, then: [{ call: [links.push, "<a href=\"#metrics\">Metrics</a>"] }, { call: [links.push, "<a href=\"#stats\">Statistics</a>"] }, { call: [links.push, "<a href=\"#complex\">Complex functions</a>"] }, { call: [links.push, "<a href=\"#file-lines\">Lines per file</a>"] }] }
       - if: { condition: with_findings, then: [{ call: [links.push, "<a href=\"#all-findings\">Findings</a>"] }] }
@@ -730,6 +733,7 @@
       - decl: [nav_text, string, { call: [links.join, " · "] }]
       - call: [body.push, "<nav class=\"toc\">${nav_text}</nav>\n"]
       - call: [body.push, summary]
+      - call: [body.push, run.compliance]
       - call: [body.push, run.trend]
       - if: { condition: { gt: [report.files.len, 0] }, then: [{ call: [body.push, { call: [html_metrics, report] }] }] }
       - call: [body.push, listing]

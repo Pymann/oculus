@@ -178,7 +178,18 @@ flowchart TD
    run on the facts of all units, cached or not, so the report equals that of
    a full scan. Not noticed: a new header that would now be found earlier on the
    include path; delete `DIR` then. A unit the frontend could not scan at all
-   is not kept. stderr says how many units were unchanged and how many scanned.
+. **Compliance overview.** `--compliance FILE` (key `compliance`) reads a
+   guideline file: the rule numbers of one guideline in its order and the OC
+   rules that check each (`src/report/compliance_model.aiml`). The file is not
+   part of this repository; coding-rules writes it (`build_catalog.py
+   --guidelines`), and it holds numbers only. Per number the run says
+   `compliant` (an OC rule of it ran, no finding), `deviations` (no finding, but
+   findings taken out by `oculus-ignore` with a justification), `violated`
+   (findings) or `not checked` (none of its OC rules ran: not implemented, off,
+   another `--single-rule`, below `--threshold`, or a project rule when phase 2
+   did not run). The HTML report shows the overview as a part with tiles and a
+   table, the JSON report has it under `compliance`, stderr gets one line of
+   counts. Units that could not be checked mark the overview incomplete.
 
 ## 4. Rules and metrics
 
@@ -249,6 +260,7 @@ oculus [-p BUILD_DIR] [PATHS ...]
     --no-record          compare with the store, do not commit
     --source-root DIR    fingerprint paths relative to DIR (default .)
     --cache DIR          incremental: unchanged units come from the unit cache in DIR
+    --compliance FILE    per rule of the guideline in FILE: compliant, deviations, violated, not checked
 
 oculus split-db -p BUILD_DIR -o OUT_DIR
 
@@ -303,6 +315,7 @@ function. Text, JSON, CSV or HTML (not SARIF); files outside the database are no
     `--source-root`.
 
     `cache` (section 3, step 10), overridden by `--cache`.
+    `compliance` (section 3, step 11), overridden by `--compliance`.
 
     Findings in a user macro body (doc/ir.md section 5, "(via macro NAME)"):
     `macro_use_findings` (default true; `--no-macro-uses` sets it false) reports

@@ -44,6 +44,8 @@
       - [no_record, bool, false]
       # --cache DIR: incremental analysis, only changed units are scanned again
       - [cache, string, ""]
+      # --compliance FILE: the compliance overview of the guideline in FILE
+      - [compliance, string, ""]
       - [source_root, string, ""]
       # `oculus trend --last N`: only the last N runs (0: all)
       - [last, i32, 0]
@@ -79,6 +81,8 @@
       - [source_root, string, ""]
       # the unit cache of incremental analysis (src/scan/unit_cache.aiml)
       - [cache, string, ""]
+      # the guideline file of the compliance overview (src/report/compliance.aiml)
+      - [compliance, string, ""]
 
 - model:
     name: ScanOptions
@@ -113,3 +117,5 @@
       - [fingerprints, bool, false]
       # --cache DIR or "cache" of oculus.json: the unit cache ("" none)
       - [cache, string, ""]
+      # --compliance FILE or "compliance" of oculus.json ("" none)
+      - [compliance, string, ""]

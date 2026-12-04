@@ -72,6 +72,8 @@
             - set: [opts.source_root, project.source_root]
             - if: { condition: { gt: [cli.source_root.len, 0] }, then: [{ set: [opts.source_root, cli.source_root] }] }
             - set: [opts.cache, project.cache]
+            - set: [opts.compliance, project.compliance]
+            - if: { condition: { gt: [cli.compliance.len, 0] }, then: [{ set: [opts.compliance, cli.compliance] }] }
             - if: { condition: { gt: [cli.cache.len, 0] }, then: [{ set: [opts.cache, cli.cache] }] }
             - set: [opts.save_baseline, cli.save_baseline]
             - set: [opts.tag, cli.tag]

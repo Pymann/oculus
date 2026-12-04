@@ -146,6 +146,16 @@ for fe in inproc json; do
     expect "suppress-all-gone/$fe" 0 - sh -c "sed -e 's|// oculus-ignore OC-0011\$|// oculus-ignore OC-0011: justified now|' -e 's|OC-0248: names|OC-0011: names|' $SUP/calc.c > $SUPT/calc.c; out=\$(\"$OCULUS\" --frontend $fe --single-rule 11 $SUPT/calc.c 2>/dev/null); [ \$? -eq 0 ] && [ -z \"\$out\" ]"
     rm -rf "$SUPT"
 
+    # Compliance overview (tests/e2e/compliance/guideline.json, a made-up guideline):
+    # violated, with deviations, compliant and not checked.
+    CG="$(realpath tests/e2e/compliance/guideline.json)"
+    CMT="$(mktemp -d)"
+    expect "compliance-violated/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 11 $SUP/calc.c --compliance $CG --format json -o $CMT/r.json 2>$CMT/err; [ \$? -eq 1 ] && grep -q 'compliance with Example guideline: 0 compliant, 0 with deviations, 2 violated, 2 not checked (of 4)' $CMT/err && grep -q '\"status\": \"violated\"' $CMT/r.json && grep -q '\"unchecked\": \[' $CMT/r.json && grep -q '\"OC-9999\"' $CMT/r.json"
+    expect "compliance-deviations/$fe" 0 - sh -c "sed -e 's|// oculus-ignore OC-0011\$|// oculus-ignore OC-0011: justified now|' -e 's|OC-0248: names|OC-0011: names|' $SUP/calc.c > $CMT/calc.c; \"$OCULUS\" --frontend $fe --single-rule 11 $CMT/calc.c --compliance $CG 2>&1 >/dev/null | grep -q '0 compliant, 2 with deviations, 0 violated, 2 not checked'"
+    expect "compliance-compliant/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 11 $FIX/short.cpp --compliance $CG --format html -o $CMT/r.html 2>$CMT/err; [ \$? -eq 0 ] && grep -q '2 compliant, 0 with deviations, 0 violated, 2 not checked' $CMT/err && grep -q '<h2 id=\"compliance\" class=\"part\">Compliance: Example guideline</h2>' $CMT/r.html && grep -q '<td class=\"state-absent\">compliant</td>' $CMT/r.html"
+    expect "compliance-missing/$fe" 2 - "$OCULUS" --frontend $fe $SUP/calc.c --compliance $CMT/none.json
+    rm -rf "$CMT"
+
     # Incremental analysis (--cache): unchanged units come from the cache with
     # the same report; a changed source, a changed header and other settings
     # scan again.

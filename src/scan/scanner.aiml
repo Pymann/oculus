@@ -21,6 +21,8 @@
       # phase 2: the facts of every unit, and why the project rules did not run
       - [exports, list<UnitExport>, null, { access: public }]
       - [project_note, string, "", { access: public }]
+      # true once the project rules ran (the compliance overview counts them as checked)
+      - [project_ran, bool, false, { access: public }]
       # --loc: the report, and the files and functions already in it
       - [loc_report, LocReport, null, { access: public }]
       - [loc_seen, map<string:i32>, null, { access: public }]

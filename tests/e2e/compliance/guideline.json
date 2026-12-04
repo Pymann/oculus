@@ -1,0 +1,11 @@
+{
+ "format": 1,
+ "guideline": "example",
+ "title": "Example guideline",
+ "rules": [
+  { "number": "A.1", "oculus": [11] },
+  { "number": "A.2", "oculus": [380] },
+  { "number": "A.3", "oculus": [11, 9999] },
+  { "number": "A.4", "oculus": [] }
+ ]
+}

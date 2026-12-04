@@ -164,6 +164,54 @@
                 - call: [<.count_unit]
                 - if: { condition: result.has_facts, then: [{ call: [<.exports.push, result.facts] }] }
 
+          # The ids of the rules that ran in this scan with their findings reported
+          # (enabled or chosen by --single-rule, at or above --threshold); project
+          # rules only when phase 2 ran.
+          - def:
+              name: checked_rules
+              args: [[opts, ScanOptions]]
+              return: list<i32>
+              body:
+                - decl: [out, list<i32>]
+                - if: { condition: opts.loc, then: [{ return: out }] }
+                - decl: [specs, list<RuleSpec>]
+                - decl: [rix, i32, 0]
+                - while:
+                    condition: { lt: [rix, <.registry.rules.len] }
+                    body:
+                      - decl: [unit_rule, ref<Rule>, { at: [<.registry.rules, rix] }]
+                      - call: [specs.push, { call: [unit_rule.spec] }]
+                      - set: [rix, { "+": [rix, 1] }]
+                - set: [rix, 0]
+                - while:
+                    condition: { "&&": [<.project_ran, { lt: [rix, <.registry.project_rules.len] }] }
+                    body:
+                      - decl: [whole_rule, ref<ProjectRule>, { at: [<.registry.project_rules, rix] }]
+                      - call: [specs.push, { call: [whole_rule.spec] }]
+                      - set: [rix, { "+": [rix, 1] }]
+                - decl: [floor, i32, { call: [severity_rank, opts.threshold] }]
+                - decl: [six, i32, 0]
+                - while:
+                    condition: { lt: [six, specs.len] }
+                    body:
+                      - decl: [info, RuleSpec, { at: [specs, six] }]
+                      - decl: [setting, RuleSetting]
+                      - set: [setting.enabled, info.on_by_default]
+                      - decl: [eix, i32, 0]
+                      - while:
+                          condition: { lt: [eix, opts.rules.len] }
+                          body:
+                            - decl: [entry, RuleSetting, { at: [opts.rules, eix] }]
+                            - if: { condition: { eq: [entry.rule, info.rule_id] }, then: [{ set: [setting, entry] }] }
+                            - set: [eix, { "+": [eix, 1] }]
+                      - decl: [wanted, bool, setting.enabled]
+                      - if: { condition: { gt: [opts.single_rule, 0] }, then: [{ set: [wanted, { eq: [info.rule_id, opts.single_rule] }] }] }
+                      - decl: [sev, string, setting.severity]
+                      - if: { condition: { eq: [sev.len, 0] }, then: [{ set: [sev, info.severity] }] }
+                      - if: { condition: { "&&": [wanted, { gte: [{ call: [severity_rank, sev] }, floor] }] }, then: [{ call: [out.push, info.rule_id] }] }
+                      - set: [six, { "+": [six, 1] }]
+                - return: out
+
           # Phase 2 runs when a project rule is selected (all of them, or the one
           # of --single-rule).
           - def:
@@ -234,6 +282,7 @@
               args: [[project, ProjectInformation], [opts, ScanOptions], [found, list<Finding>]]
               return: void
               body:
+                - set: [<.project_ran, true]
                 - decl: [floor, i32, { call: [severity_rank, opts.threshold] }]
                 - decl: [rix, i32, 0]
                 - while:

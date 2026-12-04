@@ -32,6 +32,9 @@
 
 - class:
     name: Reporter
+    members:
+      # --compliance: the overview as JSON, added to the JSON report as "compliance" ("" none)
+      - [compliance, string, "", { access: public }]
     methods:
       - def:
           name: render
@@ -116,6 +119,12 @@
             - set: [style.bare, 1]
             - set: [style.pretty, 1]
             - decl: [text, string, { call: [sys.serialize, report, style] }]
+            - if:
+                condition: { "&&": [{ gt: [<.compliance.len, 0] }, { call: [text.ends_with, "}"] }] }
+                then:
+                  - decl: [body, string, { call: [text.substr, 0, { "-": [text.len, 1] }] }]
+                  - set: [body, { call: [regex.replace, "\\s+$", body, ""] }]
+                  - set: [text, "${body},\n  \"compliance\": ${<.compliance}\n}"]
             - return: "${text}\n"
 
 - def:

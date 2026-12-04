@@ -1,0 +1,164 @@
+# --compliance FILE: the compliance overview of one guideline.  FILE maps each
+# rule number of the guideline to the OC rules that check it
+# (src/report/compliance_model.aiml); per number the run says compliant, with
+# deviations (oculus-ignore with a justification), violated or not checked.
+
+- import: "src/report/compliance_model.aiml"
+- import: "src/report/html_report.aiml"
+
+- model:
+    name: ComplianceReport
+    fields:
+      - [guideline, string, ""]
+      - [title, string, ""]
+      # false when units did not compile: their code was not checked
+      - [complete, bool, true]
+      - [note, string, ""]
+      - [compliant, i32, 0]
+      - [with_deviations, i32, 0]
+      - [violated, i32, 0]
+      - [not_checked, i32, 0]
+      - [rows, list<ComplianceRow>]
+
+# Reads a guideline file; `problem` gets what is wrong with it.
+- def:
+    name: read_guideline
+    args: [[file, string], [problem, list<string>]]
+    return: GuidelineFile
+    body:
+      - decl: [guide, GuidelineFile]
+      - decl: [where, path, { call: [path.from_string, file] }]
+      - if:
+          condition: { eq: [{ call: [io.is_file, where] }, false] }
+          then:
+            - call: [problem.push, "${file}: no such file"]
+            - return: guide
+      - decl: [text, string, { call: [io.read_file, where] }]
+      - set: [guide, { call: [sys.deserialize, text, "GuidelineFile"] }]
+      - decl: [broken, string, { call: [sys.json_error] }]
+      - if: { condition: { gt: [broken.len, 0] }, then: [{ call: [problem.push, "${file}: ${broken}"] }] }
+      - if:
+          condition: { "&&": [{ eq: [broken.len, 0] }, { "||": [{ neq: [guide.format, 1] }, { eq: [guide.rules.len, 0] }] }] }
+          then: [{ call: [problem.push, "${file}: not a guideline file (format 1 with rules)"] }]
+      - return: guide
+
+# How often each rule id occurs in `findings`.
+- def:
+    name: rule_counts
+    args: [[findings, list<Finding>]]
+    return: map<string:i32>
+    body:
+      - decl: [counts, map<string:i32>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, findings.len] }
+          body:
+            - decl: [hit, Finding, { at: [findings, idx] }]
+            - decl: [key, string, "${hit.rule_id}"]
+            - call: [counts.set, key, { "+": [{ call: [counts.get, key, 0] }, 1] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - return: counts
+
+# The overview: `checked` the OC rules that ran, `found` the findings of the run,
+# `suppressed` those an oculus-ignore comment took out.
+- def:
+    name: build_compliance
+    args: [[guide, GuidelineFile], [checked, list<i32>], [found, list<Finding>], [suppressed, list<Finding>]]
+    return: ComplianceReport
+    body:
+      - decl: [report, ComplianceReport]
+      - set: [report.guideline, guide.guideline]
+      - set: [report.title, guide.title]
+      - decl: [hits, map<string:i32>, { call: [rule_counts, found] }]
+      - decl: [kept, map<string:i32>, { call: [rule_counts, suppressed] }]
+      - decl: [ran, map<string:i32>]
+      - decl: [cix, i32, 0]
+      - while:
+          condition: { lt: [cix, checked.len] }
+          body:
+            - call: [ran.set, "${{ at: [checked, cix] }}", 1]
+            - set: [cix, { "+": [cix, 1] }]
+      - decl: [gix, i32, 0]
+      - while:
+          condition: { lt: [gix, guide.rules.len] }
+          body:
+            - decl: [item, GuidelineRule, { at: [guide.rules, gix] }]
+            - decl: [row, ComplianceRow]
+            - set: [row.number, item.number]
+            - decl: [oix, i32, 0]
+            - while:
+                condition: { lt: [oix, item.oculus.len] }
+                body:
+                  - decl: [rid, i32, { at: [item.oculus, oix] }]
+                  - decl: [name, string, { call: [format_rule_id, rid] }]
+                  - if:
+                      condition: { gt: [{ call: [ran.has, "${rid}"] }, 0] }
+                      then:
+                        - call: [row.checked_by.push, name]
+                        - set: [row.findings, { "+": [row.findings, { call: [hits.get, "${rid}", 0] }] }]
+                        - set: [row.deviations, { "+": [row.deviations, { call: [kept.get, "${rid}", 0] }] }]
+                      else: [{ call: [row.unchecked.push, name] }]
+                  - set: [oix, { "+": [oix, 1] }]
+            - set: [row.status, "compliant"]
+            - if: { condition: { gt: [row.deviations, 0] }, then: [{ set: [row.status, "deviations"] }] }
+            - if: { condition: { gt: [row.findings, 0] }, then: [{ set: [row.status, "violated"] }] }
+            - if: { condition: { eq: [row.checked_by.len, 0] }, then: [{ set: [row.status, "not checked"] }] }
+            - decl: [codes, map<string:i32>, { compliant: 0, deviations: 1, violated: 2 }]
+            - decl: [code, i32, { call: [codes.get, row.status, 3] }]
+            - if: { condition: { eq: [code, 0] }, then: [{ set: [report.compliant, { "+": [report.compliant, 1] }] }] }
+            - if: { condition: { eq: [code, 1] }, then: [{ set: [report.with_deviations, { "+": [report.with_deviations, 1] }] }] }
+            - if: { condition: { eq: [code, 2] }, then: [{ set: [report.violated, { "+": [report.violated, 1] }] }] }
+            - if: { condition: { eq: [code, 3] }, then: [{ set: [report.not_checked, { "+": [report.not_checked, 1] }] }] }
+            - call: [report.rows.push, row]
+            - set: [gix, { "+": [gix, 1] }]
+      - return: report
+
+# One line for stderr.
+- def:
+    name: compliance_summary
+    args: [[report, ComplianceReport]]
+    return: string
+    body:
+      - decl: [out, string, "compliance with ${report.title}: ${report.compliant} compliant, ${report.with_deviations} with deviations, ${report.violated} violated, ${report.not_checked} not checked (of ${report.rows.len})"]
+      - if: { condition: { eq: [report.complete, false] }, then: [{ set: [out, "${out}; incomplete: ${report.note}"] }] }
+      - return: out
+
+- def:
+    name: compliance_json
+    args: [[report, ComplianceReport]]
+    return: string
+    body:
+      - decl: [style, JsonStyle]
+      - set: [style.bare, 1]
+      - set: [style.pretty, 1]
+      - return: { call: [sys.serialize, report, style] }
+
+# The compliance part of the HTML report.
+- def:
+    name: compliance_html
+    args: [[report, ComplianceReport]]
+    return: string
+    body:
+      - decl: [out, list<string>]
+      - decl: [title, string, { call: [html_text, report.title] }]
+      - call: [out.push, "<h2 id=\"compliance\" class=\"part\">Compliance: ${title}</h2><p class=\"muted\">Per rule of the guideline: compliant (checked, no finding), with deviations (findings taken out by an <code>oculus-ignore</code> comment with a justification), violated (findings), not checked (no Oculus rule of it ran in this analysis).</p>"]
+      - if: { condition: { eq: [report.complete, false] }, then: [{ call: [out.push, "<p class=\"state-new\">Incomplete: ${{ call: [html_text, report.note] }}</p>"] }] }
+      - call: [out.push, "<div class=\"tiles\"><div class=\"tile\"><b>${report.compliant}</b>compliant</div><div class=\"tile\"><b>${report.with_deviations}</b>with deviations</div><div class=\"tile\"><b>${report.violated}</b>violated</div><div class=\"tile\"><b>${report.not_checked}</b>not checked</div></div>"]
+      - call: [out.push, "<div class=\"box\">"]
+      - decl: [names, list<string>, ["Rule", "Status", "Checked by", "Not run", "Findings", "Deviations"]]
+      - call: [out.push, { call: [html_head, "compliance-rules", names, 4] }]
+      - decl: [classes, map<string:string>, { compliant: "state-absent", deviations: "sev-warn", violated: "state-new" }]
+      - decl: [labels, map<string:string>, { deviations: "with deviations" }]
+      - decl: [rix, i32, 0]
+      - while:
+          condition: { lt: [rix, report.rows.len] }
+          body:
+            - decl: [row, ComplianceRow, { at: [report.rows, rix] }]
+            - decl: [css, string, { call: [classes.get, row.status, "state-unchanged"] }]
+            - decl: [label, string, { call: [labels.get, row.status, row.status] }]
+            - decl: [by_text, string, { call: [row.checked_by.join, ", "] }]
+            - decl: [not_text, string, { call: [row.unchecked.join, ", "] }]
+            - call: [out.push, "<tr><td>${{ call: [html_text, row.number] }}</td><td class=\"${css}\">${label}</td><td>${by_text}</td><td>${not_text}</td><td class=\"num\">${row.findings}</td><td class=\"num\">${row.deviations}</td></tr>\n"]
+            - set: [rix, { "+": [rix, 1] }]
+      - call: [out.push, "</tbody></table></div>\n"]
+      - return: { call: [out.join, ""] }

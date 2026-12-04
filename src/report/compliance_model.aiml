@@ -1,0 +1,32 @@
+# The data of the compliance overview (src/report/compliance.aiml).  A guideline
+# file is written outside this repository (coding-rules, `build_catalog.py
+# --guidelines`): the rule numbers of one guideline, in its order, and the OC
+# rules that check each.  It holds numbers only, no rule texts.
+
+- model:
+    name: GuidelineRule
+    fields:
+      - [number, string, ""]
+      - [oculus, list<i32>]
+
+- model:
+    name: GuidelineFile
+    fields:
+      - [format, i32, 0]
+      - [guideline, string, ""]
+      - [title, string, ""]
+      - [rules, list<GuidelineRule>]
+
+# One rule of the guideline in this run.  status: compliant (checked, no finding,
+# no deviation), deviations (checked, no finding, findings suppressed with a
+# justification), violated (findings), not checked (no OC rule of it ran).
+- model:
+    name: ComplianceRow
+    fields:
+      - [number, string, ""]
+      - [status, string, ""]
+      - [findings, i32, 0]
+      - [deviations, i32, 0]
+      # the OC rules that ran for it, and those that did not
+      - [checked_by, list<string>]
+      - [unchecked, list<string>]
