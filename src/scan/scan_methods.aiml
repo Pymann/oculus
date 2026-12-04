@@ -364,8 +364,9 @@
                           then:
                             - decl: [sev, string, setting.severity]
                             - if: { condition: { eq: [sev.len, 0] }, then: [{ set: [sev, info.severity] }] }
-                            - decl: [hits, list<Finding>]
-                            - call: [rule.check_unit, unit, metrics, setting, hits]
+                            - decl: [raw_hits, list<Finding>]
+                            - call: [rule.check_unit, unit, metrics, setting, raw_hits]
+                            - decl: [hits, list<Finding>, { call: [source_order, raw_hits] }]
                             - if:
                                 condition: { gte: [{ call: [severity_rank, sev] }, floor] }
                                 then:
@@ -384,3 +385,50 @@
                                         - set: [hix, { "+": [hix, 1] }]
                       - set: [rix, { "+": [rix, 1] }]
 
+
+# `width` digits of `value`, zeros in front.
+- def:
+    name: zero_padded
+    args: [[value, i32], [width, i32]]
+    return: string
+    body:
+      - decl: [out, string, "${value}"]
+      - while:
+          condition: { lt: [out.len, width] }
+          body:
+            - set: [out, "0${out}"]
+      - return: out
+
+# The findings of one rule in one unit in source order: the files in the order
+# they first occur, in each file by line and column (a rule that walks a
+# pointer-keyed table would otherwise report in an order that changes from run
+# to run).
+- def:
+    name: source_order
+    args: [[hits, list<Finding>]]
+    return: list<Finding>
+    body:
+      - if: { condition: { lt: [hits.len, 2] }, then: [{ return: hits }] }
+      - decl: [files, map<string:i32>]
+      - decl: [keys, list<string>]
+      - decl: [hix, i32, 0]
+      - while:
+          condition: { lt: [hix, hits.len] }
+          body:
+            - decl: [hit, Finding, { at: [hits, hix] }]
+            - if: { condition: { eq: [{ call: [files.has, hit.file_name] }, 0] }, then: [{ call: [files.set, hit.file_name, files.len] }] }
+            - decl: [slot, i32, { call: [files.get, hit.file_name, 0] }]
+            - call: [keys.push, "${{ call: [zero_padded, slot, 6] }}:${{ call: [zero_padded, hit.line, 9] }}:${{ call: [zero_padded, hit.column, 6] }}:${{ call: [zero_padded, hix, 9] }}"]
+            - set: [hix, { "+": [hix, 1] }]
+      - call: [keys.sort]
+      - decl: [out, list<Finding>]
+      - decl: [kix, i32, 0]
+      - while:
+          condition: { lt: [kix, keys.len] }
+          body:
+            - decl: [key, string, { at: [keys, kix] }]
+            - decl: [index_text, string, { call: [key.substr, { "-": [key.len, 9] }, 9] }]
+            - decl: [index, i32, { call: [index_text.parse_i32] }]
+            - call: [out.push, { at: [hits, index] }]
+            - set: [kix, { "+": [kix, 1] }]
+      - return: out
