@@ -165,7 +165,20 @@ flowchart TD
    `inSource`, the justification), HTML as a deviation record (rule, rule key,
    place, function, justification, line of the comment, message). Against a
    baseline a suppressed finding is not "fixed"; `run.json` of the store
-   counts the deviations (`suppressed_findings`).
+. **Incremental analysis.** `--cache DIR` (key `cache`) keeps what each
+   translation unit gave as `DIR/units/<key>.json` (`src/scan/unit_cache.aiml`):
+   its findings before the merge of shared headers, its files and functions for
+   the metrics, its macros for the source view and its facts for phase 2. The
+   next run takes a unit from there without parsing it when its compile command
+   and working directory, the settings (SHA-256 of the oculus binary and of the
+   Clang shim and worker, `--loc`, `--single-rule`, `--threshold`,
+   `--frontend`, the rule settings and fallback flags, whether the project rules
+   run) and the SHA-256 of every file the unit read last time are the same;
+   every other unit is scanned and its entry replaced. The project rules always
+   run on the facts of all units, cached or not, so the report equals that of
+   a full scan. Not noticed: a new header that would now be found earlier on the
+   include path; delete `DIR` then. A unit the frontend could not scan at all
+   is not kept. stderr says how many units were unchanged and how many scanned.
 
 ## 4. Rules and metrics
 
@@ -235,6 +248,7 @@ oculus [-p BUILD_DIR] [PATHS ...]
     --store-branch NAME  its branch (default runs); --tag NAME marks the run
     --no-record          compare with the store, do not commit
     --source-root DIR    fingerprint paths relative to DIR (default .)
+    --cache DIR          incremental: unchanged units come from the unit cache in DIR
 
 oculus split-db -p BUILD_DIR -o OUT_DIR
 
@@ -287,6 +301,8 @@ function. Text, JSON, CSV or HTML (not SARIF); files outside the database are no
     Baseline keys (section 3, step 8): `store`, `store_branch`, `baseline` and
     `source_root`, overridden by `--store`, `--store-branch`, `--baseline` and
     `--source-root`.
+
+    `cache` (section 3, step 10), overridden by `--cache`.
 
     Findings in a user macro body (doc/ir.md section 5, "(via macro NAME)"):
     `macro_use_findings` (default true; `--no-macro-uses` sets it false) reports

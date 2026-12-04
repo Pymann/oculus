@@ -1,0 +1,217 @@
+# Incremental analysis (--cache DIR): what one translation unit gave, kept per
+# unit as DIR/units/<key>.json.  A unit is taken from the cache, without parsing
+# it, when
+#
+#   - its compile command (with the working directory) is the same,
+#   - the settings are the same: the oculus binary and the Clang shim and worker
+#     (SHA-256 of the files), --loc, --single-rule, --threshold, --frontend, the
+#     rule settings of oculus.json, and whether the project rules run,
+#   - every file the unit read last time (the source and all its headers) has
+#     the same SHA-256.
+#
+# A header that would now be found earlier on the include path (a new file of the
+# same name) is not noticed; delete DIR to start afresh.  A unit the frontend
+# could not scan at all is not kept.
+
+- import: "src/report/finding.aiml"
+- import: "src/metrics/loc_model.aiml"
+- import: "src/ir/project_facts.aiml"
+- import: "src/scan/compile_db.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/config/options.aiml"
+
+- model:
+    name: UnitResult
+    fields:
+      - [file_name, string, ""]
+      # true when it came from the cache
+      - [from_cache, bool, false]
+      - [problem, string, ""]
+      - [compile_errors, i32, 0]
+      - [first_error, string, ""]
+      - [dropped_flags, list<string>]
+      # the findings of the unit's rules, before findings of a header several
+      # units include are merged
+      - [findings, list<Finding>]
+      # its files and functions for --loc and the metrics (src/metrics/loc_report.aiml)
+      - [loc_files, list<LocFile>]
+      - [loc_functions, list<LocFunction>]
+      # its user macros, "name<TAB>file<TAB>line" (src/scan/macro_places.aiml)
+      - [defines, list<string>]
+      # phase 2: its facts for the project rules
+      - [has_facts, bool, false]
+      - [facts, UnitExport]
+
+- model:
+    name: CacheEntry
+    fields:
+      - [settings, string, ""]
+      - [command, string, ""]
+      # the files the unit read and their SHA-256, side by side
+      - [deps, list<string>]
+      - [hashes, list<string>]
+      - [result, UnitResult]
+
+- class:
+    name: UnitCache
+    members:
+      - [dir, string, "", { access: public }]
+      - [settings, string, "", { access: public }]
+      - [hits, i32, 0, { access: public }]
+      - [misses, i32, 0, { access: public }]
+      # the SHA-256 of each file read in this run ("-" for a missing file)
+      - [digests, map<string:string>, null]
+      - [cwd, string, ""]
+    methods:
+      # Creates DIR/units; false if it cannot.
+      - def:
+          name: open
+          args: [[dir, string], [problem, list<string>]]
+          return: bool
+          body:
+            - decl: [units, path, { call: [path.from_string, "${dir}/units"] }]
+            - if: { condition: { eq: [{ call: [io.is_dir, units] }, false] }, then: [{ call: [io.mkdir_all, units] }] }
+            - if:
+                condition: { eq: [{ call: [io.is_dir, units] }, false] }
+                then:
+                  - call: [problem.push, "cache ${dir}: cannot create the directory"]
+                  - return: false
+            - set: [<.dir, dir]
+            - set: [<.cwd, { call: [io.realpath, "."] }]
+            - return: true
+
+      # The SHA-256 of a file, once per run.
+      - def:
+          name: digest
+          args: [[file, string]]
+          return: string
+          body:
+            - if: { condition: { gt: [{ call: [<.digests.has, file] }, 0] }, then: [{ return: { call: [<.digests.get, file, "-"] } }] }
+            - decl: [sum, string, "-"]
+            - if: { condition: { call: [io.is_file, { call: [path.from_string, file] }] }, then: [{ set: [sum, { call: [hash.sha256_file, file] }] }] }
+            - call: [<.digests.set, file, sum]
+            - return: sum
+
+      # The key of a compile command: its JSON and the working directory.
+      - def:
+          name: command_key
+          args: [[cmd, CompileCommand]]
+          return: string
+          body:
+            - decl: [style, JsonStyle]
+            - set: [style.bare, 1]
+            - decl: [text, string, { call: [sys.serialize, cmd, style] }]
+            - decl: [digest_text, string, { call: [hash.sha256, "${<.cwd}\n${text}"] }]
+            - return: { call: [digest_text.substr, 0, 32] }
+
+      - def:
+          name: entry_file
+          args: [[key, string]]
+          return: path
+          body:
+            - return: { call: [path.from_string, "${<.dir}/units/${key}.json"] }
+
+      # The result of the unit from the cache; from_cache false if there is none
+      # that still holds.
+      - def:
+          name: lookup
+          args: [[cmd, CompileCommand]]
+          return: UnitResult
+          body:
+            - decl: [none, UnitResult]
+            - decl: [key, string, { call: [<.command_key, cmd] }]
+            - decl: [where, path, { call: [<.entry_file, key] }]
+            - if: { condition: { eq: [{ call: [io.is_file, where] }, false] }, then: [{ return: none }] }
+            - decl: [text, string, { call: [io.read_file, where] }]
+            - decl: [entry, CacheEntry, { call: [sys.deserialize, text, "CacheEntry"] }]
+            - decl: [broken, string, { call: [sys.json_error] }]
+            - if: { condition: { gt: [broken.len, 0] }, then: [{ return: none }] }
+            - if: { condition: { "||": [{ neq: [entry.settings, <.settings] }, { neq: [entry.command, key] }] }, then: [{ return: none }] }
+            - if: { condition: { neq: [entry.deps.len, entry.hashes.len] }, then: [{ return: none }] }
+            - decl: [dix, i32, 0]
+            - while:
+                condition: { lt: [dix, entry.deps.len] }
+                body:
+                  - decl: [dep, string, { at: [entry.deps, dix] }]
+                  - decl: [want, string, { at: [entry.hashes, dix] }]
+                  - if: { condition: { neq: [{ call: [<.digest, dep] }, want] }, then: [{ return: none }] }
+                  - set: [dix, { "+": [dix, 1] }]
+            - decl: [found, UnitResult, entry.result]
+            - set: [found.from_cache, true]
+            - return: found
+
+      # Keeps the result of a unit just scanned; `deps` are the files it read.
+      - def:
+          name: keep
+          args: [[cmd, CompileCommand], [deps, list<string>], [result, UnitResult]]
+          return: void
+          body:
+            - if: { condition: { gt: [result.problem.len, 0] }, then: [{ return: null }] }
+            - decl: [entry, CacheEntry]
+            - set: [entry.settings, <.settings]
+            - set: [entry.command, { call: [<.command_key, cmd] }]
+            - set: [entry.result, result]
+            - decl: [dix, i32, 0]
+            - while:
+                condition: { lt: [dix, deps.len] }
+                body:
+                  - decl: [dep, string, { at: [deps, dix] }]
+                  - call: [entry.deps.push, dep]
+                  - call: [entry.hashes.push, { call: [<.digest, dep] }]
+                  - set: [dix, { "+": [dix, 1] }]
+            - decl: [style, JsonStyle]
+            - set: [style.bare, 1]
+            - decl: [text, string, { call: [sys.serialize, entry, style] }]
+            - call: [io.write_file, { call: [<.entry_file, entry.command] }, text]
+
+# The files a unit read: the source and every header, each once.
+- def:
+    name: unit_deps
+    args: [[unit, IrUnit]]
+    return: list<string>
+    body:
+      - decl: [out, list<string>]
+      - decl: [seen, map<string:i32>]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, unit.info.files.len] }
+          body:
+            - decl: [file, string, { call: [finding_file, unit, fix] }]
+            - if: { condition: { eq: [{ call: [seen.has, file] }, 0] }, then: [{ call: [seen.set, file, 1] }, { call: [out.push, file] }] }
+            - set: [fix, { "+": [fix, 1] }]
+      - if: { condition: { eq: [{ call: [seen.has, unit.file_name] }, 0] }, then: [{ call: [out.push, unit.file_name] }] }
+      - return: out
+
+# The SHA-256 of the oculus binary and, next to it in ../lib, the Clang shim and
+# worker: a new build invalidates the cache.
+- def:
+    name: tool_digest
+    args: []
+    return: string
+    body:
+      - decl: [exe, string, { call: [io.realpath, "/proc/self/exe"] }]
+      - decl: [parts, list<string>]
+      - if: { condition: { gt: [exe.len, 0] }, then: [{ call: [parts.push, { call: [hash.sha256_file, exe] }] }] }
+      - decl: [home, string, { call: [regex.replace, "/[^/]*/[^/]*$", exe, ""] }]
+      - decl: [libs, list<string>, ["liboculus_clang.so", "oculus-clang"]]
+      - decl: [lix, i32, 0]
+      - while:
+          condition: { lt: [lix, libs.len] }
+          body:
+            - decl: [lib, string, "${home}/lib/${{ at: [libs, lix] }}"]
+            - if: { condition: { call: [io.is_file, { call: [path.from_string, lib] }] }, then: [{ call: [parts.push, { call: [hash.sha256_file, lib] }] }] }
+            - set: [lix, { "+": [lix, 1] }]
+      - return: { call: [parts.join, ","] }
+
+# The settings part of the cache key (see the top of this file).
+- def:
+    name: cache_settings
+    args: [[opts, ScanOptions], [project, bool]]
+    return: string
+    body:
+      - decl: [style, JsonStyle]
+      - set: [style.bare, 1]
+      - decl: [rules, string, { call: [sys.serialize, opts.rules, style] }]
+      - decl: [fallback, string, { call: [sys.serialize, opts.fallback, style] }]
+      - decl: [text, string, "oculus-cache 1\n${{ call: [tool_digest] }}\nloc ${opts.loc}\nsingle ${opts.single_rule}\nthreshold ${opts.threshold}\nfrontend ${opts.frontend}\nproject ${project}\nrules ${rules}\nfallback ${fallback}"]
+      - return: { call: [hash.sha256, text] }

@@ -27,43 +27,142 @@
               body:
                 - decl: [found, list<Finding>]
                 - set: [<.planned_workers, { call: [worker_count, opts.jobs, commands.len, 1500] }]
+                - decl: [caching, bool, { neq: [<.cache, null] }]
+                - decl: [project, bool, { "&&": [{ eq: [opts.loc, false] }, { call: [<.wants_project, opts] }] }]
+                - if: { condition: caching, then: [{ set: [<.cache.settings, { call: [cache_settings, opts, project] }] }] }
                 - decl: [idx, i32, 0]
                 - while:
                     condition: { lt: [idx, commands.len] }
                     body:
                       - decl: [cmd, CompileCommand, { at: [commands, idx] }]
-                      - decl: [unit, IrUnit, { call: [<.frontend.parse_unit, cmd] }]
+                      - decl: [result, UnitResult]
+                      - if: { condition: caching, then: [{ set: [result, { call: [<.cache.lookup, cmd] }] }] }
                       - if:
-                          condition: { gt: [unit.info.problem.len, 0] }
-                          then: [{ call: [<.unit_problems.push, unit.info.problem] }]
-                      - decl: [fix, i32, 0]
-                      - while:
-                          condition: { lt: [fix, unit.info.dropped_flags.len] }
-                          body:
-                            - decl: [flag, string, { at: [unit.info.dropped_flags, fix] }]
-                            - if: { condition: { eq: [{ call: [<.dropped_flags.contains, flag] }, false] }, then: [{ call: [<.dropped_flags.push, flag] }] }
-                            - set: [fix, { "+": [fix, 1] }]
-                      - if:
-                          condition: { gt: [unit.info.compile_errors, 0] }
-                          then: [{ call: [<.unclean_units.push, "${unit.file_name}: ${unit.info.compile_errors} compile error(s), first: ${unit.info.first_error}"] }]
-                      # --loc, and the metrics part of the HTML report
-                      - if: { condition: { "||": [{ "||": [opts.loc, opts.fingerprints] }, { eq: [{ call: [report_format_code, opts.format] }, 4] }] }, then: [{ call: [loc_collect, unit, <.loc_report, <.loc_seen] }] }
-                      # the source view of the HTML report expands user macros
-                      - if: { condition: { eq: [{ call: [report_format_code, opts.format] }, 4] }, then: [{ call: [collect_defines, unit, <.macro_defines] }] }
-                      # A unit Clang could not compile cleanly gets no findings at all: the
-                      # rules would see a partial AST (missing includes or defines turn
-                      # types into errors), and a broken parse must never produce findings.
-                      - if:
-                          condition: { "&&": [{ eq: [unit.info.compile_errors, 0] }, { eq: [opts.loc, false] }] }
+                          condition: { eq: [result.from_cache, false] }
                           then:
-                            - decl: [metrics, map<string:i32>]
-                            - call: [<.line_metric.measure, unit, metrics]
-                            - call: [<.check_rules, unit, metrics, opts, found]
-                      - call: [<.count_unit]
-                      - if: { condition: { "&&": [{ eq: [opts.loc, false] }, { call: [<.wants_project, opts] }] }, then: [{ call: [<.exports.push, { call: [export_unit, unit] }] }] }
+                            - decl: [unit, IrUnit, { call: [<.frontend.parse_unit, cmd] }]
+                            - set: [result, { call: [<.unit_result, unit, opts, project] }]
+                            - if:
+                                condition: caching
+                                then:
+                                  - set: [<.cache.misses, { "+": [<.cache.misses, 1] }]
+                                  - call: [<.cache.keep, cmd, { call: [unit_deps, unit] }, result]
+                      - if: { condition: { "&&": [caching, result.from_cache] }, then: [{ set: [<.cache.hits, { "+": [<.cache.hits, 1] }] }] }
+                      - call: [<.apply_result, result, found]
                       - set: [idx, { "+": [idx, 1] }]
-                - if: { condition: { "&&": [{ eq: [opts.loc, false] }, { call: [<.wants_project, opts] }] }, then: [{ call: [<.check_project_rules, opts, found] }] }
+                - if: { condition: project, then: [{ call: [<.check_project_rules, opts, found] }] }
                 - return: found
+
+          # What one parsed unit gives: problems, metrics, macros, findings, facts.
+          - def:
+              name: unit_result
+              args: [[unit, IrUnit], [opts, ScanOptions], [project, bool]]
+              return: UnitResult
+              body:
+                - decl: [result, UnitResult]
+                - set: [result.file_name, unit.file_name]
+                - set: [result.problem, unit.info.problem]
+                - set: [result.compile_errors, unit.info.compile_errors]
+                - set: [result.first_error, unit.info.first_error]
+                - set: [result.dropped_flags, unit.info.dropped_flags]
+                - decl: [html, bool, { eq: [{ call: [report_format_code, opts.format] }, 4] }]
+                - decl: [caching, bool, { neq: [<.cache, null] }]
+                # --loc, fingerprints and the metrics part of the HTML report; with a
+                # cache always, so that a cached unit serves every format
+                - if:
+                    condition: { "||": [{ "||": [opts.loc, opts.fingerprints] }, { "||": [html, caching] }] }
+                    then:
+                      - decl: [own, LocReport]
+                      - decl: [own_seen, map<string:i32>]
+                      - call: [loc_collect, unit, own, own_seen]
+                      - set: [result.loc_files, own.files]
+                      - set: [result.loc_functions, own.functions]
+                # the source view of the HTML report expands user macros
+                - if:
+                    condition: { "||": [html, caching] }
+                    then:
+                      - decl: [defines, map<string:string>]
+                      - call: [collect_defines, unit, defines]
+                      - decl: [names, list<string>, { call: [defines.keys] }]
+                      - decl: [dix, i32, 0]
+                      - while:
+                          condition: { lt: [dix, names.len] }
+                          body:
+                            - decl: [name, string, { at: [names, dix] }]
+                            - decl: [place, string, { call: [defines.get, name, "-"] }]
+                            - call: [result.defines.push, "${name}\t${place}"]
+                            - set: [dix, { "+": [dix, 1] }]
+                # A unit Clang could not compile cleanly gets no findings at all: the
+                # rules would see a partial AST (missing includes or defines turn
+                # types into errors), and a broken parse must never produce findings.
+                - if:
+                    condition: { "&&": [{ eq: [unit.info.compile_errors, 0] }, { eq: [opts.loc, false] }] }
+                    then:
+                      - decl: [metrics, map<string:i32>]
+                      - call: [<.line_metric.measure, unit, metrics]
+                      - decl: [hits, list<Finding>]
+                      - call: [<.check_rules, unit, metrics, opts, hits]
+                      - set: [result.findings, hits]
+                - if:
+                    condition: project
+                    then:
+                      - set: [result.has_facts, true]
+                      - set: [result.facts, { call: [export_unit, unit] }]
+                - return: result
+
+          # Adds the result of one unit to the scan; a file or function, macro and
+          # finding several units share counts once.
+          - def:
+              name: apply_result
+              args: [[result, UnitResult], [found, list<Finding>]]
+              return: void
+              body:
+                - if: { condition: { gt: [result.problem.len, 0] }, then: [{ call: [<.unit_problems.push, result.problem] }] }
+                - decl: [fix, i32, 0]
+                - while:
+                    condition: { lt: [fix, result.dropped_flags.len] }
+                    body:
+                      - decl: [flag, string, { at: [result.dropped_flags, fix] }]
+                      - if: { condition: { eq: [{ call: [<.dropped_flags.contains, flag] }, false] }, then: [{ call: [<.dropped_flags.push, flag] }] }
+                      - set: [fix, { "+": [fix, 1] }]
+                - if:
+                    condition: { gt: [result.compile_errors, 0] }
+                    then: [{ call: [<.unclean_units.push, "${result.file_name}: ${result.compile_errors} compile error(s), first: ${result.first_error}"] }]
+                - set: [fix, 0]
+                - while:
+                    condition: { lt: [fix, result.loc_files.len] }
+                    body:
+                      - decl: [row, LocFile, { at: [result.loc_files, fix] }]
+                      - if: { condition: { eq: [{ call: [<.loc_seen.has, row.path] }, 0] }, then: [{ call: [<.loc_seen.set, row.path, 1] }, { call: [<.loc_report.files.push, row] }] }
+                      - set: [fix, { "+": [fix, 1] }]
+                - set: [fix, 0]
+                - while:
+                    condition: { lt: [fix, result.loc_functions.len] }
+                    body:
+                      - decl: [one, LocFunction, { at: [result.loc_functions, fix] }]
+                      - decl: [where, string, "${one.path}:${one.line}"]
+                      - if: { condition: { eq: [{ call: [<.loc_seen.has, where] }, 0] }, then: [{ call: [<.loc_seen.set, where, 1] }, { call: [<.loc_report.functions.push, one] }] }
+                      - set: [fix, { "+": [fix, 1] }]
+                - set: [fix, 0]
+                - while:
+                    condition: { lt: [fix, result.defines.len] }
+                    body:
+                      - decl: [entry, string, { at: [result.defines, fix] }]
+                      - decl: [cut, i32, { call: [entry.index_of, "\t"] }]
+                      - decl: [name, string, { call: [entry.substr, 0, cut] }]
+                      - decl: [place, string, { call: [entry.substr, { "+": [cut, 1] }, { "-": [entry.len, { "+": [cut, 1] }] }] }]
+                      - if: { condition: { eq: [{ call: [<.macro_defines.has, name] }, 0] }, then: [{ call: [<.macro_defines.set, name, place] }] }
+                      - set: [fix, { "+": [fix, 1] }]
+                - set: [fix, 0]
+                - while:
+                    condition: { lt: [fix, result.findings.len] }
+                    body:
+                      - decl: [hit, Finding, { at: [result.findings, fix] }]
+                      - decl: [where, string, "${hit.file_name}:${hit.line}:${hit.column}:${hit.rule_id}"]
+                      - if: { condition: { eq: [{ call: [<.reported.has, where] }, 0] }, then: [{ call: [<.reported.set, where, 1] }, { call: [found.push, hit] }] }
+                      - set: [fix, { "+": [fix, 1] }]
+                - call: [<.count_unit]
+                - if: { condition: result.has_facts, then: [{ call: [<.exports.push, result.facts] }] }
 
           # Phase 2 runs when a project rule is selected (all of them, or the one
           # of --single-rule).
@@ -232,12 +331,7 @@
                                         # unit includes (C code compiled for compatibility)
                                         - decl: [c_file, bool, { gte: [{ call: [regex.search, "\\.c$", hit.file_name] }, 0] }]
                                         - if: { condition: { "&&": [c_file, { eq: [c_too, false] }] }, then: [{ set: [hit.rule_id, 0] }] }
-                                        - decl: [where, string, "${hit.file_name}:${hit.line}:${hit.column}:${hit.rule_id}"]
-                                        - if:
-                                            condition: { "&&": [{ gt: [hit.rule_id, 0] }, { eq: [{ call: [<.reported.has, where] }, 0] }] }
-                                            then:
-                                              - call: [<.reported.set, where, 1]
-                                              - call: [found.push, hit]
+                                        - if: { condition: { gt: [hit.rule_id, 0] }, then: [{ call: [found.push, hit] }] }
                                         - set: [hix, { "+": [hix, 1] }]
                       - set: [rix, { "+": [rix, 1] }]
 

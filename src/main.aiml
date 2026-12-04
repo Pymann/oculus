@@ -23,7 +23,7 @@
     args: []
     return: string
     body:
-      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv|sarif|html]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\n              [-k|--keep-going]   (project rules also when units had compile errors)\n              [--no-macro-uses]   (a violation in a macro body once at the macro, not at each use)\n              [--count-macro-uses]   (the finding at the macro says how often the macro is used)\n              [--loc]   (lines per file and language, function sizes and their statistics, no findings)\n              [-o|--output FILE]   (the report to FILE instead of stdout)\n              [--baseline FILE|REVISION]   (report only new findings: text and csv list them, json, sarif and html mark new, unchanged and fixed)\n              [--save-baseline FILE]   (also write the JSON report with fingerprints, a baseline for later runs)\n              [--store DIR [--store-branch NAME] [--tag NAME] [--no-record]]   (keep the run as a commit of the bare git repository DIR; compared with its tag baseline, else the run before)\n              [--source-root DIR]   (fingerprint paths relative to DIR, default .)\n       oculus split-db -p BUILD_DIR -o OUT_DIR   (one compilation database per program of a CMake/Ninja build)\n       oculus trend [--store DIR] [--store-branch NAME] [--last N] [--format text|json|csv|html] [-o FILE]   (findings and metrics over the runs of a store)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings (with a baseline: new findings), 2 error\n"
+      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv|sarif|html]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\n              [-k|--keep-going]   (project rules also when units had compile errors)\n              [--no-macro-uses]   (a violation in a macro body once at the macro, not at each use)\n              [--count-macro-uses]   (the finding at the macro says how often the macro is used)\n              [--loc]   (lines per file and language, function sizes and their statistics, no findings)\n              [-o|--output FILE]   (the report to FILE instead of stdout)\n              [--baseline FILE|REVISION]   (report only new findings: text and csv list them, json, sarif and html mark new, unchanged and fixed)\n              [--save-baseline FILE]   (also write the JSON report with fingerprints, a baseline for later runs)\n              [--store DIR [--store-branch NAME] [--tag NAME] [--no-record]]   (keep the run as a commit of the bare git repository DIR; compared with its tag baseline, else the run before)\n              [--source-root DIR]   (fingerprint paths relative to DIR, default .)\n              [--cache DIR]   (incremental: a unit whose command, files and settings are unchanged is taken from DIR)\n       oculus split-db -p BUILD_DIR -o OUT_DIR   (one compilation database per program of a CMake/Ninja build)\n       oculus trend [--store DIR] [--store-branch NAME] [--last N] [--format text|json|csv|html] [-o FILE]   (findings and metrics over the runs of a store)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings (with a baseline: new findings), 2 error\n"
 
 # The translation units of this scan: the compilation database, else the paths.
 - def:
@@ -168,7 +168,23 @@
             - decl: [why, string, { call: [problem.join, "\n"] }]
             - call: [io.write, io.stderr, "oculus: ${why}\n"]
             - return: 2
+      # incremental analysis (src/scan/unit_cache.aiml)
+      - if:
+          condition: { gt: [opts.cache.len, 0] }
+          then:
+            - set: [runtime.scanner.cache, { new: UnitCache }]
+            - decl: [cache_problem, list<string>]
+            - if:
+                condition: { eq: [{ call: [runtime.scanner.cache.open, opts.cache, cache_problem] }, false] }
+                then:
+                  - decl: [cache_why, string, { call: [cache_problem.join, "\n"] }]
+                  - call: [io.write, io.stderr, "oculus: ${cache_why}\n"]
+                  - return: 2
       - decl: [scanned, list<Finding>, { call: [runtime.scanner.scan_units, units, opts] }]
+      - if:
+          condition: { neq: [runtime.scanner.cache, null] }
+          then:
+            - call: [io.write, io.stderr, "oculus: note: cache ${opts.cache}: ${runtime.scanner.cache.hits} unit(s) unchanged, ${runtime.scanner.cache.misses} scanned\n"]
       # the rules' catalogue data and the analysis time for the HTML report
       - decl: [specs, list<RuleSpec>]
       - decl: [rix, i32, 0]

@@ -146,6 +146,28 @@ for fe in inproc json; do
     expect "suppress-all-gone/$fe" 0 - sh -c "sed -e 's|// oculus-ignore OC-0011\$|// oculus-ignore OC-0011: justified now|' -e 's|OC-0248: names|OC-0011: names|' $SUP/calc.c > $SUPT/calc.c; out=\$(\"$OCULUS\" --frontend $fe --single-rule 11 $SUPT/calc.c 2>/dev/null); [ \$? -eq 0 ] && [ -z \"\$out\" ]"
     rm -rf "$SUPT"
 
+    # Incremental analysis (--cache): unchanged units come from the cache with
+    # the same report; a changed source, a changed header and other settings
+    # scan again.
+    CT="$(mktemp -d)"
+    cp "$BL/v1/calc.c" "$CT/a.c"; cp "$SUP/calc.c" "$CT/b.c"; cp -r "$FB" "$CT/fb"
+    CA="--frontend $fe --single-rule 11 $CT/a.c $CT/b.c"
+    "$OCULUS" $CA > "$CT/plain.txt" 2>/dev/null
+    expect "cache-first/$fe" 0 - sh -c "out=\$(\"$OCULUS\" $CA --cache $CT/c 2>$CT/err); [ \$? -eq 1 ] && [ \"\$out\" = \"\$(cat $CT/plain.txt)\" ] && grep -q 'cache $CT/c: 0 unit(s) unchanged, 2 scanned' $CT/err"
+    expect "cache-hit/$fe" 0 - sh -c "out=\$(\"$OCULUS\" $CA --cache $CT/c 2>$CT/err); [ \$? -eq 1 ] && [ \"\$out\" = \"\$(cat $CT/plain.txt)\" ] && grep -q 'cache $CT/c: 2 unit(s) unchanged, 0 scanned' $CT/err"
+    cp "$BL/v2/calc.c" "$CT/a.c"
+    "$OCULUS" $CA > "$CT/plain2.txt" 2>/dev/null
+    expect "cache-changed-source/$fe" 0 - sh -c "out=\$(\"$OCULUS\" $CA --cache $CT/c 2>$CT/err); [ \"\$out\" = \"\$(cat $CT/plain2.txt)\" ] && ! cmp -s $CT/plain.txt $CT/plain2.txt && grep -q 'cache $CT/c: 1 unit(s) unchanged, 1 scanned' $CT/err"
+    expect "cache-other-rule/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 380 $CT/a.c $CT/b.c --cache $CT/c 2>&1 >/dev/null | grep -q '0 unit(s) unchanged, 2 scanned'"
+    CF="--frontend $fe -I $CT/fb/inc -D WITH_FIELDS --std c11 $CT/fb/main.c --cache $CT/c"
+    "$OCULUS" $CF >/dev/null 2>&1
+    expect "cache-header-same/$fe" 0 - sh -c "\"$OCULUS\" $CF 2>&1 >/dev/null | grep -q '1 unit(s) unchanged, 0 scanned'"
+    echo "/* changed */" >> "$CT/fb/inc/defs.h"
+    expect "cache-header-changed/$fe" 0 - sh -c "\"$OCULUS\" $CF 2>&1 >/dev/null | grep -q '0 unit(s) unchanged, 1 scanned'"
+    "$OCULUS" $CA --cache $CT/c >/dev/null 2>&1; "$OCULUS" $CA --format html 2>/dev/null | sed "s/Analysis time [^<]*//" > $CT/plain.html
+    expect "cache-html/$fe" 0 - sh -c "\"$OCULUS\" $CA --cache $CT/c --format html 2>$CT/err | sed 's/Analysis time [^<]*//' > $CT/r.html; grep -q '2 unit(s) unchanged' $CT/err && grep -q 'id=\"metrics\"' $CT/r.html && cmp -s $CT/r.html $CT/plain.html"
+    rm -rf "$CT"
+
     if tests/run_catalog.sh "$OCULUS" $fe; then :; else fails=$((fails + 1)); fi
 done
 

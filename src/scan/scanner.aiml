@@ -4,6 +4,7 @@
 
 - import: "src/ir/project_facts.aiml"
 - import: "src/metrics/loc_report.aiml"
+- import: "src/scan/unit_cache.aiml"
 
 - class:
     name: Scanner
@@ -25,6 +26,8 @@
       - [loc_seen, map<string:i32>, null, { access: public }]
       # --format html: the #define of each user macro, name -> "file<TAB>line"
       - [macro_defines, map<string:string>, null, { access: public }]
+      # --cache: the unit cache of incremental analysis (null: none)
+      - [cache, ptr<UnitCache>, null, { access: public }]
     methods:
       - def:
           name: count_unit
