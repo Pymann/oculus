@@ -181,7 +181,7 @@ flowchart TD
 . **Compliance overview.** `--compliance FILE` (key `compliance`) reads a
    guideline file: the rule numbers of one guideline in its order and the OC
    rules that check each (`src/report/compliance_model.aiml`). The file is not
-   part of this repository; coding-rules writes it (`build_catalog.py
+   part of this repository; coding-rules writes it (`build_catalog.aiml
    --guidelines`), and it holds numbers only. Per number the run says
    `compliant` (an OC rule of it ran, no finding), `deviations` (no finding, but
    findings taken out by `oculus-ignore` with a justification), `violated`

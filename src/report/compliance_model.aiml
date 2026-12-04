@@ -1,5 +1,5 @@
 # The data of the compliance overview (src/report/compliance.aiml).  A guideline
-# file is written outside this repository (coding-rules, `build_catalog.py
+# file is written outside this repository (coding-rules, `build_catalog.aiml
 # --guidelines`): the rule numbers of one guideline, in its order, and the OC
 # rules that check each.  It holds numbers only, no rule texts.
 
