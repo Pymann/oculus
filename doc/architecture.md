@@ -230,9 +230,7 @@ flowchart TD
 - Next to the id each rule has a readable **key** per language:
   `<category>.<language><from>-<to>.<chapter>.<subchapter>.<shortname>`, for example
   `style.c90-.4.2.no_goto` and `style.cpp98-.4.2.no_goto` (both OC-0104). Category is
-  `style`, `safety`, `security`, `metric` or `custom` (rules that check what the
-  project configures, such as its naming conventions; one global switch turns
-  them all off, section 6); chapters are our own structure. The key
+  `style`, `safety`, `security` or `metric`; chapters are our own structure. The key
   may change when a version range changes; the id does not. A rule for C and C++ has
   one id and one key per language.
 - The catalogue lives in `Pymann/coding-rules/catalog` (private). The format is
@@ -243,6 +241,10 @@ flowchart TD
 - Mapping to MISRA C / C++ by number only, kept internal in `Pymann/coding-rules`.
   It is not shipped and not shown in the output. No MISRA or CERT rule texts in
   this repository; every message is our own wording.
+- **Custom rules** are the project's own, written in its `oculus.json` (section
+  6). They have ids 9000 to 9999, a range the catalogue never uses, and the key
+  `custom.<section>.<shortname>` (category `custom`), so they are shown, switched,
+  graded and suppressed like every other rule.
 
 ## 6. CLI and configuration
 
@@ -263,7 +265,7 @@ oculus [-p BUILD_DIR] [PATHS ...]
     --source-root DIR    fingerprint paths relative to DIR (default .)
     --cache DIR          incremental: unchanged units come from the unit cache in DIR
     --compliance FILE    per rule of the guideline in FILE: compliant, deviations, violated, not checked
-    --custom-rules, --no-custom-rules   the custom rules on or off (over "custom_rules")
+    --custom-rules, --no-custom-rules   the custom rules on or off (over custom_rules.enabled)
 
 oculus split-db -p BUILD_DIR -o OUT_DIR
 
@@ -306,32 +308,35 @@ function. Text, JSON, CSV or HTML (not SARIF); files outside the database are no
     `format_as` for OC-0294) and `handlers_persist` (OC-0470: the platform keeps
     signal handlers installed, as glibc's `signal` does).
 
-    **Custom rules** (category `custom`) check what the project itself prescribes.
-    `custom_rules` (default true; `--no-custom-rules` and `--custom-rules` override
-    it) switches all of them on or off. OC-0477 naming_convention
-    (`custom.c90-.5.5.naming_convention`, src/rules/naming_conventions.aiml) checks
-    the naming conventions in its rule entry:
+    **Custom rules** (section 5) are written under `custom_rules`. `enabled`
+    (default true; `--no-custom-rules` and `--custom-rules` override it) switches
+    all of them on or off. `naming` holds naming rules
+    (src/rules/naming_conventions.aiml), each a rule of its own:
 
     ```json
-    { "rules": [ { "rule": 477, "conventions": [
-        { "name": "PH prefix", "kinds": ["function"], "linkage": "external",
-          "pattern": "PH_[A-Za-z0-9_]+", "include": ["src/pharma/**"],
-          "exclude": ["**/vendor/**"], "exempt": ["PH_legacy_.*"] },
-        { "kinds": ["macro"], "pattern": "PH_[A-Z0-9_]+" } ] } ] }
+    { "custom_rules": { "enabled": true, "naming": [
+        { "id": 9001, "shortname": "ph_function_prefix", "severity": "error",
+          "title": "Exported functions of the pharma module start with PH_",
+          "kinds": ["function"], "linkage": "external", "pattern": "PH_[A-Za-z0-9_]+",
+          "include": ["src/pharma/**"], "exclude": ["**/vendor/**"],
+          "exempt": ["PH_legacy_.*"] },
+        { "id": 9002, "shortname": "ph_macros", "kinds": ["macro"], "pattern": "PH_[A-Z0-9_]+" } ] } }
     ```
 
-    `kinds`: function, method, global_variable, local_variable, parameter, field,
-    typedef, struct, union, enum, class, enum_constant, macro, namespace. `pattern`
-    must match the whole name (the linear regex of the AIML runtime, no
-    look-around); `exempt` patterns too. `linkage` (`external`, `internal`) narrows
-    functions and variables. `include` and `exclude` are globs on the declaring
-    file: `*` and `?` within a path segment, `**` across directories, a glob without
-    a leading `/` matches at any directory boundary, a directory covers everything
-    below it; no `include` means every file. `message` replaces the default text.
-    A name is checked at the first declaration of its entity in a unit, against the
-    first convention it breaks; `main`, operators, constructors and destructors are
-    left out. A broken convention (unknown kind, bad pattern) is a configuration
-    error (exit 2).
+    Findings: `OC-9001`, key `custom.naming.ph_function_prefix`; the `rules` list
+    switches and grades them by id. `kinds`: function, method, global_variable,
+    local_variable, parameter, field, typedef, struct, union, enum, class,
+    enum_constant, macro, namespace. `pattern` must match the whole name (the linear
+    regex of the AIML runtime, no look-around); `exempt` patterns too. `linkage`
+    (`external`, `internal`) narrows functions and variables. `include` and
+    `exclude` are globs on the declaring file: `*` and `?` within a path segment,
+    `**` across directories, a glob without a leading `/` matches at any directory
+    boundary, a directory covers everything below it; no `include` means every file.
+    `message` replaces the default text, `severity` defaults to warn. A name is
+    checked at the first declaration of its entity in a unit; `main`, operators,
+    constructors and destructors are left out. A broken entry (id outside the
+    range or used twice, shortname not snake_case or used twice, unknown kind,
+    bad pattern) is a configuration error (exit 2).
 
     Phase 2 keys (doc/ir.md section 8): `library` (true: functions and objects
     declared in a project header are called from outside the project), `exported`

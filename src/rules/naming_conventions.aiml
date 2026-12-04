@@ -1,7 +1,7 @@
-# OC-0477 naming_convention (catalogue in Pymann/coding-rules): the names of the
-# user's declarations and macros follow the naming conventions the project
-# configures in oculus.json (src/rules/naming_model.aiml).  Without conventions
-# the rule reports nothing.
+# The project's own naming rules (custom_rules.naming of oculus.json, the model in
+# src/rules/naming_model.aiml): each convention is a rule of its own, with the id,
+# short name and severity the project gives it (ids 9000 to 9999, which the
+# catalogue never uses).  custom_rules.enabled switches all of them off.
 #
 # Each declaration is checked once, at its first declaration in the unit; a name
 # written in several units is reported once (the scanner folds equal places).
@@ -52,50 +52,53 @@
       - if: { condition: rec.internal_linkage, then: [{ return: "internal" }] }
       - return: ""
 
-# The message of the first convention for `kind` that the name breaks in this
-# file ("" when it breaks none).
+# The message when a name breaks the convention in this file ("" when it does not).
 - def:
     name: naming_breach
-    args: [[setting, RuleSetting], [kind, string], [name, string], [file_path, string], [linkage, string]]
+    args: [[conv, ref<NamingConvention>], [kind, string], [name, string], [file_path, string], [linkage, string]]
     return: string
     body:
-      - decl: [cix, i32, 0]
-      - while:
-          condition: { lt: [cix, setting.conventions.len] }
-          body:
-            - decl: [conv, ref<NamingConvention>, { at: [setting.conventions, cix] }]
-            - decl: [applies, bool, { call: [conv.kinds.contains, kind] }]
-            - if: { condition: { gt: [conv.linkage.len, 0] }, then: [{ set: [applies, { "&&": [applies, { eq: [conv.linkage, linkage] }] }] }] }
-            - if: { condition: applies, then: [{ set: [applies, { call: [naming_in_scope, conv, file_path] }] }] }
-            - if: { condition: applies, then: [{ set: [applies, { eq: [{ call: [naming_exempt, conv, name] }, false] }] }] }
-            - if:
-                condition: { "&&": [applies, { eq: [{ call: [regex.match, conv.pattern, name] }, 0] }] }
-                then:
-                  - decl: [label, string, conv.name]
-                  - if: { condition: { eq: [label.len, 0] }, then: [{ set: [label, conv.pattern] }] }
-                  - decl: [shown, string, { call: [regex.replace, "_", kind, " "] }]
-                  - if: { condition: { gt: [conv.message.len, 0] }, then: [{ return: "${shown} '${name}': ${conv.message}" }] }
-                  - return: "${shown} '${name}' does not follow the naming convention '${label}' (${conv.pattern})"
-            - set: [cix, { "+": [cix, 1] }]
-      - return: ""
+      - if: { condition: { eq: [{ call: [conv.kinds.contains, kind] }, false] }, then: [{ return: "" }] }
+      - if: { condition: { "&&": [{ gt: [conv.linkage.len, 0] }, { neq: [conv.linkage, linkage] }] }, then: [{ return: "" }] }
+      - if: { condition: { eq: [{ call: [naming_in_scope, conv, file_path] }, false] }, then: [{ return: "" }] }
+      - if: { condition: { call: [naming_exempt, conv, name] }, then: [{ return: "" }] }
+      - if: { condition: { eq: [{ call: [regex.match, conv.pattern, name] }, 1] }, then: [{ return: "" }] }
+      - decl: [shown, string, { call: [regex.replace, "_", kind, " "] }]
+      - if: { condition: { gt: [conv.message.len, 0] }, then: [{ return: "${shown} '${name}': ${conv.message}" }] }
+      - return: "${shown} '${name}' does not match ${conv.pattern}"
 
+# One naming rule of the project: id, key, title and severity come from the
+# convention.
 - class:
-    name: NamingConventionRule
+    name: NamingRule
     implements: [Rule]
+    members:
+      - [conv, NamingConvention, null, { access: public }]
     methods:
       - def:
           name: spec
           args: []
           return: RuleSpec
           body:
-            - return: { call: [rule_spec, 477, "custom.c90-.5.5.naming_convention", "Names follow the naming conventions the project configures", "warn", "c,c++"] }
+            - decl: [info, RuleSpec]
+            - set: [info.rule_id, <.conv.rule_id]
+            - set: [info.rule_key, "custom.naming.${<.conv.shortname}"]
+            - set: [info.category, "custom"]
+            - set: [info.subcategory, "naming"]
+            - set: [info.title, <.conv.title]
+            - if: { condition: { eq: [info.title.len, 0] }, then: [{ set: [info.title, "Names follow the project's naming rule ${<.conv.shortname}"] }] }
+            - set: [info.severity, <.conv.severity]
+            - if: { condition: { eq: [info.severity.len, 0] }, then: [{ set: [info.severity, "warn"] }] }
+            - decl: [langs, string, "c,c++"]
+            - set: [info.languages, { call: [langs.split, ","] }]
+            - return: info
       - def:
           name: check_unit
           args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
           return: void
           body:
-            - if: { condition: { eq: [setting.conventions.len, 0] }, then: [{ return: null }] }
             - decl: [info, RuleInformation, unit.info]
+            - decl: [conv, NamingConvention, <.conv]
             - decl: [idx, i32, 0]
             - while:
                 condition: { lt: [idx, info.decls.len] }
@@ -107,8 +110,8 @@
                         - decl: [kind, string, { call: [naming_kind, info, rec] }]
                         - decl: [file_path, string, { call: [finding_file, unit, rec.name_pos.file_uid] }]
                         - decl: [why, string, ""]
-                        - if: { condition: { gt: [kind.len, 0] }, then: [{ set: [why, { call: [naming_breach, setting, kind, rec.name, file_path, { call: [naming_linkage, rec] }] }] }] }
-                        - if: { condition: { gt: [why.len, 0] }, then: [{ call: [out.push, { call: [pos_finding, unit, rec.name_pos, 477, why] }] }] }
+                        - if: { condition: { gt: [kind.len, 0] }, then: [{ set: [why, { call: [naming_breach, conv, kind, rec.name, file_path, { call: [naming_linkage, rec] }] }] }] }
+                        - if: { condition: { gt: [why.len, 0] }, then: [{ call: [out.push, { call: [pos_finding, unit, rec.name_pos, conv.rule_id, why] }] }] }
                   - set: [idx, { "+": [idx, 1] }]
             - set: [idx, 0]
             - while:
@@ -119,6 +122,6 @@
                       condition: { "&&": [{ gte: [{ call: [regex.search, "^define$", mac.kind] }, 0] }, { gt: [mac.name.len, 0] }] }
                       then:
                         - decl: [file_path, string, { call: [finding_file, unit, mac.name_pos.file_uid] }]
-                        - decl: [why, string, { call: [naming_breach, setting, "macro", mac.name, file_path, ""] }]
-                        - if: { condition: { gt: [why.len, 0] }, then: [{ call: [out.push, { call: [pos_finding, unit, mac.name_pos, 477, why] }] }] }
+                        - decl: [why, string, { call: [naming_breach, conv, "macro", mac.name, file_path, ""] }]
+                        - if: { condition: { gt: [why.len, 0] }, then: [{ call: [out.push, { call: [pos_finding, unit, mac.name_pos, conv.rule_id, why] }] }] }
                   - set: [idx, { "+": [idx, 1] }]

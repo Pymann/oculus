@@ -1,1 +1,4 @@
-{ "rules": [ { "rule": 477, "conventions": [ { "kinds": ["function", "functon"], "pattern": "PH_(" } ] } ] }
+{ "custom_rules": { "naming": [
+  { "id": 9001, "shortname": "first", "kinds": ["function", "functon"], "pattern": "PH_(" },
+  { "id": 9001, "shortname": "Second", "kinds": ["macro"], "pattern": "PH_.*" },
+  { "id": 477, "shortname": "third", "kinds": ["macro"], "pattern": "PH_.*", "severity": "fatal" } ] } }

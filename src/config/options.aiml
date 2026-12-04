@@ -4,6 +4,7 @@
 - import: "src/rules/rule.aiml"
 - import: "src/report/finding.aiml"
 - import: "src/config/fallback.aiml"
+- import: "src/rules/naming_model.aiml"
 
 # Read by sys.arg_dump: `--single-rule 7` sets single_rule, `-p dir` sets build_dir,
 # `-I dir` and `-D name` (repeatable) and `--std c11` the fallback flags.
@@ -26,8 +27,8 @@
       # each use; --count-macro-uses: the finding at the macro counts the uses
       - [no_macro_uses, bool, false]
       - [count_macro_uses, bool, false]
-      # --custom-rules, --no-custom-rules: the custom rules (category custom, such as
-      # the naming conventions of OC-0477) on or off, over "custom_rules" of oculus.json
+      # --custom-rules, --no-custom-rules: the custom rules (the naming rules of
+      # custom_rules in oculus.json) on or off, over custom_rules.enabled
       - [custom_rules, bool, false]
       - [no_custom_rules, bool, false]
       # --loc: lines per file and language, function sizes and their statistics
@@ -78,9 +79,9 @@
       # the macro), and the number of uses at the macro's finding
       - [macro_use_findings, bool, true]
       - [count_macro_uses, bool, false]
-      # the custom rules (category custom, such as OC-0477 naming_convention); false
-      # switches all of them off
-      - [custom_rules, bool, true]
+      # the custom rules of the project: the global switch and the naming rules
+      # (src/rules/naming_model.aiml)
+      - [custom_rules, CustomRules]
       # the run store, its branch, the baseline and the source root as on the command line
       - [store, string, ""]
       - [store_branch, string, "runs"]
@@ -111,6 +112,7 @@
       - [macro_use_findings, bool, true]
       - [count_macro_uses, bool, false]
       - [custom_rules, bool, true]
+      - [custom_naming, list<NamingConvention>]
       - [loc, bool, false]
       - [output, string, ""]
       - [baseline, string, ""]

@@ -44,7 +44,8 @@
             - set: [opts.threshold, project.threshold]
             - set: [opts.jobs, project.jobs]
             - set: [opts.rules, project.rules]
-            - call: [<.check_conventions, opts.rules, problems]
+            - set: [opts.custom_naming, project.custom_rules.naming]
+            - call: [custom_naming_problems, project.custom_rules, problems]
             - if: { condition: { call: [cli.given.contains, "format"] }, then: [{ set: [opts.format, cli.format] }] }
             - if: { condition: { call: [cli.given.contains, "threshold"] }, then: [{ set: [opts.threshold, cli.threshold] }] }
             - if: { condition: { call: [cli.given.contains, "jobs"] }, then: [{ set: [opts.jobs, cli.jobs] }] }
@@ -63,7 +64,7 @@
             - set: [opts.macro_use_findings, project.macro_use_findings]
             - if: { condition: cli.no_macro_uses, then: [{ set: [opts.macro_use_findings, false] }] }
             - set: [opts.count_macro_uses, { "||": [project.count_macro_uses, cli.count_macro_uses] }]
-            - set: [opts.custom_rules, project.custom_rules]
+            - set: [opts.custom_rules, project.custom_rules.enabled]
             - if: { condition: cli.custom_rules, then: [{ set: [opts.custom_rules, true] }] }
             - if: { condition: cli.no_custom_rules, then: [{ set: [opts.custom_rules, false] }] }
             - if: { condition: { "&&": [cli.custom_rules, cli.no_custom_rules] }, then: [{ call: [problems.push, "--custom-rules and --no-custom-rules exclude each other"] }] }
@@ -109,27 +110,6 @@
                   - call: [problems.push, "nothing to scan: give -p BUILD_DIR or source paths"]
             - set: [opts.problem, { call: [problems.join, "\n"] }]
             - return: opts
-
-      # The naming conventions of OC-0477 (src/rules/naming_model.aiml).
-      - def:
-          name: check_conventions
-          args: [[rules, list<RuleSetting>], [problems, list<string>]]
-          return: void
-          body:
-            - decl: [rix, i32, 0]
-            - while:
-                condition: { lt: [rix, rules.len] }
-                body:
-                  - decl: [entry, RuleSetting, { at: [rules, rix] }]
-                  - decl: [cix, i32, 0]
-                  - while:
-                      condition: { lt: [cix, entry.conventions.len] }
-                      body:
-                        - decl: [conv, NamingConvention, { at: [entry.conventions, cix] }]
-                        - decl: [number, i32, { "+": [cix, 1] }]
-                        - call: [naming_problems, conv, "OC-0477 convention ${number} ('${conv.name}')", problems]
-                        - set: [cix, { "+": [cix, 1] }]
-                  - set: [rix, { "+": [rix, 1] }]
 
       # The baseline and store options; sets `fingerprints`.
       - def:

@@ -1,4 +1,0 @@
-{ "rules": [ { "rule": 477, "conventions": [
-  { "name": "PH prefix", "kinds": ["function"], "linkage": "external", "pattern": "PH_[A-Za-z0-9]+" },
-  { "kinds": ["macro"], "pattern": "PH_[A-Z0-9_]+" },
-  { "kinds": ["local_variable"], "pattern": "[a-z][a-z0-9_]*" } ] } ] }

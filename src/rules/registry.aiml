@@ -1061,8 +1061,6 @@
             - call: [<.rules.push, r0300]
             - decl: [r0003, ptr<Rule>, { new: CertainUndefinedBehaviourRule }]
             - call: [<.rules.push, r0003]
-            - decl: [r0477, ptr<Rule>, { new: NamingConventionRule }]
-            - call: [<.rules.push, r0477]
             - call: [<.register_project]
       # The project rules (phase 2, doc/ir.md section 8).
       - def:
@@ -1096,6 +1094,22 @@
             - call: [<.project_rules.push, p0408]
             - decl: [p0413, ptr<ProjectRule>, { new: NoDataRaceRule }]
             - call: [<.project_rules.push, p0413]
+      # The project's own naming rules (custom_rules.naming of oculus.json), one
+      # rule each, after the built-in ones.
+      - def:
+          name: register_custom
+          args: [[naming, list<NamingConvention>]]
+          return: void
+          body:
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, naming.len] }
+                body:
+                  - decl: [own, ptr<NamingRule>, { new: NamingRule }]
+                  - set: [own.conv, { at: [naming, idx] }]
+                  - decl: [custom_rule, ptr<Rule>, own]
+                  - call: [<.rules.push, custom_rule]
+                  - set: [idx, { "+": [idx, 1] }]
       - def:
           name: rule_count
           args: []

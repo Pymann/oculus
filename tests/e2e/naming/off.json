@@ -1,18 +1,20 @@
 {
-  "custom_rules": false,
-  "rules": [
-    { "rule": 477, "conventions": [
-      { "name": "PH prefix", "kinds": ["function"], "linkage": "external",
-        "pattern": "PH_[A-Za-z0-9]+", "include": ["src/pharma/**"],
-        "exclude": ["**/vendor/**"] },
-      { "name": "static functions", "kinds": ["function"], "linkage": "internal",
-        "pattern": "ph_[a-z0-9_]+", "include": ["src/pharma"] },
-      { "name": "globals", "kinds": ["global_variable"], "pattern": "PH_[A-Za-z0-9]+",
-        "include": ["src/pharma/*.c"] },
-      { "name": "macros", "kinds": ["macro"], "pattern": "PH_[A-Z0-9_]+" },
-      { "kinds": ["typedef"], "pattern": "PH_[A-Z][A-Za-z0-9]*" },
-      { "kinds": ["local_variable", "parameter"], "pattern": "[a-z][a-z0-9_]*",
-        "message": "local names are lower case" }
-    ] }
-  ]
+  "custom_rules": {
+    "enabled": false,
+    "naming": [
+      { "id": 9001, "shortname": "ph_function_prefix", "severity": "error",
+        "title": "Exported functions of the pharma module start with PH_",
+        "kinds": ["function"], "linkage": "external", "pattern": "PH_[A-Za-z0-9]+",
+        "include": ["src/pharma/**"], "exclude": ["**/vendor/**"] },
+      { "id": 9002, "shortname": "ph_static_functions", "kinds": ["function"],
+        "linkage": "internal", "pattern": "ph_[a-z0-9_]+", "include": ["src/pharma"] },
+      { "id": 9003, "shortname": "ph_globals", "kinds": ["global_variable"],
+        "pattern": "PH_[A-Za-z0-9]+", "include": ["src/pharma/*.c"] },
+      { "id": 9004, "shortname": "ph_macros", "kinds": ["macro"], "pattern": "PH_[A-Z0-9_]+" },
+      { "id": 9005, "shortname": "ph_typedefs", "kinds": ["typedef"], "pattern": "PH_[A-Z][A-Za-z0-9]*" },
+      { "id": 9006, "shortname": "lower_case_locals", "kinds": ["local_variable", "parameter"],
+        "pattern": "[a-z][a-z0-9_]*", "message": "local names are lower case" }
+    ]
+  },
+  "rules": [ { "rule": 9005, "severity": "info" } ]
 }

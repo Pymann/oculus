@@ -23,6 +23,9 @@ to be defined; do not treat anything below as a spec.
   `Pymann/coding-rules`. Rules map to MISRA C / CERT C **by number only**, kept
   internal there, not shipped. Only a generic `Rule`, nothing named after MISRA or CERT.
   No MISRA or CERT rule texts in the repository; every message is our own wording.
+- Custom rules: the project's own rules in `oculus.json` (`custom_rules`, so far
+  `naming`), ids 9000-9999 (never used by the catalogue), key
+  `custom.<section>.<shortname>`, one global switch (`custom_rules.enabled`).
 - Output format, one finding per line: `file:line:col: RULE-ID: message`
 - Crash isolation (planned): oculus re-runs itself per unit or batch of units
   (doc/inprocess_frontend.md section 4).

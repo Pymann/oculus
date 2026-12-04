@@ -64,16 +64,21 @@ for fe in inproc json; do
         expect "rule-key-$1-on/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std $3 --single-rule $1 --config $RK/oculus.json $RK/$2 2>/dev/null | grep -q OC-0$1 && exit 1; exit 0"
     done
 
-    # OC-0477 naming conventions of oculus.json (tests/e2e/naming): kinds, linkage,
-    # include and exclude globs, exempt main; a broken convention is a config error.
+    # The project's own naming rules, custom_rules.naming of oculus.json
+    # (tests/e2e/naming): one rule per entry with its id (OC-9001...), kinds,
+    # linkage, include and exclude globs, main exempt; a broken entry is a config
+    # error. The global switch: custom_rules.enabled false, --custom-rules over it,
+    # --no-custom-rules.
     NM=tests/e2e/naming
-    expect "naming/$fe" 1 tests/e2e/expected_naming.txt sh -c "\"$OCULUS\" --frontend $fe --single-rule 477 --config $NM/oculus.json $NM/src/pharma/dose.c $NM/src/pharma/vendor/lib.c $NM/src/other/tool.c 2>/dev/null"
-    expect "naming-none/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 477 $NM/src/pharma/dose.c 2>/dev/null"
+    NMF="$NM/src/pharma/dose.c $NM/src/pharma/vendor/lib.c $NM/src/other/tool.c"
+    expect "naming/$fe" 0 tests/e2e/expected_naming.txt sh -c "\"$OCULUS\" --frontend $fe --config $NM/oculus.json $NMF 2>/dev/null | grep OC-9"
+    expect "naming-single/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 9001 --config $NM/oculus.json $NMF 2>/dev/null | grep -q OC-9001"
+    expect "naming-none/$fe" 1 - sh -c "\"$OCULUS\" --frontend $fe $NMF 2>/dev/null | grep -q OC-9"
     expect "naming-bad-config/$fe" 2 - sh -c "\"$OCULUS\" --frontend $fe --config $NM/bad_kind.json $NM/src/other/tool.c 2>/dev/null"
-    # the global switch: "custom_rules": false in oculus.json, --custom-rules over it, --no-custom-rules
-    expect "naming-off/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --config $NM/off.json $NM/src/pharma/dose.c 2>/dev/null | grep -q OC-0477 && exit 1; exit 0"
-    expect "naming-on/$fe" 1 tests/e2e/expected_naming.txt sh -c "\"$OCULUS\" --frontend $fe --single-rule 477 --custom-rules --config $NM/off.json $NM/src/pharma/dose.c $NM/src/pharma/vendor/lib.c $NM/src/other/tool.c 2>/dev/null"
-    expect "naming-cli-off/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 477 --no-custom-rules --config $NM/oculus.json $NM/src/pharma/dose.c 2>/dev/null"
+    expect "naming-off/$fe" 1 - sh -c "\"$OCULUS\" --frontend $fe --config $NM/off.json $NMF 2>/dev/null | grep -q OC-9"
+    expect "naming-on/$fe" 0 tests/e2e/expected_naming.txt sh -c "\"$OCULUS\" --frontend $fe --custom-rules --config $NM/off.json $NMF 2>/dev/null | grep OC-9"
+    expect "naming-cli-off/$fe" 1 - sh -c "\"$OCULUS\" --frontend $fe --no-custom-rules --config $NM/oculus.json $NMF 2>/dev/null | grep -q OC-9"
+
 
     # Phase 2 programs (tests/e2e/programs): a compilation database holds one
     # program; two `main` in it are reported by OC-0051 and noted on stderr.
