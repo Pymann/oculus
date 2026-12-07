@@ -1402,12 +1402,34 @@ public:
         if (spelled.isInvalid() || (!sm.isInSystemHeader(spelled) && !callee->isExternC())) return false;
         static const char *const names[] = {
             "printf", "vprintf", "wprintf", "vwprintf", "sprintf", "snprintf", "vsprintf", "vsnprintf",
-            "swprintf", "vswprintf", "fprintf", "vfprintf", "fwprintf", "vfwprintf", "dprintf", "vdprintf",
+            "swprintf", "vswprintf",
             "memcpy", "memmove", "memset", "strcpy", "strncpy", "strcat", "strncat", "wmemcpy",
             "wmemmove", "wmemset", "wcscpy", "wcsncpy", "wcscat", "wcsncat"};
         StringRef name = callee->getName();
         for (const char *known : names) {
             if (name == known) return true;
+        }
+        return false;
+    }
+
+    // fprintf and its relatives writing to the console (stdout, stderr, or file
+    // descriptor 1 or 2) are printf: their result may be dropped.  Written to
+    // any other file, the result reports a failed write and is used.
+    static bool console_output(const CallExpr *call, const FunctionDecl *callee, const SourceManager &sm) {
+        if (callee->getIdentifier() == nullptr || call->getNumArgs() == 0) return false;
+        if (!callee->getDeclContext()->getRedeclContext()->isTranslationUnit() && !callee->isInStdNamespace()) return false;
+        SourceLocation spelled = sm.getSpellingLoc(callee->getFirstDecl()->getLocation());
+        if (spelled.isInvalid() || (!sm.isInSystemHeader(spelled) && !callee->isExternC())) return false;
+        StringRef name = callee->getName();
+        const Expr *target = call->getArg(0)->IgnoreParenImpCasts();
+        if (name == "fprintf" || name == "vfprintf" || name == "fwprintf" || name == "vfwprintf") {
+            const auto *ref = dyn_cast<DeclRefExpr>(target);
+            const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+            return var != nullptr && var->getIdentifier() != nullptr && (var->getName() == "stdout" || var->getName() == "stderr");
+        }
+        if (name == "dprintf" || name == "vdprintf") {
+            const auto *literal = dyn_cast<IntegerLiteral>(target);
+            return literal != nullptr && (literal->getValue() == 1 || literal->getValue() == 2);
         }
         return false;
     }
@@ -1425,7 +1447,7 @@ public:
         if (callee != nullptr) {
             unsigned builtin = callee->getBuiltinID();
             if (builtin != 0 && !context_.BuiltinInfo.isLibFunction(builtin) && !context_.BuiltinInfo.isPredefinedLibFunction(builtin)) return false;
-            if (ignorable_result(callee, sm_)) return false;
+            if (ignorable_result(callee, sm_) || console_output(call, callee, sm_)) return false;
             // The C++ standard library: only what it marks [[nodiscard]] (empty(),
             // not erase()).
             SourceLocation declared = sm_.getSpellingLoc(callee->getFirstDecl()->getLocation());
@@ -14290,7 +14312,15 @@ public:
                 const FunctionDecl *definition = nullptr;
                 bool known = callee != nullptr && ((callee->hasBody(definition) && definition != nullptr) || callee->getBuiltinID() != 0 ||
                                                    sm_.isInSystemHeader(sm_.getExpansionLoc(callee->getLocation())));
-                if (known && !callee->isDependentContext() && !pure_function(callee, 0)) return true;
+                if (known && !callee->isDependentContext()) {
+                    // the standard library by its contract: std::to_string(n++)
+                    // changes nothing but n; push_back or getline change their objects
+                    if (in_std(callee) && sm_.isInSystemHeader(sm_.getExpansionLoc(callee->getLocation()))) {
+                        if (std_call_effect(call, nullptr) != nullptr) return true;
+                    } else if (!pure_function(callee, 0)) {
+                        return true;
+                    }
+                }
             }
         }
         for (const Stmt *child : stmt->children()) {
