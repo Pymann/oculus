@@ -1576,6 +1576,11 @@ public:
     // What one explicit cast does with pointers (several shapes can apply).
     void cast_shapes(const ExplicitCastExpr *cast, std::vector<std::string> &shapes) {
         if (cast->isTypeDependent() || cast->isValueDependent() || cast->getSubExpr()->isTypeDependent()) return;
+        // a cast written by a macro of a system header (OpenSSL's
+        // SSL_set_tlsext_host_name casts its argument to void *) is the
+        // library's, not the project's
+        SourceLocation written_at = cast->getBeginLoc();
+        if (written_at.isMacroID() && sm_.isInSystemHeader(sm_.getSpellingLoc(written_at))) return;
         const Expr *operand = cast->getSubExprAsWritten();
         CastKind kind = cast->getCastKind();
         if (kind == CK_ToVoid || kind == CK_PointerToBoolean || null_constant(operand)) return;
@@ -8352,7 +8357,44 @@ public:
     // assignment, an increment or decrement, a read of a volatile object, a
     // throw, new or delete, or a call of a function that is not pure.  Null
     // when there is none (or Clang sees none).
-    const Expr *persistent_effect(const Expr *expr) {
+    // A function of the project whose body is in another unit (phase 2 sees
+    // it): declared outside system headers, no body here.
+    bool unseen_project_function(const FunctionDecl *callee) const {
+        const FunctionDecl *definition = nullptr;
+        if (callee == nullptr || (callee->hasBody(definition) && definition != nullptr) || callee->getBuiltinID() != 0) return false;
+        SourceLocation declared = sm_.getExpansionLoc(callee->getFirstDecl()->getLocation());
+        return declared.isValid() && user_location(sm_, declared);
+    }
+
+    // A call that changes something its caller can see without knowing the
+    // callee's body: a non-const member function of a named object, or an
+    // argument passed for writing.
+    static bool visible_call_change(const CallExpr *call, const FunctionDecl *callee) {
+        unsigned first = 0;
+        if (const auto *member_call = dyn_cast<CXXMemberCallExpr>(call)) {
+            const auto *method = dyn_cast<CXXMethodDecl>(callee);
+            const Expr *object = member_call->getImplicitObjectArgument();
+            // the object is a temporary only when it is a class prvalue;
+            // `this` and other pointers lead to a named object
+            bool temporary = object != nullptr && !object->getType()->isPointerType() && object->IgnoreParenImpCasts()->isPRValue();
+            if (method != nullptr && !method->isConst() && !method->isStatic() && object != nullptr && !temporary) return true;
+        } else if (isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(callee) && !cast<CXXMethodDecl>(callee)->isStatic()) {
+            const auto *method = cast<CXXMethodDecl>(callee);
+            if (!method->isConst() && call->getNumArgs() > 0 && !call->getArg(0)->IgnoreParenImpCasts()->isPRValue()) return true;  // a class object, never a pointer
+            first = 1;
+        }
+        for (unsigned idx = first; idx < call->getNumArgs(); ++idx) {
+            unsigned param = idx - first;
+            if (param >= callee->getNumParams()) return callee->isVariadic();
+            if (written_argument(call->getArg(idx), callee->getParamDecl(param)->getType())) return true;
+        }
+        return false;
+    }
+
+    // `logic`: the right operand of && or || (OC-0098).  A call of a project
+    // function defined in another unit counts there only when it visibly
+    // changes something; its body is judged with the facts of phase 2.
+    const Expr *persistent_effect(const Expr *expr, bool logic = false) {
         if (expr == nullptr || expr->isValueDependent() || expr->isTypeDependent()) return nullptr;
         if (!expr->HasSideEffects(context_, true)) return nullptr;
         if (const auto *binary = dyn_cast<BinaryOperator>(expr)) {
@@ -8372,6 +8414,8 @@ public:
             }
             if (callee != nullptr && in_std(callee)) {
                 if (std_call_effect(call, nullptr) != nullptr) return expr;
+            } else if (logic && unseen_project_function(callee)) {
+                if (visible_call_change(call, callee)) return expr;
             } else if (!pure_function(callee, 0) && !pure_with_arguments(call, callee, nullptr, 0)) {
                 return expr;
             }
@@ -8380,7 +8424,7 @@ public:
         for (const Stmt *child : expr->children()) {
             const auto *sub = dyn_cast_or_null<Expr>(child);
             if (sub == nullptr) continue;
-            if (const Expr *found = persistent_effect(sub)) return found;
+            if (const Expr *found = persistent_effect(sub, logic)) return found;
         }
         return nullptr;
     }
@@ -8389,7 +8433,7 @@ public:
         if (!user_location(sm_, sm_.getExpansionLoc(stmt->getBeginLoc()))) return;
         if (const auto *logic = dyn_cast<BinaryOperator>(stmt)) {
             if (!logic->isLogicalOp()) return;
-            if (const Expr *effect = persistent_effect(logic->getRHS())) add_ast_mark("logic_side_effect", effect->getBeginLoc());
+            if (const Expr *effect = persistent_effect(logic->getRHS(), true)) add_ast_mark("logic_side_effect", effect->getBeginLoc());
             return;
         }
         const auto *list = dyn_cast<InitListExpr>(stmt);
@@ -11864,11 +11908,53 @@ public:
         if (const auto *ref = dyn_cast<DeclRefExpr>(plain)) {
             const auto *var = dyn_cast<VarDecl>(ref->getDecl());
             if (var == nullptr || !var->hasLocalStorage() || isa<ParmVarDecl>(var) || var->getInit() == nullptr) return 0;
-            if (var->getType().isVolatileQualified() || mutated_in_function(var)) return 0;
+            if (var->getType().isVolatileQualified()) return 0;
+            if (mutated_in_function(var)) return written_sign_level(var, depth + 1);
             return sign_level(var->getInit(), depth + 1);
         }
         return 0;
     }
+    // A changed local of arithmetic type whose every write keeps the sign: its
+    // initialiser, `= e`, `+= e` and `*= e` with a known sign, `/= e` with a
+    // positive e, and ++ (a sum of squares: `norm = 0; norm += x * x;`).  Any
+    // other use than reading it (its address, a reference to it, --) gives 0.
+    int written_sign_level(const VarDecl *var, int depth) {
+        if (depth > 12 || !var->getType()->isArithmeticType() || written_sign_busy_.count(var) != 0) return 0;
+        const auto *fn = dyn_cast_or_null<FunctionDecl>(var->getParentFunctionOrMethod());
+        if (fn == nullptr || fn->getBody() == nullptr) return 0;
+        written_sign_busy_.insert(var);
+        int level = sign_level(var->getInit(), depth);
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty() && level > 0) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+            const auto *ref = dyn_cast<DeclRefExpr>(stmt);
+            if (ref == nullptr || ref->getDecl() != var) continue;
+            auto parents = context_.getParents(*ref);
+            const Stmt *parent = parents.size() == 1 ? parents[0].get<Stmt>() : nullptr;
+            while (const auto *paren = dyn_cast_or_null<ParenExpr>(parent)) {
+                auto up = context_.getParents(*paren);
+                parent = up.size() == 1 ? up[0].get<Stmt>() : nullptr;
+            }
+            if (const auto *cast = dyn_cast_or_null<ImplicitCastExpr>(parent); cast != nullptr && cast->getCastKind() == CK_LValueToRValue) continue;
+            if (const auto *unary = dyn_cast_or_null<UnaryOperator>(parent); unary != nullptr && unary->isIncrementOp()) continue;
+            const auto *binary = dyn_cast_or_null<BinaryOperator>(parent);
+            if (binary == nullptr || !binary->isAssignmentOp() || binary->getLHS()->IgnoreParens() != ref) { level = 0; break; }
+            int value = sign_level(binary->getRHS(), depth);
+            switch (binary->getOpcode()) {
+            case BO_Assign: level = std::min(level, value); break;
+            case BO_AddAssign: if (value == 0) level = 0; break;
+            case BO_MulAssign: level = std::min(level, value); break;
+            case BO_DivAssign: if (value < 2) level = 0; break;
+            default: level = 0; break;
+            }
+        }
+        written_sign_busy_.erase(var);
+        return level;
+    }
+    std::set<const VarDecl *> written_sign_busy_;
     bool spelled_same(const Expr *left, const Expr *right) const {
         if (left->HasSideEffects(context_) || right->HasSideEffects(context_)) return false;
         llvm::FoldingSetNodeID one;
@@ -15914,7 +16000,18 @@ public:
         if (arg == nullptr || isa<CXXDefaultArgExpr>(arg)) return nullptr;
         const Expr *bare = arg->IgnoreParenImpCasts();
         if (bare->isTypeDependent() || !bare->getType()->isPointerType()) return nullptr;
+        if (released_by_smart_pointer(bare)) return nullptr;
         return bare;
+    }
+
+    // The pointer comes from release() of another smart pointer, also through casts:
+    // ownership moves from smart pointer to smart pointer.
+    static bool released_by_smart_pointer(const Expr *expr) {
+        const auto *call = dyn_cast<CXXMemberCallExpr>(expr->IgnoreParenCasts());
+        if (call == nullptr) return false;
+        const CXXMethodDecl *method = call->getMethodDecl();
+        return method != nullptr && method->getIdentifier() != nullptr && method->getName() == "release" &&
+               smart_pointer_class(method->getParent());
     }
 
     // The function calls written in an expression: calls of functions, members and
