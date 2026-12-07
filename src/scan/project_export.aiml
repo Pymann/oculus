@@ -48,6 +48,7 @@
             - set: [idx, { "+": [idx, 1] }]
       - decl: [seen, map<string:i32>]
       - decl: [names, map<string:i32>]
+      - decl: [words, map<string:i32>]
       - decl: [nix, i32, 0]
       - while:
           condition: { lt: [nix, info.nodes.len] }
@@ -74,6 +75,15 @@
                   - set: [link.line, node.pos.expansion.line]
                   - set: [link.column, node.pos.expansion.column]
                   - call: [facts.bases.push, link]
+            - if:
+                condition: { eq: [node.kind, "StringLiteral"] }
+                then:
+                  - decl: [word, string, { call: [literal_name, node.spelling] }]
+                  - if:
+                      condition: { "&&": [{ gt: [word.len, 0] }, { eq: [{ call: [words.has, word] }, 0] }] }
+                      then:
+                        - call: [words.set, word, 1]
+                        - call: [facts.named.push, word]
             - decl: [unbound, bool, { eq: [{ call: [regex.search, "^Unresolved(Lookup|Member)Expr$", node.kind] }, 0] }]
             - if:
                 condition: { "&&": [unbound, { gt: [node.detail.len, 0] }, { eq: [{ call: [names.has, node.detail] }, 0] }] }
@@ -82,6 +92,16 @@
                   - call: [facts.unresolved.push, node.detail]
             - set: [nix, { "+": [nix, 1] }]
       - return: facts
+
+# The identifier a string literal spells as a whole: "aiml_str_len" for the
+# spelling "\"aiml_str_len\"", "" for any other literal.
+- def:
+    name: literal_name
+    args: [[spelling, string]]
+    return: string
+    body:
+      - if: { condition: { neq: [{ call: [regex.search, "^\"[A-Za-z_][A-Za-z0-9_]*\"$", spelling] }, 0] }, then: [{ return: "" }] }
+      - return: { call: [spelling.substr, 1, { "-": [spelling.len, 2] }] }
 
 # The link name a node refers to ("" for none, and for a function referring to
 # itself: recursion is no use from outside).
@@ -178,6 +198,7 @@
       - decl: [use_count, map<string:i32>]
       - decl: [use_unit, map<string:i32>]
       - decl: [unbound, map<string:i32>]
+      - decl: [named, map<string:i32>]
       - decl: [template_at, map<string:i32>]
       - decl: [base_at, map<string:i32>]
       - decl: [uix, i32, 0]
@@ -281,6 +302,12 @@
                 body:
                   - call: [unbound.set, { at: [facts.unresolved, nix] }, 1]
                   - set: [nix, { "+": [nix, 1] }]
+            - decl: [wix, i32, 0]
+            - while:
+                condition: { lt: [wix, facts.named.len] }
+                body:
+                  - call: [named.set, { at: [facts.named, wix] }, 1]
+                  - set: [wix, { "+": [wix, 1] }]
             - set: [uix, { "+": [uix, 1] }]
       - decl: [eix, i32, 0]
       - while:
@@ -294,6 +321,10 @@
             - if: { condition: { "&&": [library, ent.in_header] }, then: [{ set: [ent.outside_uses, true] }] }
             - if:
                 condition: { "||": [{ call: [exported.contains, ent.name] }, { call: [exported.contains, ent.link_name] }] }
+                then: [{ set: [ent.outside_uses, true] }]
+            # looked up by its name in a string literal of the project
+            - if:
+                condition: { "||": [{ gt: [{ call: [named.get, ent.name, 0] }, 0] }, { gt: [{ call: [named.get, ent.link_name, 0] }, 0] }] }
                 then: [{ set: [ent.outside_uses, true] }]
             - set: [eix, { "+": [eix, 1] }]
       - call: [merge_flows, project, exports]
