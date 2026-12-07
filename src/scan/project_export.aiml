@@ -76,7 +76,7 @@
                   - set: [link.column, node.pos.expansion.column]
                   - call: [facts.bases.push, link]
             - if:
-                condition: { eq: [node.kind, "StringLiteral"] }
+                condition: { eq: [{ call: [regex.search, "^StringLiteral$", node.kind] }, 0] }
                 then:
                   - decl: [word, string, { call: [literal_name, node.spelling] }]
                   - if:
