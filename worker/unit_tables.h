@@ -9567,6 +9567,10 @@ public:
                name.equals_insensitive("boolean_t");
     }
 
+    // A typedef named as a Boolean type: bool_t, boolean, and the Boolean
+    // types of libraries (cgltf_bool, ma_bool32, GLboolean, gboolean).
+    static bool boolean_typedef(llvm::StringRef name) { return name.lower().find("bool") != std::string::npos; }
+
     bool spelled_boolean(SourceLocation loc) const {
         if (loc.isInvalid() || !loc.isMacroID()) return false;
         return boolean_name(Lexer::getImmediateMacroName(loc, sm_, context_.getLangOpts()));
@@ -9596,21 +9600,19 @@ public:
             if (unary->getOpcode() == UO_LNot) return true;
         }
         if (const auto *choice = dyn_cast<ConditionalOperator>(plain)) return boolean_value(choice->getTrueExpr()) && boolean_value(choice->getFalseExpr());
-        for (QualType type = expr->IgnoreParens()->getType(); !type.isNull();) {
-            const auto *alias = type->getAs<TypedefType>();
-            if (alias == nullptr) break;
-            llvm::StringRef name = alias->getDecl()->getName();
-            if (name.equals_insensitive("bool") || name.equals_insensitive("boolean") || name.equals_insensitive("bool_t") ||
-                name.equals_insensitive("boolean_t")) return true;
-            type = alias->getDecl()->getUnderlyingType();
+        for (QualType start : {expr->IgnoreParens()->getType(), plain->getType()}) {
+            for (QualType type = start; !type.isNull();) {
+                const auto *alias = type->getAs<TypedefType>();
+                if (alias == nullptr) break;
+                if (alias->isIntegerType() && boolean_typedef(alias->getDecl()->getName())) return true;
+                type = alias->getDecl()->getUnderlyingType();
+            }
         }
         for (const Expr *inner : {plain, expr->IgnoreParens()}) {
             if (const auto *ref = dyn_cast<DeclRefExpr>(inner)) {
                 QualType declared = ref->getDecl()->getType();
                 while (const auto *alias = declared->getAs<TypedefType>()) {
-                    llvm::StringRef name = alias->getDecl()->getName();
-                    if (name.equals_insensitive("bool") || name.equals_insensitive("boolean") || name.equals_insensitive("bool_t") ||
-                        name.equals_insensitive("boolean_t")) return true;
+                    if (alias->isIntegerType() && boolean_typedef(alias->getDecl()->getName())) return true;
                     declared = alias->getDecl()->getUnderlyingType();
                 }
             }
@@ -9625,6 +9627,14 @@ public:
             if (declared_boolean(call->getDirectCallee())) return true;
             // likely(x) and unlikely(x): __builtin_expect(!!(x), 1)
             unsigned builtin = call->getBuiltinCallee();
+            // C++: isfinite, isnan and the other classifications are bool
+            // (std::isfinite), also where <math.h> gives the C macro
+            if (context_.getLangOpts().CPlusPlus &&
+                (builtin == Builtin::BI__builtin_isfinite || builtin == Builtin::BI__builtin_isinf || builtin == Builtin::BI__builtin_isnan ||
+                 builtin == Builtin::BI__builtin_isnormal || builtin == Builtin::BI__builtin_signbit || builtin == Builtin::BI__builtin_isgreater ||
+                 builtin == Builtin::BI__builtin_isgreaterequal || builtin == Builtin::BI__builtin_isless || builtin == Builtin::BI__builtin_islessequal ||
+                 builtin == Builtin::BI__builtin_islessgreater || builtin == Builtin::BI__builtin_isunordered))
+                return true;
             if ((builtin == Builtin::BI__builtin_expect || builtin == Builtin::BI__builtin_expect_with_probability) && call->getNumArgs() >= 1)
                 return boolean_value(call->getArg(0));
         }
@@ -14054,6 +14064,7 @@ public:
                 bool candidate = var->hasLocalStorage() && !isa<ParmVarDecl>(var) && var->getInit() != nullptr && !type.isConstQualified() &&
                                  !type->isReferenceType() && !type.isVolatileQualified() && !type->isDependentType() && !isa<DecompositionDecl>(var) &&
                                  !var->isExceptionVariable() && !var->getLocation().isMacroID() && !var->isCXXForRangeDecl() &&
+                                 !var->isImplicit() &&  // __range, __begin, __end of a range-based for
                                  user_location(sm_, var->getLocation()) && !type->isRecordType() && !type->isArrayType();
                 if (!candidate) continue;
                 if (!mutated_in_function(var)) add_ast_mark("could_be_const", var->getLocation());
