@@ -12,6 +12,14 @@ The in-process path saves the process start per unit and the JSON round trip
 (writing, reading and deserializing every record). Parsing itself costs the same
 on both paths. For the measurements see "Measurements" at the end.
 
+The JSON worker leaves out every field that holds the default of its model field
+(`src/ir/`), and every position or origin that is all defaults:
+`sys.deserialize` fills a missing field with its declared default (aiml spec/29
+F29-16, F29-23). The document shrinks to about 30 % (catalogue files: 37 MB to
+10.7 MB; AIML's `builtin_registry.cpp`: 317 MB to 103 MB). A new field with a
+default other than `0`, `false` or `""` needs that default in its `put_*` call in
+`worker/oculus_clang.cpp`.
+
 ## 1. The C interface
 
 AIML calls C only (aiml spec/35), so the shim is a thin `extern "C"` layer over
