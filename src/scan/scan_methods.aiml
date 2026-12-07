@@ -1,8 +1,9 @@
 # The scan itself, as a method of the `scanner` instance of ScanRuntime.
 #
 # Per translation unit: frontend -> IR -> metrics -> every enabled rule.  The
-# units run one after another in this process for now; the worker processes of
-# doc/architecture.md section 3 replace this loop, the per-unit step stays.
+# units run one after another in this process for now (with --frontend json the
+# workers of the next units parse ahead, see plan_units); the worker processes
+# of doc/architecture.md section 3 replace this loop, the per-unit step stays.
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -30,6 +31,9 @@
                 - decl: [caching, bool, { neq: [<.cache, null] }]
                 - decl: [project, bool, { "&&": [{ eq: [opts.loc, false] }, { call: [<.wants_project, opts] }] }]
                 - if: { condition: caching, then: [{ set: [<.cache.settings, { call: [cache_settings, opts, project] }] }] }
+                # JSON workers parse the next units while this process checks one;
+                # not with a cache, which serves units without a parse
+                - if: { condition: { eq: [caching, false] }, then: [{ call: [<.frontend.plan_units, commands, <.planned_workers] }] }
                 - decl: [idx, i32, 0]
                 - while:
                     condition: { lt: [idx, commands.len] }

@@ -3,7 +3,9 @@
 #     (src/frontend/inproc_frontend.aiml, doc/inprocess_frontend.md);
 #   - JSON worker (`--frontend json`): one worker process (`oculus-clang`,
 #     worker/oculus_clang.cpp) per translation unit prints the RuleInformation as
-#     JSON, read back with sys.deserialize.
+#     JSON, read back with sys.deserialize.  With several workers (plan_units,
+#     --jobs) the next units are parsed ahead while this process checks one; each
+#     worker writes into a file of its own, so it never waits for a pipe.
 # Nothing of Clang reaches the rest of Oculus.  A unit the frontend cannot deliver is
 # a problem of that unit only (`unit.info.problem`), the other units go on.
 
@@ -52,28 +54,18 @@
                   - call: [argv.push, cmd.command]
       - return: argv
 
+# What a finished worker gives: its exit code, its JSON and its messages.
 - def:
-    name: run_worker
-    args: [[cmd, CompileCommand]]
+    name: worker_result
+    args: [[cmd, CompileCommand], [code, i32], [text, string], [errors, string]]
     return: RuleInformation
     body:
       - decl: [info, RuleInformation]
-      - decl: [argv, list<string>, { call: [worker_argv, cmd] }]
-      - decl: [where, string, cmd.directory]
-      - if: { condition: { eq: [where.len, 0] }, then: [{ set: [where, "."] }] }
-      - decl: [child, process, { call: [sys.exe, argv, { cwd: where, capture: true, timeout: 600000 }] }]
-      - if:
-          condition: { eq: [child, null] }
-          then:
-            - set: [info.problem, "cannot start the Clang worker for ${cmd.file}"]
-            - return: info
-      - decl: [code, i32, { call: [child.wait] }]
       - if:
           condition: { neq: [code, 0] }
           then:
-            - set: [info.problem, "the Clang worker failed on ${cmd.file} (exit ${code}): ${child.stderr_buffer}"]
+            - set: [info.problem, "the Clang worker failed on ${cmd.file} (exit ${code}): ${errors}"]
             - return: info
-      - decl: [text, string, child.stdout_buffer]
       - set: [info, { call: [sys.deserialize, text, "RuleInformation"] }]
       - decl: [bad_json, string, { call: [sys.json_error] }]
       - if:
@@ -82,14 +74,144 @@
             - set: [info.problem, "unreadable output of the Clang worker for ${cmd.file}: ${bad_json}"]
       - return: info
 
+- def:
+    name: worker_dir
+    args: [[cmd, CompileCommand]]
+    return: string
+    body:
+      - decl: [where, string, cmd.directory]
+      - if: { condition: { eq: [where.len, 0] }, then: [{ set: [where, "."] }] }
+      - return: where
+
+# One unit, one worker, waited for at once.
+- def:
+    name: run_worker
+    args: [[cmd, CompileCommand]]
+    return: RuleInformation
+    body:
+      - decl: [info, RuleInformation]
+      - decl: [argv, list<string>, { call: [worker_argv, cmd] }]
+      - decl: [where, string, { call: [worker_dir, cmd] }]
+      - decl: [child, process, { call: [sys.exe, argv, { cwd: where, capture: true, timeout: 600000 }] }]
+      - if:
+          condition: { eq: [child, null] }
+          then:
+            - set: [info.problem, "cannot start the Clang worker for ${cmd.file}"]
+            - return: info
+      - decl: [code, i32, { call: [child.wait] }]
+      - decl: [text, string, child.stdout_buffer]
+      - decl: [errors, string, child.stderr_buffer]
+      - return: { call: [worker_result, cmd, code, text, errors] }
+
+# A worker started ahead: its JSON goes to SPOOL.json, its messages to SPOOL.err.
+- def:
+    name: start_worker
+    args: [[cmd, CompileCommand], [spool, string]]
+    return: process
+    body:
+      - decl: [argv, list<string>, { call: [worker_argv, cmd] }]
+      - decl: [where, string, { call: [worker_dir, cmd] }]
+      - decl: [out_file, string, "${spool}.json"]
+      - decl: [err_file, string, "${spool}.err"]
+      - decl: [child, process, { call: [sys.exe, argv, { cwd: where, stdout: out_file, stderr: err_file, timeout: 600000 }] }]
+      - return: [child]
+
+# Reads a spool file and removes it; "" when there is none.
+- def:
+    name: take_spool_file
+    args: [[name, string]]
+    return: string
+    body:
+      - decl: [file_path, path, { call: [path.from_string, name] }]
+      - if: { condition: { eq: [{ call: [io.is_file, file_path] }, false] }, then: [{ return: "" }] }
+      - decl: [text, string, { call: [io.read_file, file_path] }]
+      - call: [io.remove, file_path]
+      - return: text
+
+- def:
+    name: same_command
+    args: [[one, CompileCommand], [other, CompileCommand]]
+    return: bool
+    body:
+      - return: { "&&": [{ eq: [one.file, other.file] }, { eq: [one.directory, other.directory] }] }
+
 - class:
     name: ClangFrontend
     implements: [Frontend]
     members:
       # true: the JSON worker process, false: in-process (the default)
       - [use_json, bool, false, { access: public }]
+      # JSON workers ahead (plan_units): the units of the scan in order, how many
+      # workers run at once (1: none ahead), the index of the next unit to start
+      # and of the next one parse_unit takes, the running workers in unit order
+      # (running[0] belongs to unit next_take) and the directory of their output
+      - [planned, list<CompileCommand>, null]
+      - [width, i32, 1]
+      - [next_start, i32, 0]
+      - [next_take, i32, 0]
+      - [running, list<process>, null]
+      - [spool_dir, string, ""]
     methods:
       - def: { name: frontend_name, args: [], return: string, body: [{ return: "clang" }] }
+      - def:
+          name: plan_units
+          args: [[commands, list<CompileCommand>], [workers, i32]]
+          return: void
+          body:
+            - if: { condition: { "||": [{ eq: [<.use_json, false] }, { lt: [workers, 2] }] }, then: [{ return: null }] }
+            - if: { condition: { lt: [commands.len, 2] }, then: [{ return: null }] }
+            - decl: [dir, string, { call: [io.mkdtemp, "/tmp/oculus-units-"] }]
+            - if: { condition: { eq: [dir.len, 0] }, then: [{ return: null }] }
+            - set: [<.spool_dir, dir]
+            - set: [<.planned, commands]
+            - set: [<.width, workers]
+            - set: [<.next_start, 0]
+            - set: [<.next_take, 0]
+      - def:
+          name: start_ahead
+          args: []
+          return: void
+          body:
+            - while:
+                condition: { "&&": [{ lt: [<.running.len, <.width] }, { lt: [<.next_start, <.planned.len] }] }
+                body:
+                  - decl: [ahead, CompileCommand, { at: [<.planned, <.next_start] }]
+                  - decl: [dir, string, <.spool_dir]
+                  - decl: [index, i32, <.next_start]
+                  - decl: [spool, string, "${dir}/unit${index}"]
+                  - call: [<.running.push, { call: [start_worker, ahead, spool] }]
+                  - set: [<.next_start, { "+": [<.next_start, 1] }]
+      # The unit of a JSON worker: from the workers ahead when CMD is the next
+      # planned unit, else from a worker of its own.
+      - def:
+          name: json_unit
+          args: [[cmd, CompileCommand]]
+          return: RuleInformation
+          body:
+            - if: { condition: { lt: [<.width, 2] }, then: [{ return: { call: [run_worker, cmd] } }] }
+            - if: { condition: { gte: [<.next_take, <.planned.len] }, then: [{ return: { call: [run_worker, cmd] } }] }
+            - decl: [expected, CompileCommand, { at: [<.planned, <.next_take] }]
+            - if: { condition: { eq: [{ call: [same_command, expected, cmd] }, false] }, then: [{ return: { call: [run_worker, cmd] } }] }
+            - call: [<.start_ahead]
+            - decl: [code, i32, -1]
+            - if:
+                condition: { gt: [<.running.len, 0] }
+                then:
+                  - decl: [job, ref<process>, { at: [<.running, 0] }]
+                  - set: [code, { call: [job.wait] }]
+                  - call: [<.running.remove, 0]
+            - decl: [dir, string, <.spool_dir]
+            - decl: [index, i32, <.next_take]
+            - decl: [spool, string, "${dir}/unit${index}"]
+            - decl: [text, string, { call: [take_spool_file, "${spool}.json"] }]
+            - decl: [errors, string, { call: [take_spool_file, "${spool}.err"] }]
+            - set: [<.next_take, { "+": [<.next_take, 1] }]
+            - if:
+                condition: { gte: [<.next_take, <.planned.len] }
+                then:
+                  - call: [io.remove_all, { call: [path.from_string, dir] }]
+                  - set: [<.width, 1]
+            - return: { call: [worker_result, cmd, code, text, errors] }
       - def:
           name: parse_unit
           args: [[cmd, CompileCommand]]
@@ -98,6 +220,6 @@
             - decl: [unit, IrUnit, { call: [read_unit_text, cmd] }]
             - if:
                 condition: <.use_json
-                then: [{ set: [unit.info, { call: [run_worker, cmd] }] }]
+                then: [{ set: [unit.info, { call: [<.json_unit, cmd] }] }]
                 else: [{ set: [unit.info, { call: [run_shim, cmd] }] }]
             - return: unit
