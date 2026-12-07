@@ -720,6 +720,10 @@ public:
         // to the enclosing namespace semantically, but is written in the block
         rec.in_extern_c = (decl->getDeclContext() != nullptr && decl->getDeclContext()->isExternCContext()) ||
                           (decl->getLexicalDeclContext() != nullptr && decl->getLexicalDeclContext()->isExternCContext());
+        // a function or variable that an earlier extern "C" declaration gave C
+        // linkage (the header says extern "C", the definition does not repeat it)
+        if (const auto *fn = dyn_cast<FunctionDecl>(decl); fn != nullptr && fn->isExternC()) rec.in_extern_c = true;
+        if (const auto *var = dyn_cast<VarDecl>(decl); var != nullptr && var->isExternC()) rec.in_extern_c = true;
         if (const auto *tag = dyn_cast<TagDecl>(decl)) {
             rec.tag = tag->getKindName().str();
         }
