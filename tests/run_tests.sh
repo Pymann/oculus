@@ -93,6 +93,7 @@ for fe in inproc json; do
     expect "fp-library-nulls/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c++17 --single-rule 337 $FP/library_nulls.cpp 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0337) -eq 1 ] && echo \"\$out\" | grep -q 'library_nulls.cpp:16:'"
     expect "fp-atomic-effect/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c11 --single-rule 236 $FP/atomic_effect.c 2>/dev/null); ! echo \"\$out\" | grep -q OC-0236"
     expect "fp-restored-context/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c11 --single-rule 135 $FP/restored_context.c 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0135) -eq 1 ] && echo \"\$out\" | grep -q 'restored_context.c:26:'"
+    expect "fp-logic-library-calls/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c++17 --single-rule 98 $FP/logic_library_calls.cpp 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0098) -eq 1 ] && echo \"\$out\" | grep -q 'logic_library_calls.cpp:53:'"
     FPDB="$(mktemp -d)"
     printf '[{"directory": "%s", "file": "src/sys/first.cpp", "arguments": ["clang++", "-std=c++17", "-c", "src/sys/first.cpp"]},{"directory": "%s", "file": "src/main.cpp", "arguments": ["clang++", "-std=c++17", "-Isrc", "-c", "src/main.cpp"]}]\n' "$FP/spellings" "$FP/spellings" > "$FPDB/compile_commands.json"
     expect "fp-header-spellings/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe -p $FPDB --single-rule 50 2>/dev/null | grep -q OC-0050 && exit 1; exit 0"
