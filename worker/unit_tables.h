@@ -16178,7 +16178,14 @@ public:
             }
             return true;
         }
-        if (const auto *block = dyn_cast<CompoundStmt>(stmt)) return block->body_empty() || may_fall(block->body_back());
+        if (const auto *block = dyn_cast<CompoundStmt>(stmt)) {
+            // an empty statement after the end (`return x; ;`) is never reached
+            const Stmt *end = nullptr;
+            for (const Stmt *item : block->body()) {
+                if (!isa<NullStmt>(item) || end == nullptr) end = item;
+            }
+            return end == nullptr || may_fall(end);
+        }
         if (const auto *branch = dyn_cast<IfStmt>(stmt)) {
             return branch->getElse() == nullptr || may_fall(branch->getThen()) || may_fall(branch->getElse());
         }
@@ -16230,7 +16237,8 @@ public:
                 while (const auto *chained = dyn_cast_or_null<SwitchCase>(inner)) inner = chained->getSubStmt();
                 last = inner;
                 has_statements = inner != nullptr;
-            } else {
+            } else if (!(isa<NullStmt>(item) && has_statements)) {
+                // `case 1: { return 0; };` the `;` after the block is never reached
                 last = item;
                 has_statements = true;
             }

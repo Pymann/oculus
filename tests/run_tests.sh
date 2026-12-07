@@ -107,6 +107,7 @@ for fe in inproc json; do
     expect "fp-masked-float/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c11 --single-rule 440 $FP/masked_float.c 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0440) -eq 2 ] && echo \"\$out\" | grep -q 'masked_float.c:7:' && echo \"\$out\" | grep -q 'masked_float.c:8:'"
     expect "fp-kept-state/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c++17 --single-rule 54 $FP/kept_state.cpp 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0054) -eq 3 ] && echo \"\$out\" | grep -q 'kept_state.cpp:21:' && echo \"\$out\" | grep -q 'kept_state.cpp:6:' && echo \"\$out\" | grep -q 'kept_state.cpp:7:'"
     expect "fp-long-suffix/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c11 --single-rule 328 $FP/long_suffix.c 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0328) -eq 2 ] && echo \"\$out\" | grep -q 'long_suffix.c:7:' && echo \"\$out\" | grep -q 'long_suffix.c:8:'"
+    expect "fp-case-block/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c11 --single-rule 113 $FP/case_block.c 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0113) -eq 1 ] && echo \"\$out\" | grep -q 'case_block.c:12:'"
     SMDB="$(mktemp -d)"
     printf '[{"directory": "%s", "file": "use.c", "arguments": ["clang", "-std=c11", "-isystem", "include", "-c", "use.c"]}]\n' "$FP/sysmacro" > "$SMDB/compile_commands.json"
     expect "fp-system-macro-cast/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe -p $SMDB --single-rule 85 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0085) -eq 1 ] && echo \"\$out\" | grep -q 'use.c:7:'"
