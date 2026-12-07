@@ -1391,11 +1391,14 @@ public:
         if (callee->getIdentifier() == nullptr) return false;
         const DeclContext *owner = callee->getDeclContext()->getRedeclContext();
         if (!owner->isTranslationUnit() && !callee->isInStdNamespace()) return false;
+        // the C library's own functions: declared in a system header, or with
+        // C linkage in any header (a C library put on the include path with
+        // -I, as a pinned package cache does)
         SourceLocation spelled = sm.getSpellingLoc(callee->getFirstDecl()->getLocation());
-        if (spelled.isInvalid() || !sm.isInSystemHeader(spelled)) return false;
+        if (spelled.isInvalid() || (!sm.isInSystemHeader(spelled) && !callee->isExternC())) return false;
         static const char *const names[] = {
             "printf", "vprintf", "wprintf", "vwprintf", "sprintf", "snprintf", "vsprintf", "vsnprintf",
-            "swprintf", "vswprintf",
+            "swprintf", "vswprintf", "fprintf", "vfprintf", "fwprintf", "vfwprintf", "dprintf", "vdprintf",
             "memcpy", "memmove", "memset", "strcpy", "strncpy", "strcat", "strncat", "wmemcpy",
             "wmemmove", "wmemset", "wcscpy", "wcsncpy", "wcscat", "wcsncat"};
         StringRef name = callee->getName();

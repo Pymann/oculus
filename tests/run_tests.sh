@@ -96,6 +96,7 @@ for fe in inproc json; do
     expect "fp-logic-library-calls/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c++17 --single-rule 98 $FP/logic_library_calls.cpp 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0098) -eq 1 ] && echo \"\$out\" | grep -q 'logic_library_calls.cpp:53:'"
     expect "fp-range-for-const/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c++17 --single-rule 260 $FP/range_for_const.cpp 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0260) -eq 1 ] && echo \"\$out\" | grep -q 'range_for_const.cpp:9:'"
     expect "fp-boolean-typedefs/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c++17 --single-rule 103 $FP/boolean_typedefs.cpp 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0103) -eq 1 ] && echo \"\$out\" | grep -q 'boolean_typedefs.cpp:24:'"
+    expect "fp-ignored-results/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c11 --single-rule 126 $FP/ignored_results.c 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0126) -eq 1 ] && echo \"\$out\" | grep -q 'ignored_results.c:18:'"
     FPDB="$(mktemp -d)"
     printf '[{"directory": "%s", "file": "src/sys/first.cpp", "arguments": ["clang++", "-std=c++17", "-c", "src/sys/first.cpp"]},{"directory": "%s", "file": "src/main.cpp", "arguments": ["clang++", "-std=c++17", "-Isrc", "-c", "src/main.cpp"]}]\n' "$FP/spellings" "$FP/spellings" > "$FPDB/compile_commands.json"
     expect "fp-header-spellings/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe -p $FPDB --single-rule 50 2>/dev/null | grep -q OC-0050 && exit 1; exit 0"
