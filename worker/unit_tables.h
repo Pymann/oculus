@@ -1892,6 +1892,15 @@ public:
         bool null_macro = isa<GNUNullExpr>(expr) || from_macro_named(expr->getBeginLoc(), "NULL");
         const auto *literal = dyn_cast<IntegerLiteral>(expr);
         if (!null_macro && (literal == nullptr || literal->getValue() != 0)) return nullptr;
+        // Only a 0 or NULL the user wrote: a constant from the body of another
+        // macro (SIG_DFL, RTLD_DEFAULT, a library call wrapped in a macro) is not.
+        if (expr->getBeginLoc().isMacroID()) {
+            SourceLocation written = sm_.getFileLoc(expr->getBeginLoc());
+            llvm::SmallString<16> buffer;
+            llvm::StringRef token = Lexer::getSpelling(written, buffer, sm_, context_.getLangOpts());
+            bool number = !token.empty() && token[0] >= '0' && token[0] <= '9';
+            if (token != "NULL" && !number) return nullptr;
+        }
         DynTypedNode node = DynTypedNode::create(*expr);
         for (int depth = 0; depth < 8; ++depth) {
             auto parents = context_.getParents(node);
@@ -6305,6 +6314,45 @@ public:
         return var;
     }
 
+    // `global = &local;` followed in the same block by `global = other;` with
+    // no return, goto or break in between: the address is set back before the
+    // local ends (a context pointer saved and restored around a call).
+    bool restored_later(const BinaryOperator *assign) {
+        const auto *target = dyn_cast<DeclRefExpr>(assign->getLHS()->IgnoreParenImpCasts());
+        if (target == nullptr) return false;
+        auto parents = context_.getParents(*assign);
+        if (parents.size() != 1) return false;
+        const auto *block = parents[0].get<CompoundStmt>();
+        if (block == nullptr) return false;
+        bool after = false;
+        for (const Stmt *item : block->body()) {
+            if (item == assign) {
+                after = true;
+                continue;
+            }
+            if (!after) continue;
+            if (const auto *reset = dyn_cast<BinaryOperator>(item)) {
+                const auto *ref = dyn_cast<DeclRefExpr>(reset->getLHS()->IgnoreParenImpCasts());
+                if (reset->getOpcode() == BO_Assign && ref != nullptr && ref->getDecl() == target->getDecl()) {
+                    return local_address(reset->getRHS(), false) == nullptr;
+                }
+            }
+            if (leaves_block(item)) return false;
+        }
+        return false;
+    }
+
+    static bool leaves_block(const Stmt *stmt) {
+        if (stmt == nullptr) return false;
+        if (isa<ReturnStmt>(stmt) || isa<GotoStmt>(stmt) || isa<IndirectGotoStmt>(stmt) || isa<BreakStmt>(stmt) ||
+            isa<ContinueStmt>(stmt) || isa<CXXThrowExpr>(stmt)) return true;
+        if (isa<LambdaExpr>(stmt)) return false;
+        for (const Stmt *child : stmt->children()) {
+            if (leaves_block(child)) return true;
+        }
+        return false;
+    }
+
     // Batch 37 statement facts: local addresses stored in longer-lived
     // objects or returned (escaping_address), overlapping copies
     // (overlapping_copy), free of something not allocated (free_unallocated),
@@ -6330,7 +6378,9 @@ public:
                     const auto *ref = deref->getOpcode() == UO_Deref ? dyn_cast<DeclRefExpr>(deref->getSubExpr()->IgnoreParenImpCasts()) : nullptr;
                     longer = ref != nullptr && isa<ParmVarDecl>(ref->getDecl());
                 }
-                if (longer && local_address(assign->getRHS(), false) != nullptr) add_ast_mark("escaping_address", assign->getRHS()->getBeginLoc());
+                if (longer && local_address(assign->getRHS(), false) != nullptr && !restored_later(assign)) {
+                    add_ast_mark("escaping_address", assign->getRHS()->getBeginLoc());
+                }
                 const auto *ref = dyn_cast<DeclRefExpr>(target);
                 if (ref != nullptr) stream_writes_.push_back({ref->getDecl(), assign});
             }
@@ -7882,6 +7932,13 @@ public:
         const auto *builder = dyn_cast_or_null<CXXConstructorDecl>(owner);
         for (int guard = 0; guard < 32; ++guard) {
             if (const auto *member = dyn_cast<MemberExpr>(target)) {
+                // a cache in a mutable member, written by a const member function
+                // (yaml-cpp's Node::size()): the object stays logically the same
+                const auto *field = dyn_cast<FieldDecl>(member->getMemberDecl());
+                const auto *method = dyn_cast_or_null<CXXMethodDecl>(owner);
+                if (field != nullptr && field->isMutable() && method != nullptr && method->isConst() &&
+                    isa<CXXThisExpr>(member->getBase()->IgnoreParenImpCasts()))
+                    return true;
                 if (member->isArrow() && builder == nullptr) return false;
                 target = member->getBase()->IgnoreParenImpCasts();
             } else if (builder != nullptr && isa<CXXThisExpr>(target)) {
@@ -7921,10 +7978,15 @@ public:
     // null.
     const Stmt *body_effect(const Stmt *stmt, const FunctionDecl *owner, int depth) {
         if (stmt == nullptr) return nullptr;
-        if (isa<AsmStmt>(stmt) || isa<CXXDeleteExpr>(stmt)) return stmt;
-        // a constructor may allocate for its object and may fail with throw
-        if ((isa<CXXThrowExpr>(stmt) || isa<CXXNewExpr>(stmt)) && !isa_and_nonnull<CXXConstructorDecl>(owner)) return stmt;
-        if (isa<CXXThrowExpr>(stmt)) return nullptr;  // building the exception is no effect of the constructor
+        // an atomic operation (__atomic_exchange_n behind a library's atomic
+        // macros) writes or orders memory others see
+        if (isa<AsmStmt>(stmt) || isa<CXXDeleteExpr>(stmt) || isa<AtomicExpr>(stmt)) return stmt;
+        // a constructor may allocate for its object
+        if (isa<CXXNewExpr>(stmt) && !isa_and_nonnull<CXXConstructorDecl>(owner)) return stmt;
+        // throw modifies no object the caller sees (a check that throws on bad
+        // input, like yaml-cpp's Node::Type()), and building the exception is
+        // no effect either
+        if (isa<CXXThrowExpr>(stmt)) return nullptr;
         if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
             if (binary->isAssignmentOp() && !own_object(binary->getLHS(), owner)) return stmt;
         }
@@ -12715,7 +12777,7 @@ public:
     bool any_effect(const Stmt *stmt, const FunctionDecl *owner, int depth) {
         if (stmt == nullptr) return false;
         if (isa<AsmStmt>(stmt) || isa<CXXDeleteExpr>(stmt) || isa<CXXThrowExpr>(stmt) || isa<CXXNewExpr>(stmt) || isa<GotoStmt>(stmt) ||
-            isa<IndirectGotoStmt>(stmt) || isa<CXXTryStmt>(stmt) || isa<LambdaExpr>(stmt) || isa<StmtExpr>(stmt)) return true;
+            isa<IndirectGotoStmt>(stmt) || isa<CXXTryStmt>(stmt) || isa<LambdaExpr>(stmt) || isa<StmtExpr>(stmt) || isa<AtomicExpr>(stmt)) return true;
         if (const auto *expr = dyn_cast<Expr>(stmt)) {
             if (expr->isValueDependent() || expr->isTypeDependent()) return true;
         }
