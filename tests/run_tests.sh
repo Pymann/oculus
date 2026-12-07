@@ -80,6 +80,11 @@ for fe in inproc json; do
     expect "naming-cli-off/$fe" 1 - sh -c "\"$OCULUS\" --frontend $fe --no-custom-rules --config $NM/oculus.json $NMF 2>/dev/null | grep -q OC-9"
 
 
+    # Pointer casts in the patterns of class templates (tests/e2e/templates):
+    # the alignment check once overflowed the stack there; a crash is exit > 2.
+    TP="$(realpath tests/e2e/templates)"
+    expect "template-layout/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c++17 $TP/layout.cpp >/dev/null 2>&1; [ \$? -le 1 ]"
+
     # Phase 2 programs (tests/e2e/programs): a compilation database holds one
     # program; two `main` in it are reported by OC-0051 and noted on stderr.
     # `oculus split-db` splits it by the link edges of build.ninja

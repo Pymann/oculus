@@ -16,6 +16,7 @@
 #include <functional>
 #include <sstream>
 #include <optional>
+#include <unordered_map>
 
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Mangle.h"
@@ -2462,15 +2463,51 @@ public:
         return isa<IntegerLiteral>(size) && !size->getBeginLoc().isMacroID();
     }
 
-    // Does the function holding this static local modify it, or let its address
-    // escape (Clang's ExprMutationAnalyzer, conservative)?
+    // Does the function holding this local modify it, or let its address escape
+    // (Clang's ExprMutationAnalyzer, conservative)?
+    //
+    // The analyzer looks at the innermost statement that holds the variable's
+    // declaration (its block, or the for/if/while/switch of a condition
+    // variable): the variable cannot be named outside it. A fresh analyzer over
+    // the whole function body per question made a function with thousands of
+    // locals in blocks of their own (AIML's registerBuiltins, 15000 lines)
+    // quadratic, and the unit ran into the worker timeout. The answer is kept per
+    // variable, and the analyzer of the last scope is kept with its memo: the
+    // checks ask about the same variables again (OC-0388 up to four rounds).
     bool mutated_in_function(const VarDecl *var) {
+        auto known = mutated_.find(var);
+        if (known != mutated_.end()) return known->second;
+        const Stmt *scope = mutation_scope(var);
+        bool mutated = scope == nullptr || mutation_analyzer(scope).isMutated(var);
+        mutated_.emplace(var, mutated);
+        return mutated;
+    }
+
+    // The statement every use of a local lies in: the nearest enclosing statement
+    // that is not its DeclStmt; the function body for parameters and when the
+    // parent map gives no single answer (template instantiations).
+    const Stmt *mutation_scope(const VarDecl *var) {
         const auto *fn = dyn_cast_or_null<FunctionDecl>(var->getParentFunctionOrMethod());
-        if (fn == nullptr || fn->getBody() == nullptr) {
-            return true;
+        const Stmt *body = fn == nullptr ? nullptr : fn->getBody();
+        if (body == nullptr || isa<ParmVarDecl>(var)) return body;
+        DynTypedNode node = DynTypedNode::create(*static_cast<const Decl *>(var));
+        for (int depth = 0; depth < 4; ++depth) {
+            auto parents = context_.getParents(node);
+            if (parents.size() != 1) return body;
+            node = parents[0];
+            const Stmt *stmt = node.get<Stmt>();
+            if (stmt == nullptr) return body;
+            if (!isa<DeclStmt>(stmt)) return stmt;
         }
-        ExprMutationAnalyzer analyzer(*fn->getBody(), context_);
-        return analyzer.isMutated(var);
+        return body;
+    }
+
+    ExprMutationAnalyzer &mutation_analyzer(const Stmt *scope) {
+        if (mutation_scope_ != scope || !mutation_analyzer_) {
+            mutation_scope_ = scope;
+            mutation_analyzer_ = std::make_unique<ExprMutationAnalyzer>(*scope, context_);
+        }
+        return *mutation_analyzer_;
     }
 
     static std::string storage_name(StorageClass storage) {
@@ -10446,7 +10483,7 @@ public:
                 if (member->isArrow() && !outer.isNull()) outer = outer->getPointeeType();
                 const RecordDecl *record = outer.isNull() ? nullptr : outer->getAsRecordDecl();
                 if (field == nullptr || record == nullptr || record->isInvalidDecl() || !record->isCompleteDefinition() ||
-                    record->hasFlexibleArrayMember() || field->isBitField())
+                    record->isDependentType() || record->hasFlexibleArrayMember() || field->isBitField())
                     return false;
                 const ASTRecordLayout &layout = context_.getASTRecordLayout(record);
                 uint64_t start = layout.getFieldOffset(field->getFieldIndex()) / 8;
@@ -13619,7 +13656,6 @@ public:
                 if (read_only && used) add_ast_mark("pointer_could_be_const", param->getBeginLoc());
             }
             if (!context_.getLangOpts().CPlusPlus) continue;
-            std::unique_ptr<ExprMutationAnalyzer> analyzer;
             for (const VarDecl *var : locals) {
                 QualType type = var->getType();
                 bool candidate = var->hasLocalStorage() && !isa<ParmVarDecl>(var) && var->getInit() != nullptr && !type.isConstQualified() &&
@@ -13627,8 +13663,7 @@ public:
                                  !var->isExceptionVariable() && !var->getLocation().isMacroID() && !var->isCXXForRangeDecl() &&
                                  user_location(sm_, var->getLocation()) && !type->isRecordType() && !type->isArrayType();
                 if (!candidate) continue;
-                if (!analyzer) analyzer = std::make_unique<ExprMutationAnalyzer>(*body, context_);
-                if (!analyzer->isMutated(var)) add_ast_mark("could_be_const", var->getLocation());
+                if (!mutated_in_function(var)) add_ast_mark("could_be_const", var->getLocation());
             }
         }
     }
@@ -13968,32 +14003,81 @@ public:
             if (address->getOpcode() == UO_AddrOf) bare = address->getSubExpr()->IgnoreParens();
         }
         if (const auto *ref = dyn_cast<DeclRefExpr>(bare)) {
-            if (isa<VarDecl>(ref->getDecl())) return context_.getDeclAlign(ref->getDecl());
+            if (isa<VarDecl>(ref->getDecl())) return var_alignment(cast<VarDecl>(ref->getDecl()));
         }
         if (const auto *member = dyn_cast<MemberExpr>(bare)) {
             if (isa<FieldDecl>(member->getMemberDecl())) return member_alignment(member);
         }
-        return context_.getTypeAlignInChars(source->getType()->getPointeeType());
+        return type_alignment(source->getType()->getPointeeType());
+    }
+
+    // Layout queries (getTypeAlign, getDeclAlign, getFieldOffset) need a type
+    // with a layout. In the pattern of a class template a member of the record
+    // has a type that is not dependent itself (`AlignedCharArrayUnion<int> Storage`
+    // in `template <class T> class ErrorOr`), but the record is: getDeclAlign of
+    // such a field builds the layout of the dependent record, and that recurses
+    // until the stack overflows (Clang 20 and 22). An unknown alignment is 0,
+    // and alignment_increase reports nothing then.
+    static bool layout_known(QualType type) {
+        if (type.isNull() || type->isDependentType() || type->isIncompleteType() || type->isFunctionType() ||
+            type->isSizelessType()) return false;
+        if (const RecordDecl *record = type->getAsRecordDecl()) {
+            const RecordDecl *definition = record->getDefinition();
+            if (definition == nullptr || definition->isInvalidDecl() || definition->isDependentType()) return false;
+        }
+        return true;
+    }
+
+    static bool layout_known(const RecordDecl *record) {
+        if (record == nullptr) return false;
+        const RecordDecl *definition = record->getDefinition();
+        return definition != nullptr && !definition->isInvalidDecl() && !definition->isDependentType() &&
+               !definition->getDeclContext()->isDependentContext();
+    }
+
+    CharUnits type_alignment(QualType type) const {
+        return layout_known(type) ? context_.getTypeAlignInChars(type) : CharUnits::Zero();
+    }
+
+    // The alignment a declaration states without a layout: its type's and its
+    // `alignas`; 0 when `alignas(T)` has no value yet (in a template).
+    CharUnits declared_alignment(const ValueDecl *decl) const {
+        CharUnits best = type_alignment(decl->getType());
+        if (best.isZero()) return best;
+        for (const AlignedAttr *aligned : decl->specific_attrs<AlignedAttr>()) {
+            if (aligned->isAlignmentDependent()) return CharUnits::Zero();
+            best = std::max(best, context_.toCharUnitsFromBits(aligned->getAlignment(context_)));
+        }
+        return best;
+    }
+
+    CharUnits var_alignment(const VarDecl *var) const {
+        if (!layout_known(var->getType())) return CharUnits::Zero();
+        for (const AlignedAttr *aligned : var->specific_attrs<AlignedAttr>()) {
+            if (aligned->isAlignmentDependent()) return CharUnits::Zero();
+        }
+        return context_.getDeclAlign(var);
     }
 
     // The alignment of a member object: what its offset in an aligned enclosing
     // object guarantees, at least the field's own alignment.
     CharUnits member_alignment(const MemberExpr *member) const {
         const auto *field = cast<FieldDecl>(member->getMemberDecl());
-        CharUnits own = context_.getDeclAlign(field);
         const RecordDecl *record = field->getParent();
-        if (record == nullptr || record->isInvalidDecl() || record->getDefinition() == nullptr || record->isDependentType()) return own;
+        // checked before getDeclAlign(field), which needs the layout of the record
+        if (!layout_known(record) || !layout_known(field->getType())) return declared_alignment(field);
+        CharUnits own = context_.getDeclAlign(field);
         const Expr *base = member->getBase()->IgnoreParenImpCasts();
         CharUnits outer;
         if (member->isArrow()) {
-            outer = context_.getTypeAlignInChars(base->getType()->getPointeeType());
+            outer = type_alignment(base->getType()->getPointeeType());
         } else if (const auto *inner = dyn_cast<MemberExpr>(base)) {
-            outer = isa<FieldDecl>(inner->getMemberDecl()) ? member_alignment(inner) : context_.getTypeAlignInChars(base->getType());
+            outer = isa<FieldDecl>(inner->getMemberDecl()) ? member_alignment(inner) : type_alignment(base->getType());
         } else if (const auto *ref = dyn_cast<DeclRefExpr>(base)) {
-            outer = std::max(context_.getTypeAlignInChars(base->getType()),
-                             isa<VarDecl>(ref->getDecl()) && !ref->getDecl()->getType()->isReferenceType() ? context_.getDeclAlign(ref->getDecl()) : CharUnits::One());
+            outer = std::max(type_alignment(base->getType()),
+                             isa<VarDecl>(ref->getDecl()) && !ref->getDecl()->getType()->isReferenceType() ? var_alignment(cast<VarDecl>(ref->getDecl())) : CharUnits::One());
         } else {
-            outer = context_.getTypeAlignInChars(base->getType());
+            outer = type_alignment(base->getType());
         }
         uint64_t offset = context_.toCharUnitsFromBits(context_.getFieldOffset(field)).getQuantity();
         uint64_t guaranteed = static_cast<uint64_t>(outer.getQuantity());
@@ -14023,7 +14107,8 @@ public:
                 one->isSizelessType()) return false;
         }
         if (allocation(source) || container_of(source)) return false;
-        return context_.getTypeAlignInChars(to) > known_alignment(source);
+        CharUnits known = known_alignment(source);
+        return !known.isZero() && type_alignment(to) > known;
     }
 
     // A non-placement new whose result is not handed at once to a smart pointer
@@ -15856,6 +15941,10 @@ private:
     }
 
     ASTContext &context_;
+    // mutated_in_function: answers per variable, the analyzer of the last scope
+    std::unordered_map<const VarDecl *, bool> mutated_;
+    const Stmt *mutation_scope_ = nullptr;
+    std::unique_ptr<ExprMutationAnalyzer> mutation_analyzer_;
     std::unique_ptr<MangleContext> mangler_;
     SourceManager &sm_;
     FlowFacts flow_{context_};
