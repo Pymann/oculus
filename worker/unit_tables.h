@@ -14179,11 +14179,67 @@ public:
     // a pointer or written through a typedef, every use of it read only) and
     // could_be_const (OC-0260, C++: a local never modified per Clang's
     // ExprMutationAnalyzer).
+    // OC-0054: an object its one function modifies keeps its value between calls;
+    // inside the function it would be a static local, which OC-0333 rejects.
+    bool keeps_state(const VarDecl *var, const Decl *home) {
+        const auto *fn = dyn_cast<FunctionDecl>(home);
+        const FunctionDecl *defined = fn != nullptr ? fn->getDefinition() : nullptr;
+        const Stmt *body = defined != nullptr ? defined->getBody() : nullptr;
+        if (body == nullptr) return true;
+        QualType type = var->getType();
+        if (type->isReferenceType()) type = type->getPointeeType();
+        if (type.isConstQualified() && !type->isRecordType()) return false;
+        if (!mutation_analyzer(body).isMutated(var)) return false;
+        if (type->isRecordType()) return true;  // a mutex, a cache, an object in use across calls
+        // A scalar or an array keeps its value only for a later read: when the
+        // function's first use of it is a plain assignment, each call sets it anew.
+        const DeclRefExpr *first = first_reference(body, var);
+        return first == nullptr || !assigned_first(first);
+    }
+
+    static const DeclRefExpr *first_reference(const Stmt *stmt, const VarDecl *var) {
+        if (stmt == nullptr) return nullptr;
+        if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
+            if (ref->getDecl()->getCanonicalDecl() == var->getCanonicalDecl()) return ref;
+        }
+        for (const Stmt *child : stmt->children()) {
+            if (const DeclRefExpr *found = first_reference(child, var)) return found;
+        }
+        return nullptr;
+    }
+
+    // The reference is the target of a plain assignment, also through a subscript
+    // or a member access (`table[i] = 0`, `state.count = 0`).
+    bool assigned_first(const DeclRefExpr *ref) {
+        const Stmt *child = ref;
+        for (int depth = 0; depth < 8; ++depth) {
+            auto parents = context_.getParents(*child);
+            if (parents.size() != 1) return false;
+            const Stmt *parent = parents[0].get<Stmt>();
+            if (parent == nullptr) return false;
+            if (const auto *binary = dyn_cast<BinaryOperator>(parent)) {
+                return binary->getOpcode() == BO_Assign && binary->getLHS()->IgnoreParens() == child;
+            }
+            if (const auto *cast = dyn_cast<ImplicitCastExpr>(parent)) {
+                if (cast->getCastKind() != CK_ArrayToPointerDecay) return false;
+            } else if (const auto *subscript = dyn_cast<ArraySubscriptExpr>(parent)) {
+                if (subscript->getBase()->IgnoreParenImpCasts() != dyn_cast<Expr>(child)->IgnoreParenImpCasts()) return false;
+            } else if (const auto *member = dyn_cast<MemberExpr>(parent)) {
+                if (member->isArrow()) return false;
+            } else if (!isa<ParenExpr>(parent)) {
+                return false;
+            }
+            child = parent;
+        }
+        return false;
+    }
+
     void finish_batch43() {
         for (const auto &entry : static_users_) {
             const VarDecl *var = entry.first;
             bool placed = var->getLocation().isMacroID() || var->hasAttr<SectionAttr>() || var->hasAttr<UsedAttr>();
-            if (entry.second.size() == 1 && *entry.second.begin() != nullptr && static_escapes_.count(var) == 0 && !var->getType().isVolatileQualified() && !placed) {
+            if (entry.second.size() == 1 && *entry.second.begin() != nullptr && static_escapes_.count(var) == 0 && !var->getType().isVolatileQualified() && !placed &&
+                !keeps_state(var, *entry.second.begin())) {
                 add_ast_mark("single_function_static", var->getLocation());
             }
         }
