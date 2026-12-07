@@ -63,11 +63,21 @@
             - return: result
 
       # Opens the store `dir`, creating the bare repository when it does not exist.
+      # Without a scratch directory set by the caller it makes one; close() removes it.
       - def:
           name: open
           args: [[dir, string], [problem, list<string>]]
           return: bool
           body:
+            - if:
+                condition: { eq: [<.work.len, 0] }
+                then:
+                  - set: [<.work, { call: [io.mkdtemp, "/tmp/oculus-store-"] }]
+                  - if:
+                      condition: { eq: [<.work.len, 0] }
+                      then:
+                        - call: [problem.push, "store ${dir}: cannot create a temporary directory"]
+                        - return: false
             - decl: [where, path, { call: [path.from_string, dir] }]
             - if:
                 condition: { eq: [{ call: [io.is_dir, where] }, false] }
@@ -89,6 +99,15 @@
                   - set: [<.git_dir, ""]
                   - return: false
             - return: true
+
+      # Removes the scratch directory; the store stays as it is.
+      - def:
+          name: close
+          args: []
+          return: void
+          body:
+            - if: { condition: { gt: [<.work.len, 0] }, then: [{ call: [io.remove_all, { call: [path.from_string, <.work] }] }] }
+            - set: [<.work, ""]
 
       # The commit a revision of the store names, "" if none.
       - def:

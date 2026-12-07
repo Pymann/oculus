@@ -59,6 +59,8 @@
       - if: { condition: { eq: [opened, false] }, then: [{ set: [fails, { "+": [fails, 1] }] }] }
       - decl: [none, list<TrendPoint>, { call: [read_trend, store, "runs", 0] }]
       - set: [fails, { "+": [fails, { call: [expect_text, "empty store", "${none.len}", "0"] }] }]
+      - call: [store.close]
+      - set: [fails, { "+": [fails, { call: [expect_text, "scratch removed", "${store.work.len}", "0"] }] }]
       - free: [store]
       - call: [io.remove_all, { call: [path.from_string, scratch] }]
       - if: { condition: { eq: [fails, 0] }, then: [{ call: [io.write, io.stdout, "trend: ok\n"] }] }

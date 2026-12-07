@@ -144,7 +144,7 @@
           return: void
           body:
             - if: { condition: { eq: [<.store, null] }, then: [{ return: null }] }
-            - if: { condition: { gt: [<.store.work.len, 0] }, then: [{ call: [io.remove_all, { call: [path.from_string, <.store.work] }] }] }
+            - call: [<.store.close]
             - free: [<.store]
             - set: [<.store, null]
 
