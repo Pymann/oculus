@@ -85,6 +85,23 @@ for fe in inproc json; do
     TP="$(realpath tests/e2e/templates)"
     expect "template-layout/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c++17 $TP/layout.cpp >/dev/null 2>&1; [ \$? -le 1 ]"
 
+    # False positives seen on real code (tests/e2e/false_positives): none of
+    # these may give a finding of the rule.
+    FP="$(realpath tests/e2e/false_positives)"
+    expect "fp-pure-helpers/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c++17 --single-rule 98 $FP/pure_helpers.cpp 2>/dev/null); [ \$? -eq 0 ] && [ -z \"\$out\" ]"
+    expect "fp-manipulators/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c++17 --single-rule 195 $FP/manipulators.cpp 2>/dev/null); [ \$? -eq 0 ] && [ -z \"\$out\" ]"
+    expect "fp-library-nulls/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c++17 --single-rule 337 $FP/library_nulls.cpp 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0337) -eq 1 ] && echo \"\$out\" | grep -q 'library_nulls.cpp:16:'"
+    expect "fp-atomic-effect/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c11 --single-rule 236 $FP/atomic_effect.c 2>/dev/null); ! echo \"\$out\" | grep -q OC-0236"
+    expect "fp-restored-context/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c11 --single-rule 135 $FP/restored_context.c 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0135) -eq 1 ] && echo \"\$out\" | grep -q 'restored_context.c:26:'"
+    expect "fp-logic-library-calls/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c++17 --single-rule 98 $FP/logic_library_calls.cpp 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0098) -eq 1 ] && echo \"\$out\" | grep -q 'logic_library_calls.cpp:53:'"
+    FPDB="$(mktemp -d)"
+    printf '[{"directory": "%s", "file": "src/sys/first.cpp", "arguments": ["clang++", "-std=c++17", "-c", "src/sys/first.cpp"]},{"directory": "%s", "file": "src/main.cpp", "arguments": ["clang++", "-std=c++17", "-Isrc", "-c", "src/main.cpp"]}]\n' "$FP/spellings" "$FP/spellings" > "$FPDB/compile_commands.json"
+    expect "fp-header-spellings/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe -p $FPDB --single-rule 50 2>/dev/null | grep -q OC-0050 && exit 1; exit 0"
+    BN="$FP/by_name"
+    printf '[{"directory": "%s", "file": "main.c", "arguments": ["clang", "-std=c11", "-c", "main.c"]},{"directory": "%s", "file": "lib.c", "arguments": ["clang", "-std=c11", "-c", "lib.c"]}]\n' "$BN" "$BN" > "$FPDB/compile_commands.json"
+    expect "fp-called-by-name/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe -p $FPDB --single-rule 237 2>/dev/null); echo \"\$out\" | grep -q \"'plugin_entry'\" && exit 1; echo \"\$out\" | grep -q \"'never_called'\" || exit 2; exit 0"
+    rm -rf "$FPDB"
+
     # Phase 2 programs (tests/e2e/programs): a compilation database holds one
     # program; two `main` in it are reported by OC-0051 and noted on stderr.
     # `oculus split-db` splits it by the link edges of build.ninja

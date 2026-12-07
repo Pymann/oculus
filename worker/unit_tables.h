@@ -481,9 +481,20 @@ public:
         }
         FileRec rec;
         rec.uid = static_cast<int>(files.size());
-        // "./x.h" (a header found next to its includer) is named "x.h"
+        // "./x.h" (a header found next to its includer) is named "x.h", and
+        // "src/sys/../vendor/x.h" (an include with ..) "src/vendor/x.h" when
+        // that names the same file: one header reached by two spellings was
+        // two files to the project rules (OC-0050 reported a declaration as
+        // declared again at its own place) and findings came twice.
         llvm::SmallString<256> path(sm_.getFilename(loc));
         llvm::sys::path::remove_dots(path, false);
+        if (llvm::StringRef(path).contains("..")) {
+            llvm::SmallString<256> folded(path);
+            llvm::sys::path::remove_dots(folded, true);
+            OptionalFileEntryRef written = sm_.getFileEntryRefForID(fid);
+            auto same = sm_.getFileManager().getOptionalFileRef(folded);
+            if (written && same && written->getUniqueID() == same->getUniqueID()) path = folded;
+        }
         rec.path = std::string(path.str());
         rec.is_main = fid == sm_.getMainFileID();
         SrcMgr::CharacteristicKind kind = sm_.getFileCharacteristic(loc);
@@ -1881,6 +1892,15 @@ public:
         bool null_macro = isa<GNUNullExpr>(expr) || from_macro_named(expr->getBeginLoc(), "NULL");
         const auto *literal = dyn_cast<IntegerLiteral>(expr);
         if (!null_macro && (literal == nullptr || literal->getValue() != 0)) return nullptr;
+        // Only a 0 or NULL the user wrote: a constant from the body of another
+        // macro (SIG_DFL, RTLD_DEFAULT, a library call wrapped in a macro) is not.
+        if (expr->getBeginLoc().isMacroID()) {
+            SourceLocation written = sm_.getFileLoc(expr->getBeginLoc());
+            llvm::SmallString<16> buffer;
+            llvm::StringRef token = Lexer::getSpelling(written, buffer, sm_, context_.getLangOpts());
+            bool number = !token.empty() && token[0] >= '0' && token[0] <= '9';
+            if (token != "NULL" && !number) return nullptr;
+        }
         DynTypedNode node = DynTypedNode::create(*expr);
         for (int depth = 0; depth < 8; ++depth) {
             auto parents = context_.getParents(node);
@@ -6294,6 +6314,45 @@ public:
         return var;
     }
 
+    // `global = &local;` followed in the same block by `global = other;` with
+    // no return, goto or break in between: the address is set back before the
+    // local ends (a context pointer saved and restored around a call).
+    bool restored_later(const BinaryOperator *assign) {
+        const auto *target = dyn_cast<DeclRefExpr>(assign->getLHS()->IgnoreParenImpCasts());
+        if (target == nullptr) return false;
+        auto parents = context_.getParents(*assign);
+        if (parents.size() != 1) return false;
+        const auto *block = parents[0].get<CompoundStmt>();
+        if (block == nullptr) return false;
+        bool after = false;
+        for (const Stmt *item : block->body()) {
+            if (item == assign) {
+                after = true;
+                continue;
+            }
+            if (!after) continue;
+            if (const auto *reset = dyn_cast<BinaryOperator>(item)) {
+                const auto *ref = dyn_cast<DeclRefExpr>(reset->getLHS()->IgnoreParenImpCasts());
+                if (reset->getOpcode() == BO_Assign && ref != nullptr && ref->getDecl() == target->getDecl()) {
+                    return local_address(reset->getRHS(), false) == nullptr;
+                }
+            }
+            if (leaves_block(item)) return false;
+        }
+        return false;
+    }
+
+    static bool leaves_block(const Stmt *stmt) {
+        if (stmt == nullptr) return false;
+        if (isa<ReturnStmt>(stmt) || isa<GotoStmt>(stmt) || isa<IndirectGotoStmt>(stmt) || isa<BreakStmt>(stmt) ||
+            isa<ContinueStmt>(stmt) || isa<CXXThrowExpr>(stmt)) return true;
+        if (isa<LambdaExpr>(stmt)) return false;
+        for (const Stmt *child : stmt->children()) {
+            if (leaves_block(child)) return true;
+        }
+        return false;
+    }
+
     // Batch 37 statement facts: local addresses stored in longer-lived
     // objects or returned (escaping_address), overlapping copies
     // (overlapping_copy), free of something not allocated (free_unallocated),
@@ -6319,7 +6378,9 @@ public:
                     const auto *ref = deref->getOpcode() == UO_Deref ? dyn_cast<DeclRefExpr>(deref->getSubExpr()->IgnoreParenImpCasts()) : nullptr;
                     longer = ref != nullptr && isa<ParmVarDecl>(ref->getDecl());
                 }
-                if (longer && local_address(assign->getRHS(), false) != nullptr) add_ast_mark("escaping_address", assign->getRHS()->getBeginLoc());
+                if (longer && local_address(assign->getRHS(), false) != nullptr && !restored_later(assign)) {
+                    add_ast_mark("escaping_address", assign->getRHS()->getBeginLoc());
+                }
                 const auto *ref = dyn_cast<DeclRefExpr>(target);
                 if (ref != nullptr) stream_writes_.push_back({ref->getDecl(), assign});
             }
@@ -6617,6 +6678,26 @@ public:
         return ref != nullptr && isa<VarDecl>(ref->getDecl()) ? ref->getDecl() : nullptr;
     }
 
+    // `out << std::endl`: a manipulator of the standard library handed to << or
+    // >> is how the stream interface is meant to be used, not a function name
+    // written by mistake without its call (OC-0195).
+    bool stream_manipulator(const ImplicitCastExpr *decay, const DeclRefExpr *ref) {
+        const auto *callee = cast<FunctionDecl>(ref->getDecl());
+        if (!callee->isInStdNamespace()) return false;
+        DynTypedNode node = DynTypedNode::create(*static_cast<const Expr *>(decay));
+        for (int depth = 0; depth < 4; ++depth) {
+            auto parents = context_.getParents(node);
+            if (parents.size() != 1) return false;
+            node = parents[0];
+            if (const auto *op = node.get<CXXOperatorCallExpr>()) {
+                return (op->getOperator() == OO_LessLess || op->getOperator() == OO_GreaterGreater) && op->getNumArgs() == 2;
+            }
+            const Expr *outer = node.get<Expr>();
+            if (outer == nullptr || !(isa<ImplicitCastExpr>(outer) || isa<ParenExpr>(outer) || isa<MaterializeTemporaryExpr>(outer))) return false;
+        }
+        return false;
+    }
+
     // Batch 40 statement facts: function_designator, inline_asm_keyword,
     // incompatible_copy, memcmp_type, memcmp_string, const_result,
     // ctype_char, and the thread and mutex calls for finish_batch40.
@@ -6629,7 +6710,7 @@ public:
                 const CallExpr *call = parents.size() == 1 ? parents[0].get<CallExpr>() : nullptr;
                 bool called = call != nullptr && call->getCallee() == decay;
                 if (!called) decayed_functions_.insert(cast<FunctionDecl>(ref->getDecl())->getCanonicalDecl());
-                if (!called && !system_spelled(ref->getBeginLoc())) add_ast_mark("function_designator", sm_.getFileLoc(ref->getBeginLoc()));
+                if (!called && !system_spelled(ref->getBeginLoc()) && !stream_manipulator(decay, ref)) add_ast_mark("function_designator", sm_.getFileLoc(ref->getBeginLoc()));
             }
             return;
         }
@@ -7769,8 +7850,21 @@ public:
             "abs", "labs", "llabs", "fabs", "fabsf", "fabsl", "sqrt", "sqrtf", "sqrtl", "pow", "powf", "powl", "exp", "expf",
             "log", "logf", "log10", "log2", "sin", "sinf", "cos", "cosf", "tan", "tanf", "atan", "atan2", "atan2f", "asin",
             "acos", "floor", "floorf", "ceil", "ceilf", "round", "roundf", "trunc", "truncf", "fmod", "fmodf", "fmin", "fmax",
-            "fminf", "fmaxf", "hypot", "hypotf", "lround", "lrint", "nearbyint", "copysign", "frexp", "ldexp", "modf"};
+            "fminf", "fmaxf", "hypot", "hypotf", "lround", "lrint", "nearbyint", "copysign", "frexp", "ldexp", "modf",
+            "getenv", "secure_getenv", "access", "isatty", "sysconf", "getpid", "getppid", "getuid", "geteuid", "getgid", "getegid"};
         return names.count(name.str()) != 0;
+    }
+
+    // A function whose body is not in the unit: a const member function, or
+    // an accessor without parameters that returns a reference or a pointer (a
+    // singleton, a shared empty value: yaml-cpp's empty_scalar()).  Other
+    // functions without a body count as effects unless library_pure knows
+    // them.
+    bool unseen_pure(const FunctionDecl *callee) const {
+        const auto *method = dyn_cast<CXXMethodDecl>(callee);
+        if (method != nullptr && method->isConst()) return true;
+        QualType result = callee->getReturnType();
+        return callee->getNumParams() == 0 && (method == nullptr || method->isStatic()) && (result->isReferenceType() || result->isPointerType());
     }
 
     // A function whose call has no persistent side effect: marked pure or
@@ -7796,9 +7890,13 @@ public:
         const FunctionDecl *definition = nullptr;
         bool has_body = callee->hasBody(definition) && definition != nullptr;
         const auto *method = dyn_cast<CXXMethodDecl>(callee);
-        if (!has_body) return method != nullptr && method->isConst();
+        if (!has_body) return unseen_pure(callee);
         if (depth > 6) return true;  // too deep to judge: not reported
         pure_memo_[callee] = true;   // a recursive call does not decide
+        // strict: no parameter of the callee counts as own (own_params_ only
+        // ever holds parameters of the functions being judged by
+        // pure_with_arguments, never of this callee's own definition unless
+        // it is one of them, as in a recursion)
         bool pure = body_pure(definition->getBody(), definition, depth + 1);
         pure_memo_[callee] = pure;
         return pure;
@@ -7806,13 +7904,73 @@ public:
 
     // An lvalue that names an object of the function itself (a local or a
     // parameter that is no reference), so that writing it leaves no trace.
-    static bool own_object(const Expr *target, const FunctionDecl *owner) {
+    // A type that holds its elements itself, so that an element of an own object
+    // of it is own too: a built-in array, std::array, a string or a container
+    // of the standard library (not a view or a smart pointer).
+    static bool owning_storage(QualType type) {
+        type = type.getNonReferenceType();
+        if (type->isArrayType()) return true;
+        const CXXRecordDecl *record = type->getAsCXXRecordDecl();
+        if (record == nullptr || !record->isInStdNamespace() || record->getIdentifier() == nullptr) return false;
+        static const std::set<std::string> names = {"array", "basic_string", "vector", "deque", "map", "multimap", "unordered_map",
+                                                    "unordered_multimap", "set", "multiset", "unordered_set", "unordered_multiset", "list",
+                                                    "forward_list"};
+        return names.count(record->getName().str()) != 0;
+    }
+
+    // A local reference of the function bound to an own object: `auto &chr =
+    // low[idx]`, or the variable of `for (auto &chr : low)` over an own array or
+    // container (its __begin comes from __range, which names `low`).
+    static bool own_reference(const VarDecl *var, const FunctionDecl *owner, int depth) {
+        if (depth > 4 || isa<ParmVarDecl>(var) || var->getParentFunctionOrMethod() != owner || var->getInit() == nullptr) return false;
+        const Expr *init = var->getInit()->IgnoreParenImpCasts();
+        if (!var->isCXXForRangeDecl()) return own_object(init, owner, depth + 1);
+        const Expr *iter = nullptr;
+        if (const auto *deref = dyn_cast<UnaryOperator>(init); deref != nullptr && deref->getOpcode() == UO_Deref) iter = deref->getSubExpr();
+        if (const auto *star = dyn_cast<CXXOperatorCallExpr>(init); star != nullptr && star->getOperator() == OO_Star && star->getNumArgs() == 1) iter = star->getArg(0);
+        const auto *iter_ref = iter == nullptr ? nullptr : dyn_cast<DeclRefExpr>(iter->IgnoreParenImpCasts());
+        const auto *begin = iter_ref == nullptr ? nullptr : dyn_cast<VarDecl>(iter_ref->getDecl());
+        if (begin == nullptr || begin->getInit() == nullptr) return false;
+        const Expr *start = begin->getInit()->IgnoreParenImpCasts();
+        if (const auto *member = dyn_cast<CXXMemberCallExpr>(start)) {
+            start = member->getImplicitObjectArgument();
+        } else if (const auto *free = dyn_cast<CallExpr>(start); free != nullptr && free->getNumArgs() == 1) {
+            start = free->getArg(0);
+        }
+        const auto *range_ref = start == nullptr ? nullptr : dyn_cast<DeclRefExpr>(start->IgnoreParenImpCasts());
+        const auto *range = range_ref == nullptr ? nullptr : dyn_cast<VarDecl>(range_ref->getDecl());
+        if (range == nullptr || range->getInit() == nullptr || !owning_storage(range->getInit()->getType())) return false;
+        return own_object(range->getInit(), owner, depth + 1);
+    }
+
+    // A mutable member of the object, named in a const member function.
+    static bool cache_member(const Expr *expr, const FunctionDecl *owner) {
+        const auto *member = dyn_cast<MemberExpr>(expr->IgnoreParenImpCasts());
+        const auto *method = dyn_cast_or_null<CXXMethodDecl>(owner);
+        const auto *field = member != nullptr ? dyn_cast<FieldDecl>(member->getMemberDecl()) : nullptr;
+        return field != nullptr && field->isMutable() && method != nullptr && method->isConst() &&
+               isa<CXXThisExpr>(member->getBase()->IgnoreParenImpCasts());
+    }
+
+    static bool own_object(const Expr *target, const FunctionDecl *owner, int depth = 0) {
         // a member or an element of an own object is the object's own too
         target = target->IgnoreParenImpCasts();
+        // std::move(x) and std::forward<T>(x) name x
+        if (const auto *call = dyn_cast<CallExpr>(target); call != nullptr && call->getNumArgs() == 1 && call->getDirectCallee() != nullptr &&
+            call->getDirectCallee()->getIdentifier() != nullptr && call->getDirectCallee()->isInStdNamespace() &&
+            (call->getDirectCallee()->getName() == "move" || call->getDirectCallee()->getName() == "forward"))
+            target = call->getArg(0)->IgnoreParenImpCasts();
         const auto *builder = dyn_cast_or_null<CXXConstructorDecl>(owner);
         for (int guard = 0; guard < 32; ++guard) {
             if (const auto *member = dyn_cast<MemberExpr>(target)) {
-                if (member->isArrow() && builder == nullptr) return false;
+                // a cache in a mutable member, written by a const member function
+                // (yaml-cpp's Node::size()): the object stays logically the same
+                const auto *field = dyn_cast<FieldDecl>(member->getMemberDecl());
+                const auto *method = dyn_cast_or_null<CXXMethodDecl>(owner);
+                if (field != nullptr && field->isMutable() && method != nullptr && method->isConst() &&
+                    isa<CXXThisExpr>(member->getBase()->IgnoreParenImpCasts()))
+                    return true;
+                if (member->isArrow() && builder == nullptr) return own_parameter(member->getBase(), owner);
                 target = member->getBase()->IgnoreParenImpCasts();
             } else if (builder != nullptr && isa<CXXThisExpr>(target)) {
                 // a constructor builds its own object, also what its members
@@ -7821,12 +7979,29 @@ public:
             } else if (const auto *deref = dyn_cast<UnaryOperator>(target); builder != nullptr && deref != nullptr && deref->getOpcode() == UO_Deref) {
                 target = deref->getSubExpr()->IgnoreParenImpCasts();
             } else if (const auto *op = dyn_cast<CXXOperatorCallExpr>(target);
-                       builder != nullptr && op != nullptr && (op->getOperator() == OO_Star || op->getOperator() == OO_Arrow) && op->getNumArgs() > 0) {
+                       op != nullptr && (op->getOperator() == OO_Star || op->getOperator() == OO_Arrow) && op->getNumArgs() > 0 &&
+                       (builder != nullptr || cache_member(op->getArg(0), owner))) {
+                // through a smart pointer: in a constructor, or held in a
+                // mutable member of a const member function (a lazily built
+                // cache, yaml-cpp's m_pMemory)
                 target = op->getArg(0)->IgnoreParenImpCasts();
+            } else if (const auto *deref = dyn_cast<UnaryOperator>(target);
+                       deref != nullptr && deref->getOpcode() == UO_Deref && own_parameter(deref->getSubExpr(), owner)) {
+                return true;
+            } else if (const auto *shift = dyn_cast<CXXOperatorCallExpr>(target);
+                       shift != nullptr && (shift->getOperator() == OO_LessLess || shift->getOperator() == OO_GreaterGreater) &&
+                       shift->getNumArgs() > 0 && shift->getDirectCallee() != nullptr && in_std(shift->getDirectCallee()) && shift->isLValue()) {
+                // `stream >> a >> b`: the stream again
+                target = shift->getArg(0)->IgnoreParenImpCasts();
             } else if (const auto *element = dyn_cast<ArraySubscriptExpr>(target)) {
                 const Expr *base = element->getBase()->IgnoreParenImpCasts();
+                if (own_parameter(base, owner)) return true;
                 if (!base->getType()->isArrayType()) return false;
                 target = base;
+            } else if (const auto *index = dyn_cast<CXXOperatorCallExpr>(target);
+                       index != nullptr && index->getOperator() == OO_Subscript && index->getNumArgs() > 0 && owning_storage(index->getArg(0)->getType())) {
+                // an element of an own string or container
+                target = index->getArg(0)->IgnoreParenImpCasts();
             } else {
                 break;
             }
@@ -7837,8 +8012,207 @@ public:
         // a move constructor may leave its source empty
         if (builder != nullptr && builder->isMoveConstructor() && isa<ParmVarDecl>(var) && var->getType()->isRValueReferenceType())
             return var->getParentFunctionOrMethod() == owner;
-        if (var->getType()->isReferenceType()) return false;
+        if (own_param_var(var) && var->getType()->isReferenceType()) return var->getParentFunctionOrMethod() == owner;
+        if (var->getType()->isReferenceType()) return own_reference(var, owner, depth);
         return var->getParentFunctionOrMethod() == owner;
+    }
+
+    // While a body is judged for pure_with_arguments: the reference and
+    // pointer parameters whose arguments the caller owns; what they refer to
+    // counts as the function's own.
+    static inline thread_local std::set<const ParmVarDecl *> own_params_;
+
+    static bool own_param_var(const VarDecl *var) {
+        const auto *param = dyn_cast<ParmVarDecl>(var);
+        return param != nullptr && own_params_.count(param) != 0;
+    }
+
+    static bool own_parameter(const Expr *expr, const FunctionDecl *owner) {
+        const auto *ref = dyn_cast<DeclRefExpr>(expr->IgnoreParenImpCasts());
+        const auto *param = ref != nullptr ? dyn_cast<ParmVarDecl>(ref->getDecl()) : nullptr;
+        return param != nullptr && param->getType()->isPointerType() && own_param_var(param) && param->getParentFunctionOrMethod() == owner;
+    }
+
+    // An argument the caller owns: a temporary, or (with an owner) an own
+    // object of the caller, also behind &.
+    static bool own_argument(const Expr *arg, const FunctionDecl *owner) {
+        const Expr *plain = arg->IgnoreParenImpCasts();
+        if (isa<MaterializeTemporaryExpr>(plain) || isa<CXXBindTemporaryExpr>(plain) || plain->isPRValue()) {
+            const auto *address = dyn_cast<UnaryOperator>(plain);
+            if (address == nullptr || address->getOpcode() != UO_AddrOf) return !plain->getType()->isPointerType();
+        }
+        if (owner == nullptr) return false;
+        if (const auto *address = dyn_cast<UnaryOperator>(plain); address != nullptr && address->getOpcode() == UO_AddrOf)
+            plain = address->getSubExpr()->IgnoreParenImpCasts();
+        return own_object(plain, owner);
+    }
+
+    // A call of a function that writes nothing but what the arguments the
+    // caller owns refer to (yaml-cpp's convert<T>::decode(node, rhs) into a
+    // local).  `owner` is the calling function; null in a condition, where
+    // only temporaries count as owned.
+    bool pure_with_arguments(const CallExpr *call, const FunctionDecl *callee, const FunctionDecl *owner, int depth) {
+        if (callee == nullptr) return false;
+        const FunctionDecl *definition = nullptr;
+        if (!callee->hasBody(definition) || definition == nullptr || depth > 6) return false;
+        unsigned first = isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(callee) ? 1 : 0;
+        if (call->getNumArgs() - first > definition->getNumParams()) return false;  // variadic
+        std::vector<const ParmVarDecl *> owned;
+        unsigned mask = 0;
+        for (unsigned idx = first; idx < call->getNumArgs(); ++idx) {
+            unsigned param = idx - first;
+            if (param >= 32 || !own_argument(call->getArg(idx), owner)) continue;
+            owned.push_back(definition->getParamDecl(param));
+            mask |= 1u << param;
+        }
+        if (owned.empty()) return false;
+        auto key = std::make_pair(definition, mask);
+        auto memo = param_memo_.find(key);
+        if (memo != param_memo_.end()) return memo->second;
+        param_memo_[key] = true;  // a recursive call does not decide
+        std::vector<const ParmVarDecl *> added;
+        for (const ParmVarDecl *param : owned) {
+            if (own_params_.insert(param).second) added.push_back(param);
+        }
+        bool pure = body_pure(definition->getBody(), definition, depth + 1);
+        for (const ParmVarDecl *param : added) own_params_.erase(param);
+        param_memo_[key] = pure;
+        return pure;
+    }
+
+    // A declaration of the standard library (std, also its inline and detail
+    // namespaces, and libstdc++'s __gnu_cxx).
+    static bool in_std(const Decl *decl) {
+        for (const DeclContext *context = decl->getDeclContext(); context != nullptr; context = context->getParent()) {
+            const auto *space = dyn_cast<NamespaceDecl>(context);
+            if (space == nullptr || !space->getParent()->isTranslationUnit()) continue;
+            return space->isStdNamespace() || space->getName() == "__gnu_cxx";
+        }
+        return false;
+    }
+
+    // Functions of the standard library that act outside the objects they are
+    // given: the file system, the random state, signals, threads, the locale.
+    static bool std_outside_effect(const FunctionDecl *callee) {
+        if (callee->getIdentifier() == nullptr) return false;
+        static const std::set<std::string> names = {
+            "rand", "srand", "system", "setlocale", "signal", "raise", "atexit", "at_quick_exit", "set_terminate", "set_new_handler",
+            "sleep_for", "sleep_until", "yield", "global"};
+        // in std::filesystem only (std::copy and std::remove are algorithms)
+        static const std::set<std::string> file_names = {
+            "remove", "remove_all", "rename", "copy", "copy_file", "copy_symlink", "create_directory", "create_directories",
+            "create_hard_link", "create_symlink", "create_directory_symlink", "resize_file", "permissions"};
+        llvm::StringRef name = callee->getName();
+        if (names.count(name.str()) != 0) return true;
+        bool file_system = false;
+        for (const DeclContext *context = callee->getDeclContext(); context != nullptr; context = context->getParent()) {
+            const auto *space = dyn_cast<NamespaceDecl>(context);
+            if (space != nullptr && space->getIdentifier() != nullptr && space->getName() == "filesystem") file_system = true;
+        }
+        if (!file_system) return false;
+        if (file_names.count(name.str()) != 0) return true;
+        // the setters: last_write_time(path, time), current_path(path)
+        if (name == "last_write_time") return callee->getNumParams() >= 2 && !callee->getParamDecl(1)->getType()->isReferenceType();
+        if (name == "current_path") {
+            for (const ParmVarDecl *param : callee->parameters()) {
+                const CXXRecordDecl *record = param->getType().getNonReferenceType()->getAsCXXRecordDecl();
+                if (record != nullptr && record->getName() == "path") return true;
+            }
+        }
+        return false;
+    }
+
+    // A member function of the standard library that changes its object: not
+    // const, and not one of the accessors that only have a non-const overload
+    // to hand out a mutable element or iterator (operator[], at, begin, find).
+    static bool std_changes_object(const CXXMethodDecl *method) {
+        if (method->isConst() || method->isStatic()) return false;
+        if (method->isOverloadedOperator()) {
+            // std::map's operator[] inserts a missing key, but mostly it reads
+            // one checked before (`m.count(k) && m[k].ok`): taken as a read
+            switch (method->getOverloadedOperator()) {
+            case OO_Subscript: case OO_Star: case OO_Arrow: case OO_Call: case OO_EqualEqual: case OO_ExclaimEqual:
+            case OO_Less: case OO_Greater: case OO_LessEqual: case OO_GreaterEqual: case OO_Spaceship: case OO_Exclaim:
+            case OO_Plus: case OO_Minus: case OO_AmpAmp: case OO_PipePipe:
+                return false;
+            default:
+                return true;
+            }
+        }
+        if (method->getIdentifier() == nullptr) return !isa<CXXConversionDecl>(method);
+        static const std::set<std::string> accessors = {
+            "at", "front", "back", "begin", "end", "rbegin", "rend", "data", "find", "lower_bound", "upper_bound", "equal_range",
+            "value", "top", "base"};
+        return accessors.count(method->getName().str()) == 0;
+    }
+
+    // A value the call may change through a parameter: a non-const lvalue
+    // reference or a pointer to non-const, or an rvalue reference bound to a
+    // named object (std::move(x)).
+    static bool written_argument(const Expr *arg, QualType param) {
+        const Expr *plain = arg->IgnoreParenImpCasts();
+        if (isa<MaterializeTemporaryExpr>(plain) || isa<CXXBindTemporaryExpr>(plain) || plain->isPRValue()) {
+            if (!param->isPointerType()) return false;
+        }
+        if (param->isLValueReferenceType()) {
+            // the std::error_code of a query only reports how the call went
+            // (std::filesystem::exists(path, ec))
+            const CXXRecordDecl *record = param->getPointeeType()->getAsCXXRecordDecl();
+            if (record != nullptr && record->getIdentifier() != nullptr && record->getName() == "error_code") return false;
+            return !param->getPointeeType().isConstQualified();
+        }
+        if (param->isRValueReferenceType()) return !plain->isPRValue() && !isa<MaterializeTemporaryExpr>(plain);
+        if (param->isPointerType()) return !param->getPointeeType().isConstQualified() && !param->getPointeeType()->isFunctionType();
+        return false;
+    }
+
+    // A call of the standard library judged by its contract, not by its body:
+    // it changes only its object (a non-const member function) and what its
+    // arguments refer to, apart from the functions of std_outside_effect.  The
+    // first argument or object it changes that is not own to `owner` (null
+    // owner: every named object counts, as in a condition), or null.
+    static const Expr *std_call_effect(const CallExpr *call, const FunctionDecl *owner) {
+        const FunctionDecl *callee = call->getDirectCallee();
+        if (callee == nullptr) return nullptr;
+        if (std_outside_effect(callee)) return call;
+        auto foreign = [&](const Expr *target) {
+            const Expr *plain = target->IgnoreParenImpCasts();
+            if (isa<MaterializeTemporaryExpr>(plain) || isa<CXXBindTemporaryExpr>(plain) || plain->isPRValue()) return false;
+            if (owner == nullptr) return true;
+            return !own_object(plain, owner);
+        };
+        const auto *method = dyn_cast<CXXMethodDecl>(callee);
+        unsigned first = 0;
+        if (const auto *member_call = dyn_cast<CXXMemberCallExpr>(call)) {
+            const Expr *object = member_call->getImplicitObjectArgument();
+            if (method != nullptr && std_changes_object(method) && object != nullptr && foreign(object)) return object;
+        } else if (isa<CXXOperatorCallExpr>(call) && method != nullptr && !method->isStatic()) {
+            // the object is the first argument
+            if (call->getNumArgs() > 0 && std_changes_object(method) && foreign(call->getArg(0))) return call->getArg(0);
+            first = 1;
+        }
+        for (unsigned idx = first; idx < call->getNumArgs(); ++idx) {
+            unsigned param = idx - first;
+            if (param >= callee->getNumParams()) break;
+            const Expr *arg = call->getArg(idx);
+            if (written_argument(arg, callee->getParamDecl(param)->getType()) && foreign(arg)) return arg;
+        }
+        return nullptr;
+    }
+
+    // The same for a constructor of the standard library: std::thread starts
+    // a thread, the others change only what they are given.
+    static const Expr *std_construct_effect(const CXXConstructExpr *make, const FunctionDecl *owner) {
+        const CXXConstructorDecl *ctor = make->getConstructor();
+        const CXXRecordDecl *record = ctor->getParent();
+        if (record->getIdentifier() != nullptr && (record->getName() == "thread" || record->getName() == "jthread")) return make;
+        for (unsigned idx = 0; idx < make->getNumArgs() && idx < ctor->getNumParams(); ++idx) {
+            const Expr *arg = make->getArg(idx);
+            if (!written_argument(arg, ctor->getParamDecl(idx)->getType())) continue;
+            const Expr *plain = arg->IgnoreParenImpCasts();
+            if (owner == nullptr || !own_object(plain, owner)) return arg;
+        }
+        return nullptr;
     }
 
     bool body_pure(const Stmt *stmt, const FunctionDecl *owner, int depth) { return body_effect(stmt, owner, depth) == nullptr; }
@@ -7847,10 +8221,16 @@ public:
     // null.
     const Stmt *body_effect(const Stmt *stmt, const FunctionDecl *owner, int depth) {
         if (stmt == nullptr) return nullptr;
-        if (isa<AsmStmt>(stmt) || isa<CXXDeleteExpr>(stmt)) return stmt;
-        // a constructor may allocate for its object and may fail with throw
-        if ((isa<CXXThrowExpr>(stmt) || isa<CXXNewExpr>(stmt)) && !isa_and_nonnull<CXXConstructorDecl>(owner)) return stmt;
-        if (isa<CXXThrowExpr>(stmt)) return nullptr;  // building the exception is no effect of the constructor
+        // an atomic operation (__atomic_exchange_n behind a library's atomic
+        // macros) writes or orders memory others see
+        if (isa<AsmStmt>(stmt) || isa<CXXDeleteExpr>(stmt) || isa<AtomicExpr>(stmt)) return stmt;
+        // new alone changes no object: where the pointer goes is judged by
+        // the assignment or call that takes it (a lazily built member in a
+        // const function, yaml-cpp's EnsureNodeExists, is no effect)
+        // throw modifies no object the caller sees (a check that throws on bad
+        // input, like yaml-cpp's Node::Type()), and building the exception is
+        // no effect either
+        if (isa<CXXThrowExpr>(stmt)) return nullptr;
         if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
             if (binary->isAssignmentOp() && !own_object(binary->getLHS(), owner)) return stmt;
         }
@@ -7892,10 +8272,19 @@ public:
             }
             // calls through pointers or function objects inside a body are
             // not judged (taken as pure, so that nothing is reported)
-            if (!local_copy && callee != nullptr && !pure_function(callee, depth)) return stmt;
+            if (callee != nullptr && in_std(callee)) {
+                if (std_call_effect(call, owner) != nullptr) return stmt;
+            } else if (!local_copy && callee != nullptr && !pure_function(callee, depth) &&
+                       !pure_with_arguments(call, callee, owner, depth)) {
+                return stmt;
+            }
         }
         if (const auto *make = dyn_cast<CXXConstructExpr>(stmt)) {
-            if (!make->getConstructor()->isTrivial() && !pure_function(make->getConstructor(), depth)) return stmt;
+            if (in_std(make->getConstructor())) {
+                if (std_construct_effect(make, owner) != nullptr) return stmt;
+            } else if (!make->getConstructor()->isTrivial() && !pure_function(make->getConstructor(), depth)) {
+                return stmt;
+            }
         }
         for (const Stmt *child : stmt->children()) {
             if (const Stmt *found = body_effect(child, owner, depth)) return found;
@@ -7925,7 +8314,11 @@ public:
             if (const auto *op = dyn_cast<CXXOperatorCallExpr>(call)) {
                 if (op->isAssignmentOp()) return expr;
             }
-            if (!pure_function(callee, 0)) return expr;
+            if (callee != nullptr && in_std(callee)) {
+                if (std_call_effect(call, nullptr) != nullptr) return expr;
+            } else if (!pure_function(callee, 0) && !pure_with_arguments(call, callee, nullptr, 0)) {
+                return expr;
+            }
         }
         if (isa<LambdaExpr>(expr) || isa<StmtExpr>(expr)) return nullptr;
         for (const Stmt *child : expr->children()) {
@@ -12641,7 +13034,7 @@ public:
     bool any_effect(const Stmt *stmt, const FunctionDecl *owner, int depth) {
         if (stmt == nullptr) return false;
         if (isa<AsmStmt>(stmt) || isa<CXXDeleteExpr>(stmt) || isa<CXXThrowExpr>(stmt) || isa<CXXNewExpr>(stmt) || isa<GotoStmt>(stmt) ||
-            isa<IndirectGotoStmt>(stmt) || isa<CXXTryStmt>(stmt) || isa<LambdaExpr>(stmt) || isa<StmtExpr>(stmt)) return true;
+            isa<IndirectGotoStmt>(stmt) || isa<CXXTryStmt>(stmt) || isa<LambdaExpr>(stmt) || isa<StmtExpr>(stmt) || isa<AtomicExpr>(stmt)) return true;
         if (const auto *expr = dyn_cast<Expr>(stmt)) {
             if (expr->isValueDependent() || expr->isTypeDependent()) return true;
         }
@@ -15971,6 +16364,7 @@ private:
     std::vector<SourceLocation> signal_calls_;
     std::map<const FunctionDecl *, bool> throwing_memo_;
     std::map<const FunctionDecl *, bool> pure_memo_;
+    std::map<std::pair<const FunctionDecl *, unsigned>, bool> param_memo_;
     std::set<const InitListExpr *> init_lists_seen_;
     std::set<std::string> macro_names_;
     std::set<std::string> system_macro_names_;

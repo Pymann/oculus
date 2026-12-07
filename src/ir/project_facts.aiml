@@ -59,6 +59,9 @@
 # One unit.  `used` holds the link names the unit refers to (calls, reads,
 # writes, address taken; a function calling itself not counted), each once;
 # `unresolved` the names templates call that are bound only at instantiation.
+# `named` the identifiers the unit spells as a whole string literal, each once:
+# a function looked up by its name (dlsym, a JIT, a table of names) is called
+# from outside what the source shows.
 # `complete` is false when the frontend failed or Clang reported errors.
 - model:
     name: UnitExport
@@ -71,6 +74,7 @@
       - [decls, list<ExportDecl>]
       - [used, list<string>]
       - [unresolved, list<string>]
+      - [named, list<string>]
       - [calls, list<ExportCall>]
       - [templates, list<ExportTemplate>]
       - [bases, list<ExportBase>]
