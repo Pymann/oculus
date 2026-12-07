@@ -10288,11 +10288,38 @@ public:
 #endif
                 bits = std::min<uint64_t>(bits, operand->IgnoreParenImpCasts()->getType()->isUnsignedIntegerType() ? width : width - 1);
             }
+            bits = std::min(bits, masked_bits(operand->IgnoreParenImpCasts(), 0));
         }
         if (bits <= mantissa) return;
         SourceLocation at = used_at(operand->IgnoreImpCasts()->getBeginLoc());
         if (at.isInvalid() || !user_location(sm_, at)) return;
         add_ast_mark("imprecise_float_conversion", at);
+    }
+
+    // OC-0440: the bits a value can use at most when a mask or a shift bounds it:
+    // `x & 0xFF` (a non-negative constant), and `x >> n` of an unsigned value;
+    // UINT64_MAX when nothing bounds it.
+    uint64_t masked_bits(const Expr *expr, int depth) const {
+        const auto *binary = dyn_cast<BinaryOperator>(expr);
+        if (binary == nullptr || depth > 8) return UINT64_MAX;
+        const Expr *left = binary->getLHS()->IgnoreParenImpCasts();
+        const Expr *right = binary->getRHS()->IgnoreParenImpCasts();
+        if (binary->getOpcode() == BO_And) {
+            uint64_t best = std::min(masked_bits(left, depth + 1), masked_bits(right, depth + 1));
+            for (const Expr *side : {left, right}) {
+                std::optional<llvm::APSInt> mask = side->getIntegerConstantExpr(context_);
+                if (mask && !(mask->isSigned() && mask->isNegative())) best = std::min<uint64_t>(best, mask->getActiveBits());
+            }
+            return best;
+        }
+        if (binary->getOpcode() == BO_Shr && left->getType()->isUnsignedIntegerType()) {
+            std::optional<llvm::APSInt> shift = right->getIntegerConstantExpr(context_);
+            if (!shift || shift->isNegative()) return UINT64_MAX;
+            uint64_t width = std::min<uint64_t>(context_.getTypeSize(left->getType()), masked_bits(left, depth + 1));
+            uint64_t by = shift->getLimitedValue();
+            return by >= width ? 0 : width - by;
+        }
+        return UINT64_MAX;
     }
 
     // OC-0232: the controlling expression of _Generic has an essential type
