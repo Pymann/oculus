@@ -99,6 +99,8 @@ for fe in inproc json; do
     expect "fp-ignored-results/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c11 --single-rule 126 $FP/ignored_results.c 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0126) -eq 2 ] && echo \"\$out\" | grep -q 'ignored_results.c:18:' && echo \"\$out\" | grep -q 'ignored_results.c:19:'"
     expect "fp-c-linkage/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c++17 --single-rule 262 $FP/c_linkage/api.cpp 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0262) -eq 1 ] && echo \"\$out\" | grep -q 'api.cpp:5:'"
     expect "fp-std-increment/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c++17 --single-rule 96 $FP/std_increment.cpp 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0096) -eq 1 ] && echo \"\$out\" | grep -q 'std_increment.cpp:15:'"
+    expect "fp-lambda-params/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c++17 --single-rule 16 $FP/lambda_params.cpp 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0016) -eq 1 ] && echo \"\$out\" | grep -q 'lambda_params.cpp:9:'"
+    expect "fp-owned-member/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c++17 --single-rule 275 $FP/owned_member.cpp 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0275) -eq 1 ] && echo \"\$out\" | grep -q 'owned_member.cpp:14:'"
     FPDB="$(mktemp -d)"
     printf '[{"directory": "%s", "file": "src/sys/first.cpp", "arguments": ["clang++", "-std=c++17", "-c", "src/sys/first.cpp"]},{"directory": "%s", "file": "src/main.cpp", "arguments": ["clang++", "-std=c++17", "-Isrc", "-c", "src/main.cpp"]}]\n' "$FP/spellings" "$FP/spellings" > "$FPDB/compile_commands.json"
     expect "fp-header-spellings/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe -p $FPDB --single-rule 50 2>/dev/null | grep -q OC-0050 && exit 1; exit 0"

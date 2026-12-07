@@ -7819,7 +7819,10 @@ public:
             if (parents.size() != 1) return false;
             if (const auto *cast = parents[0].get<ImplicitCastExpr>()) {
                 if (cast->getCastKind() == CK_LValueToRValue) return true;
-                if (cast->getCastKind() == CK_NoOp && cast->getType().isConstQualified()) return true;
+                // a const call on the member that hands out a handle to
+                // mutable data (unique_ptr's operator-> and get()) lets the
+                // function change what the object owns
+                if (cast->getCastKind() == CK_NoOp && cast->getType().isConstQualified()) return !mutable_handle_call(cast);
                 if (cast->getCastKind() != CK_ArrayToPointerDecay) return false;
                 // a decayed array member: only reading an element
                 child = cast;
@@ -7851,6 +7854,30 @@ public:
             }
             return false;
         }
+    }
+
+    // The object `object` (a member seen as const) is the object of a call
+    // that returns a pointer or reference to non-const data: operator-> or
+    // operator* of a smart pointer, get(), or such a const member function.
+    bool mutable_handle_call(const Expr *object) {
+        auto parents = context_.getParents(*object);
+        if (parents.size() != 1) return false;
+        const CallExpr *call = parents[0].get<CXXOperatorCallExpr>();
+        const FunctionDecl *callee = nullptr;
+        if (call != nullptr) {
+            if (call->getNumArgs() == 0 || call->getArg(0)->IgnoreParens() != object) return false;
+            callee = call->getDirectCallee();
+        } else if (const auto *member = parents[0].get<MemberExpr>()) {
+            if (member->getBase()->IgnoreParens() != object) return false;
+            auto calls = context_.getParents(*member);
+            const auto *member_call = calls.size() == 1 ? calls[0].get<CXXMemberCallExpr>() : nullptr;
+            if (member_call == nullptr) return false;
+            callee = member_call->getDirectCallee();
+        }
+        if (callee == nullptr) return false;
+        QualType result = callee->getReturnType();
+        return (result->isPointerType() || result->isReferenceType()) && !result->getPointeeType().isConstQualified() &&
+               !result->getPointeeType()->isFunctionType();
     }
 
     // Two declarations of one method that differ only in const.
