@@ -9,6 +9,9 @@
     name: Frontend
     methods:
       - [frontend_name, string, []]
+      # The units of the scan in the order parse_unit will be asked for them, and
+      # how many may be worked on at once; a frontend may start on them ahead.
+      - [plan_units, void, [[commands, list<CompileCommand>], [workers, i32]]]
       - [parse_unit, IrUnit, [[cmd, CompileCommand]]]
 
 # The unit as far as it can be had without a parser: file name, directory,
@@ -36,6 +39,12 @@
     implements: [Frontend]
     methods:
       - def: { name: frontend_name, args: [], return: string, body: [{ return: "stub" }] }
+      - def:
+          name: plan_units
+          args: [[commands, list<CompileCommand>], [workers, i32]]
+          return: void
+          body:
+            - return: null
       - def:
           name: parse_unit
           args: [[cmd, CompileCommand]]

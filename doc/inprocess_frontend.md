@@ -20,6 +20,12 @@ F29-16, F29-23). The document shrinks to about 30 % (catalogue files: 37 MB to
 default other than `0`, `false` or `""` needs that default in its `put_*` call in
 `worker/oculus_clang.cpp`.
 
+With more than one worker (`--jobs`, at most what the free RAM allows, see
+`src/scan/planner.aiml`) the JSON path starts the workers of the next units while
+oculus checks the current one (`ClangFrontend.plan_units`). Each worker writes its
+JSON into a file of a temporary directory instead of a pipe, so a finished worker
+does not wait for oculus to read it. Not with `--cache`.
+
 ## 1. The C interface
 
 AIML calls C only (aiml spec/35), so the shim is a thin `extern "C"` layer over
