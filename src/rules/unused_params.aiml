@@ -40,6 +40,18 @@
             - set: [idx, { "+": [idx, 1] }]
       - return: found
 
+# The call operator of a lambda: the closure class is implicit and unnamed.
+# Its parameters are fixed by the callback type the lambda is handed to (a
+# std::function, an algorithm), so they are not checked.
+- def:
+    name: lambda_operator
+    args: [[info, RuleInformation], [owner, IrDecl]]
+    return: bool
+    body:
+      - if: { condition: { neq: [owner.kind, "CXXMethod"] }, then: [{ return: false }] }
+      - if: { condition: { eq: [{ call: [info_has_decl, info, owner.parent_uid] }, false] }, then: [{ return: false }] }
+      - decl: [closure, ref<IrDecl>, { at: [info.decls, owner.parent_uid] }]
+      - return: { "&&": [{ eq: [closure.kind, "CXXRecord"] }, closure.origin.implicit, { eq: [closure.name, ""] }] }
 - def:
     name: checked_function
     args: [[info, RuleInformation], [taken, map<string:i32>], [fn_uid, i32]]
@@ -50,6 +62,7 @@
       - if: { condition: { eq: [{ call: [user_decl, owner] }, false] }, then: [{ return: false }] }
       - if: { condition: { neq: [{ call: [regex.search, "^(Function|CXXMethod|CXXConstructor)$", owner.kind] }, 0] }, then: [{ return: false }] }
       - if: { condition: { "||": [{ eq: [owner.is_definition, false] }, { eq: [owner.internal_linkage, false] }, owner.virtual_written, { gt: [owner.overrides, 0] }, owner.is_main] }, then: [{ return: false }] }
+      - if: { condition: { call: [lambda_operator, info, owner] }, then: [{ return: false }] }
       - return: { eq: [{ call: [taken.has, "${fn_uid}"] }, false] }
 
 - class:

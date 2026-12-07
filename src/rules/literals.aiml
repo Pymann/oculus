@@ -46,7 +46,23 @@
       - decl: [signed_limit, i64, "2147483647"]
       - decl: [unsigned_limit, i64, "4294967295"]
       - if: { condition: { gte: [{ call: [regex.search, "[uU]", rec.spelling] }, 0] }, then: [{ return: { gt: [value, unsigned_limit] } }] }
+      # a hexadecimal or octal literal with L that does not fit a 32-bit long is
+      # an unsigned long there, not a long long (0x9823B6E0L)
+      - if: { condition: { eq: [{ call: [regex.search, "^0[0-7xXbB]", rec.spelling] }, 0] }, then: [{ return: { gt: [value, unsigned_limit] } }] }
       - return: { gt: [value, signed_limit] }
+
+# The literal is spelled in a macro of a system header (SIZE_MAX): the project
+# cannot write its suffix.
+- def:
+    name: system_spelled
+    args: [[info, RuleInformation], [pos, IrSrcPos]]
+    return: bool
+    body:
+      - if: { condition: { eq: [pos.from_macro, false] }, then: [{ return: false }] }
+      - decl: [uid, i32, pos.spelling.file_uid]
+      - if: { condition: { "||": [{ lt: [uid, 0] }, { gte: [uid, info.files.len] }] }, then: [{ return: false }] }
+      - decl: [file, ref<IrFile>, { at: [info.files, uid] }]
+      - return: { eq: [{ call: [regex.search, "^system_header$", file.kind] }, 0] }
 
 - class:
     name: NoOctalLiteralRule
@@ -124,7 +140,7 @@
                 body:
                   - decl: [rec, ref<IrNode>, { at: [info.nodes, idx] }]
                   - if:
-                      condition: { "&&": [{ call: [user_node, rec] }, { call: [long_long_by_size, rec] }] }
+                      condition: { "&&": [{ call: [user_node, rec] }, { call: [long_long_by_size, rec] }, { eq: [{ call: [system_spelled, info, rec.pos] }, false] }] }
                       then:
                         - call: [push_spelled, unit, rec.pos, 328, "this value needs long long where long has 32 bits; write the suffix LL", out]
                   - set: [idx, { "+": [idx, 1] }]

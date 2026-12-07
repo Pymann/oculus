@@ -720,6 +720,10 @@ public:
         // to the enclosing namespace semantically, but is written in the block
         rec.in_extern_c = (decl->getDeclContext() != nullptr && decl->getDeclContext()->isExternCContext()) ||
                           (decl->getLexicalDeclContext() != nullptr && decl->getLexicalDeclContext()->isExternCContext());
+        // a function or variable that an earlier extern "C" declaration gave C
+        // linkage (the header says extern "C", the definition does not repeat it)
+        if (const auto *fn = dyn_cast<FunctionDecl>(decl); fn != nullptr && fn->isExternC()) rec.in_extern_c = true;
+        if (const auto *var = dyn_cast<VarDecl>(decl); var != nullptr && var->isExternC()) rec.in_extern_c = true;
         if (const auto *tag = dyn_cast<TagDecl>(decl)) {
             rec.tag = tag->getKindName().str();
         }
@@ -1391,8 +1395,11 @@ public:
         if (callee->getIdentifier() == nullptr) return false;
         const DeclContext *owner = callee->getDeclContext()->getRedeclContext();
         if (!owner->isTranslationUnit() && !callee->isInStdNamespace()) return false;
+        // the C library's own functions: declared in a system header, or with
+        // C linkage in any header (a C library put on the include path with
+        // -I, as a pinned package cache does)
         SourceLocation spelled = sm.getSpellingLoc(callee->getFirstDecl()->getLocation());
-        if (spelled.isInvalid() || !sm.isInSystemHeader(spelled)) return false;
+        if (spelled.isInvalid() || (!sm.isInSystemHeader(spelled) && !callee->isExternC())) return false;
         static const char *const names[] = {
             "printf", "vprintf", "wprintf", "vwprintf", "sprintf", "snprintf", "vsprintf", "vsnprintf",
             "swprintf", "vswprintf",
@@ -1401,6 +1408,28 @@ public:
         StringRef name = callee->getName();
         for (const char *known : names) {
             if (name == known) return true;
+        }
+        return false;
+    }
+
+    // fprintf and its relatives writing to the console (stdout, stderr, or file
+    // descriptor 1 or 2) are printf: their result may be dropped.  Written to
+    // any other file, the result reports a failed write and is used.
+    static bool console_output(const CallExpr *call, const FunctionDecl *callee, const SourceManager &sm) {
+        if (callee->getIdentifier() == nullptr || call->getNumArgs() == 0) return false;
+        if (!callee->getDeclContext()->getRedeclContext()->isTranslationUnit() && !callee->isInStdNamespace()) return false;
+        SourceLocation spelled = sm.getSpellingLoc(callee->getFirstDecl()->getLocation());
+        if (spelled.isInvalid() || (!sm.isInSystemHeader(spelled) && !callee->isExternC())) return false;
+        StringRef name = callee->getName();
+        const Expr *target = call->getArg(0)->IgnoreParenImpCasts();
+        if (name == "fprintf" || name == "vfprintf" || name == "fwprintf" || name == "vfwprintf") {
+            const auto *ref = dyn_cast<DeclRefExpr>(target);
+            const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+            return var != nullptr && var->getIdentifier() != nullptr && (var->getName() == "stdout" || var->getName() == "stderr");
+        }
+        if (name == "dprintf" || name == "vdprintf") {
+            const auto *literal = dyn_cast<IntegerLiteral>(target);
+            return literal != nullptr && (literal->getValue() == 1 || literal->getValue() == 2);
         }
         return false;
     }
@@ -1418,7 +1447,7 @@ public:
         if (callee != nullptr) {
             unsigned builtin = callee->getBuiltinID();
             if (builtin != 0 && !context_.BuiltinInfo.isLibFunction(builtin) && !context_.BuiltinInfo.isPredefinedLibFunction(builtin)) return false;
-            if (ignorable_result(callee, sm_)) return false;
+            if (ignorable_result(callee, sm_) || console_output(call, callee, sm_)) return false;
             // The C++ standard library: only what it marks [[nodiscard]] (empty(),
             // not erase()).
             SourceLocation declared = sm_.getSpellingLoc(callee->getFirstDecl()->getLocation());
@@ -1547,6 +1576,11 @@ public:
     // What one explicit cast does with pointers (several shapes can apply).
     void cast_shapes(const ExplicitCastExpr *cast, std::vector<std::string> &shapes) {
         if (cast->isTypeDependent() || cast->isValueDependent() || cast->getSubExpr()->isTypeDependent()) return;
+        // a cast written by a macro of a system header (OpenSSL's
+        // SSL_set_tlsext_host_name casts its argument to void *) is the
+        // library's, not the project's
+        SourceLocation written_at = cast->getBeginLoc();
+        if (written_at.isMacroID() && sm_.isInSystemHeader(sm_.getSpellingLoc(written_at))) return;
         const Expr *operand = cast->getSubExprAsWritten();
         CastKind kind = cast->getCastKind();
         if (kind == CK_ToVoid || kind == CK_PointerToBoolean || null_constant(operand)) return;
@@ -7790,7 +7824,10 @@ public:
             if (parents.size() != 1) return false;
             if (const auto *cast = parents[0].get<ImplicitCastExpr>()) {
                 if (cast->getCastKind() == CK_LValueToRValue) return true;
-                if (cast->getCastKind() == CK_NoOp && cast->getType().isConstQualified()) return true;
+                // a const call on the member that hands out a handle to
+                // mutable data (unique_ptr's operator-> and get()) lets the
+                // function change what the object owns
+                if (cast->getCastKind() == CK_NoOp && cast->getType().isConstQualified()) return !mutable_handle_call(cast);
                 if (cast->getCastKind() != CK_ArrayToPointerDecay) return false;
                 // a decayed array member: only reading an element
                 child = cast;
@@ -7822,6 +7859,30 @@ public:
             }
             return false;
         }
+    }
+
+    // The object `object` (a member seen as const) is the object of a call
+    // that returns a pointer or reference to non-const data: operator-> or
+    // operator* of a smart pointer, get(), or such a const member function.
+    bool mutable_handle_call(const Expr *object) {
+        auto parents = context_.getParents(*object);
+        if (parents.size() != 1) return false;
+        const CallExpr *call = parents[0].get<CXXOperatorCallExpr>();
+        const FunctionDecl *callee = nullptr;
+        if (call != nullptr) {
+            if (call->getNumArgs() == 0 || call->getArg(0)->IgnoreParens() != object) return false;
+            callee = call->getDirectCallee();
+        } else if (const auto *member = parents[0].get<MemberExpr>()) {
+            if (member->getBase()->IgnoreParens() != object) return false;
+            auto calls = context_.getParents(*member);
+            const auto *member_call = calls.size() == 1 ? calls[0].get<CXXMemberCallExpr>() : nullptr;
+            if (member_call == nullptr) return false;
+            callee = member_call->getDirectCallee();
+        }
+        if (callee == nullptr) return false;
+        QualType result = callee->getReturnType();
+        return (result->isPointerType() || result->isReferenceType()) && !result->getPointeeType().isConstQualified() &&
+               !result->getPointeeType()->isFunctionType();
     }
 
     // Two declarations of one method that differ only in const.
@@ -8185,7 +8246,11 @@ public:
         unsigned first = 0;
         if (const auto *member_call = dyn_cast<CXXMemberCallExpr>(call)) {
             const Expr *object = member_call->getImplicitObjectArgument();
-            if (method != nullptr && std_changes_object(method) && object != nullptr && foreign(object)) return object;
+            // through a pointer (`keys->insert(key)`, also a smart pointer's
+            // operator->) the object is the one pointed to, never a temporary
+            bool pointed = object != nullptr && object->getType()->isPointerType();
+            bool changed = pointed ? (owner == nullptr || !own_object(object->IgnoreParenImpCasts(), owner)) : (object != nullptr && foreign(object));
+            if (method != nullptr && std_changes_object(method) && changed) return object;
         } else if (isa<CXXOperatorCallExpr>(call) && method != nullptr && !method->isStatic()) {
             // the object is the first argument
             if (call->getNumArgs() > 0 && std_changes_object(method) && foreign(call->getArg(0))) return call->getArg(0);
@@ -8296,7 +8361,44 @@ public:
     // assignment, an increment or decrement, a read of a volatile object, a
     // throw, new or delete, or a call of a function that is not pure.  Null
     // when there is none (or Clang sees none).
-    const Expr *persistent_effect(const Expr *expr) {
+    // A function of the project whose body is in another unit (phase 2 sees
+    // it): declared outside system headers, no body here.
+    bool unseen_project_function(const FunctionDecl *callee) const {
+        const FunctionDecl *definition = nullptr;
+        if (callee == nullptr || (callee->hasBody(definition) && definition != nullptr) || callee->getBuiltinID() != 0) return false;
+        SourceLocation declared = sm_.getExpansionLoc(callee->getFirstDecl()->getLocation());
+        return declared.isValid() && user_location(sm_, declared);
+    }
+
+    // A call that changes something its caller can see without knowing the
+    // callee's body: a non-const member function of a named object, or an
+    // argument passed for writing.
+    static bool visible_call_change(const CallExpr *call, const FunctionDecl *callee) {
+        unsigned first = 0;
+        if (const auto *member_call = dyn_cast<CXXMemberCallExpr>(call)) {
+            const auto *method = dyn_cast<CXXMethodDecl>(callee);
+            const Expr *object = member_call->getImplicitObjectArgument();
+            // the object is a temporary only when it is a class prvalue;
+            // `this` and other pointers lead to a named object
+            bool temporary = object != nullptr && !object->getType()->isPointerType() && object->IgnoreParenImpCasts()->isPRValue();
+            if (method != nullptr && !method->isConst() && !method->isStatic() && object != nullptr && !temporary) return true;
+        } else if (isa<CXXOperatorCallExpr>(call) && isa<CXXMethodDecl>(callee) && !cast<CXXMethodDecl>(callee)->isStatic()) {
+            const auto *method = cast<CXXMethodDecl>(callee);
+            if (!method->isConst() && call->getNumArgs() > 0 && !call->getArg(0)->IgnoreParenImpCasts()->isPRValue()) return true;  // a class object, never a pointer
+            first = 1;
+        }
+        for (unsigned idx = first; idx < call->getNumArgs(); ++idx) {
+            unsigned param = idx - first;
+            if (param >= callee->getNumParams()) return callee->isVariadic();
+            if (written_argument(call->getArg(idx), callee->getParamDecl(param)->getType())) return true;
+        }
+        return false;
+    }
+
+    // `logic`: the right operand of && or || (OC-0098).  A call of a project
+    // function defined in another unit counts there only when it visibly
+    // changes something; its body is judged with the facts of phase 2.
+    const Expr *persistent_effect(const Expr *expr, bool logic = false) {
         if (expr == nullptr || expr->isValueDependent() || expr->isTypeDependent()) return nullptr;
         if (!expr->HasSideEffects(context_, true)) return nullptr;
         if (const auto *binary = dyn_cast<BinaryOperator>(expr)) {
@@ -8316,6 +8418,8 @@ public:
             }
             if (callee != nullptr && in_std(callee)) {
                 if (std_call_effect(call, nullptr) != nullptr) return expr;
+            } else if (logic && unseen_project_function(callee)) {
+                if (visible_call_change(call, callee)) return expr;
             } else if (!pure_function(callee, 0) && !pure_with_arguments(call, callee, nullptr, 0)) {
                 return expr;
             }
@@ -8324,7 +8428,7 @@ public:
         for (const Stmt *child : expr->children()) {
             const auto *sub = dyn_cast_or_null<Expr>(child);
             if (sub == nullptr) continue;
-            if (const Expr *found = persistent_effect(sub)) return found;
+            if (const Expr *found = persistent_effect(sub, logic)) return found;
         }
         return nullptr;
     }
@@ -8333,7 +8437,7 @@ public:
         if (!user_location(sm_, sm_.getExpansionLoc(stmt->getBeginLoc()))) return;
         if (const auto *logic = dyn_cast<BinaryOperator>(stmt)) {
             if (!logic->isLogicalOp()) return;
-            if (const Expr *effect = persistent_effect(logic->getRHS())) add_ast_mark("logic_side_effect", effect->getBeginLoc());
+            if (const Expr *effect = persistent_effect(logic->getRHS(), true)) add_ast_mark("logic_side_effect", effect->getBeginLoc());
             return;
         }
         const auto *list = dyn_cast<InitListExpr>(stmt);
@@ -9567,6 +9671,10 @@ public:
                name.equals_insensitive("boolean_t");
     }
 
+    // A typedef named as a Boolean type: bool_t, boolean, and the Boolean
+    // types of libraries (cgltf_bool, ma_bool32, GLboolean, gboolean).
+    static bool boolean_typedef(llvm::StringRef name) { return name.lower().find("bool") != std::string::npos; }
+
     bool spelled_boolean(SourceLocation loc) const {
         if (loc.isInvalid() || !loc.isMacroID()) return false;
         return boolean_name(Lexer::getImmediateMacroName(loc, sm_, context_.getLangOpts()));
@@ -9596,21 +9704,19 @@ public:
             if (unary->getOpcode() == UO_LNot) return true;
         }
         if (const auto *choice = dyn_cast<ConditionalOperator>(plain)) return boolean_value(choice->getTrueExpr()) && boolean_value(choice->getFalseExpr());
-        for (QualType type = expr->IgnoreParens()->getType(); !type.isNull();) {
-            const auto *alias = type->getAs<TypedefType>();
-            if (alias == nullptr) break;
-            llvm::StringRef name = alias->getDecl()->getName();
-            if (name.equals_insensitive("bool") || name.equals_insensitive("boolean") || name.equals_insensitive("bool_t") ||
-                name.equals_insensitive("boolean_t")) return true;
-            type = alias->getDecl()->getUnderlyingType();
+        for (QualType start : {expr->IgnoreParens()->getType(), plain->getType()}) {
+            for (QualType type = start; !type.isNull();) {
+                const auto *alias = type->getAs<TypedefType>();
+                if (alias == nullptr) break;
+                if (alias->isIntegerType() && boolean_typedef(alias->getDecl()->getName())) return true;
+                type = alias->getDecl()->getUnderlyingType();
+            }
         }
         for (const Expr *inner : {plain, expr->IgnoreParens()}) {
             if (const auto *ref = dyn_cast<DeclRefExpr>(inner)) {
                 QualType declared = ref->getDecl()->getType();
                 while (const auto *alias = declared->getAs<TypedefType>()) {
-                    llvm::StringRef name = alias->getDecl()->getName();
-                    if (name.equals_insensitive("bool") || name.equals_insensitive("boolean") || name.equals_insensitive("bool_t") ||
-                        name.equals_insensitive("boolean_t")) return true;
+                    if (alias->isIntegerType() && boolean_typedef(alias->getDecl()->getName())) return true;
                     declared = alias->getDecl()->getUnderlyingType();
                 }
             }
@@ -9625,6 +9731,14 @@ public:
             if (declared_boolean(call->getDirectCallee())) return true;
             // likely(x) and unlikely(x): __builtin_expect(!!(x), 1)
             unsigned builtin = call->getBuiltinCallee();
+            // C++: isfinite, isnan and the other classifications are bool
+            // (std::isfinite), also where <math.h> gives the C macro
+            if (context_.getLangOpts().CPlusPlus &&
+                (builtin == Builtin::BI__builtin_isfinite || builtin == Builtin::BI__builtin_isinf || builtin == Builtin::BI__builtin_isnan ||
+                 builtin == Builtin::BI__builtin_isnormal || builtin == Builtin::BI__builtin_signbit || builtin == Builtin::BI__builtin_isgreater ||
+                 builtin == Builtin::BI__builtin_isgreaterequal || builtin == Builtin::BI__builtin_isless || builtin == Builtin::BI__builtin_islessequal ||
+                 builtin == Builtin::BI__builtin_islessgreater || builtin == Builtin::BI__builtin_isunordered))
+                return true;
             if ((builtin == Builtin::BI__builtin_expect || builtin == Builtin::BI__builtin_expect_with_probability) && call->getNumArgs() >= 1)
                 return boolean_value(call->getArg(0));
         }
@@ -10178,11 +10292,38 @@ public:
 #endif
                 bits = std::min<uint64_t>(bits, operand->IgnoreParenImpCasts()->getType()->isUnsignedIntegerType() ? width : width - 1);
             }
+            bits = std::min(bits, masked_bits(operand->IgnoreParenImpCasts(), 0));
         }
         if (bits <= mantissa) return;
         SourceLocation at = used_at(operand->IgnoreImpCasts()->getBeginLoc());
         if (at.isInvalid() || !user_location(sm_, at)) return;
         add_ast_mark("imprecise_float_conversion", at);
+    }
+
+    // OC-0440: the bits a value can use at most when a mask or a shift bounds it:
+    // `x & 0xFF` (a non-negative constant), and `x >> n` of an unsigned value;
+    // UINT64_MAX when nothing bounds it.
+    uint64_t masked_bits(const Expr *expr, int depth) const {
+        const auto *binary = dyn_cast<BinaryOperator>(expr);
+        if (binary == nullptr || depth > 8) return UINT64_MAX;
+        const Expr *left = binary->getLHS()->IgnoreParenImpCasts();
+        const Expr *right = binary->getRHS()->IgnoreParenImpCasts();
+        if (binary->getOpcode() == BO_And) {
+            uint64_t best = std::min(masked_bits(left, depth + 1), masked_bits(right, depth + 1));
+            for (const Expr *side : {left, right}) {
+                std::optional<llvm::APSInt> mask = side->getIntegerConstantExpr(context_);
+                if (mask && !(mask->isSigned() && mask->isNegative())) best = std::min<uint64_t>(best, mask->getActiveBits());
+            }
+            return best;
+        }
+        if (binary->getOpcode() == BO_Shr && left->getType()->isUnsignedIntegerType()) {
+            std::optional<llvm::APSInt> shift = right->getIntegerConstantExpr(context_);
+            if (!shift || shift->isNegative()) return UINT64_MAX;
+            uint64_t width = std::min<uint64_t>(context_.getTypeSize(left->getType()), masked_bits(left, depth + 1));
+            uint64_t by = shift->getLimitedValue();
+            return by >= width ? 0 : width - by;
+        }
+        return UINT64_MAX;
     }
 
     // OC-0232: the controlling expression of _Generic has an essential type
@@ -11798,11 +11939,53 @@ public:
         if (const auto *ref = dyn_cast<DeclRefExpr>(plain)) {
             const auto *var = dyn_cast<VarDecl>(ref->getDecl());
             if (var == nullptr || !var->hasLocalStorage() || isa<ParmVarDecl>(var) || var->getInit() == nullptr) return 0;
-            if (var->getType().isVolatileQualified() || mutated_in_function(var)) return 0;
+            if (var->getType().isVolatileQualified()) return 0;
+            if (mutated_in_function(var)) return written_sign_level(var, depth + 1);
             return sign_level(var->getInit(), depth + 1);
         }
         return 0;
     }
+    // A changed local of arithmetic type whose every write keeps the sign: its
+    // initialiser, `= e`, `+= e` and `*= e` with a known sign, `/= e` with a
+    // positive e, and ++ (a sum of squares: `norm = 0; norm += x * x;`).  Any
+    // other use than reading it (its address, a reference to it, --) gives 0.
+    int written_sign_level(const VarDecl *var, int depth) {
+        if (depth > 12 || !var->getType()->isArithmeticType() || written_sign_busy_.count(var) != 0) return 0;
+        const auto *fn = dyn_cast_or_null<FunctionDecl>(var->getParentFunctionOrMethod());
+        if (fn == nullptr || fn->getBody() == nullptr) return 0;
+        written_sign_busy_.insert(var);
+        int level = sign_level(var->getInit(), depth);
+        std::vector<const Stmt *> work{fn->getBody()};
+        while (!work.empty() && level > 0) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+            const auto *ref = dyn_cast<DeclRefExpr>(stmt);
+            if (ref == nullptr || ref->getDecl() != var) continue;
+            auto parents = context_.getParents(*ref);
+            const Stmt *parent = parents.size() == 1 ? parents[0].get<Stmt>() : nullptr;
+            while (const auto *paren = dyn_cast_or_null<ParenExpr>(parent)) {
+                auto up = context_.getParents(*paren);
+                parent = up.size() == 1 ? up[0].get<Stmt>() : nullptr;
+            }
+            if (const auto *cast = dyn_cast_or_null<ImplicitCastExpr>(parent); cast != nullptr && cast->getCastKind() == CK_LValueToRValue) continue;
+            if (const auto *unary = dyn_cast_or_null<UnaryOperator>(parent); unary != nullptr && unary->isIncrementOp()) continue;
+            const auto *binary = dyn_cast_or_null<BinaryOperator>(parent);
+            if (binary == nullptr || !binary->isAssignmentOp() || binary->getLHS()->IgnoreParens() != ref) { level = 0; break; }
+            int value = sign_level(binary->getRHS(), depth);
+            switch (binary->getOpcode()) {
+            case BO_Assign: level = std::min(level, value); break;
+            case BO_AddAssign: if (value == 0) level = 0; break;
+            case BO_MulAssign: level = std::min(level, value); break;
+            case BO_DivAssign: if (value < 2) level = 0; break;
+            default: level = 0; break;
+            }
+        }
+        written_sign_busy_.erase(var);
+        return level;
+    }
+    std::set<const VarDecl *> written_sign_busy_;
     bool spelled_same(const Expr *left, const Expr *right) const {
         if (left->HasSideEffects(context_) || right->HasSideEffects(context_)) return false;
         llvm::FoldingSetNodeID one;
@@ -14000,11 +14183,67 @@ public:
     // a pointer or written through a typedef, every use of it read only) and
     // could_be_const (OC-0260, C++: a local never modified per Clang's
     // ExprMutationAnalyzer).
+    // OC-0054: an object its one function modifies keeps its value between calls;
+    // inside the function it would be a static local, which OC-0333 rejects.
+    bool keeps_state(const VarDecl *var, const Decl *home) {
+        const auto *fn = dyn_cast<FunctionDecl>(home);
+        const FunctionDecl *defined = fn != nullptr ? fn->getDefinition() : nullptr;
+        const Stmt *body = defined != nullptr ? defined->getBody() : nullptr;
+        if (body == nullptr) return true;
+        QualType type = var->getType();
+        if (type->isReferenceType()) type = type->getPointeeType();
+        if (type.isConstQualified() && !type->isRecordType()) return false;
+        if (!mutation_analyzer(body).isMutated(var)) return false;
+        if (type->isRecordType()) return true;  // a mutex, a cache, an object in use across calls
+        // A scalar or an array keeps its value only for a later read: when the
+        // function's first use of it is a plain assignment, each call sets it anew.
+        const DeclRefExpr *first = first_reference(body, var);
+        return first == nullptr || !assigned_first(first);
+    }
+
+    static const DeclRefExpr *first_reference(const Stmt *stmt, const VarDecl *var) {
+        if (stmt == nullptr) return nullptr;
+        if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
+            if (ref->getDecl()->getCanonicalDecl() == var->getCanonicalDecl()) return ref;
+        }
+        for (const Stmt *child : stmt->children()) {
+            if (const DeclRefExpr *found = first_reference(child, var)) return found;
+        }
+        return nullptr;
+    }
+
+    // The reference is the target of a plain assignment, also through a subscript
+    // or a member access (`table[i] = 0`, `state.count = 0`).
+    bool assigned_first(const DeclRefExpr *ref) {
+        const Stmt *child = ref;
+        for (int depth = 0; depth < 8; ++depth) {
+            auto parents = context_.getParents(*child);
+            if (parents.size() != 1) return false;
+            const Stmt *parent = parents[0].get<Stmt>();
+            if (parent == nullptr) return false;
+            if (const auto *binary = dyn_cast<BinaryOperator>(parent)) {
+                return binary->getOpcode() == BO_Assign && binary->getLHS()->IgnoreParens() == child;
+            }
+            if (const auto *cast = dyn_cast<ImplicitCastExpr>(parent)) {
+                if (cast->getCastKind() != CK_ArrayToPointerDecay) return false;
+            } else if (const auto *subscript = dyn_cast<ArraySubscriptExpr>(parent)) {
+                if (subscript->getBase()->IgnoreParenImpCasts() != dyn_cast<Expr>(child)->IgnoreParenImpCasts()) return false;
+            } else if (const auto *member = dyn_cast<MemberExpr>(parent)) {
+                if (member->isArrow()) return false;
+            } else if (!isa<ParenExpr>(parent)) {
+                return false;
+            }
+            child = parent;
+        }
+        return false;
+    }
+
     void finish_batch43() {
         for (const auto &entry : static_users_) {
             const VarDecl *var = entry.first;
             bool placed = var->getLocation().isMacroID() || var->hasAttr<SectionAttr>() || var->hasAttr<UsedAttr>();
-            if (entry.second.size() == 1 && *entry.second.begin() != nullptr && static_escapes_.count(var) == 0 && !var->getType().isVolatileQualified() && !placed) {
+            if (entry.second.size() == 1 && *entry.second.begin() != nullptr && static_escapes_.count(var) == 0 && !var->getType().isVolatileQualified() && !placed &&
+                !keeps_state(var, *entry.second.begin())) {
                 add_ast_mark("single_function_static", var->getLocation());
             }
         }
@@ -14054,6 +14293,7 @@ public:
                 bool candidate = var->hasLocalStorage() && !isa<ParmVarDecl>(var) && var->getInit() != nullptr && !type.isConstQualified() &&
                                  !type->isReferenceType() && !type.isVolatileQualified() && !type->isDependentType() && !isa<DecompositionDecl>(var) &&
                                  !var->isExceptionVariable() && !var->getLocation().isMacroID() && !var->isCXXForRangeDecl() &&
+                                 !var->isImplicit() &&  // __range, __begin, __end of a range-based for
                                  user_location(sm_, var->getLocation()) && !type->isRecordType() && !type->isArrayType();
                 if (!candidate) continue;
                 if (!mutated_in_function(var)) add_ast_mark("could_be_const", var->getLocation());
@@ -14272,7 +14512,15 @@ public:
                 const FunctionDecl *definition = nullptr;
                 bool known = callee != nullptr && ((callee->hasBody(definition) && definition != nullptr) || callee->getBuiltinID() != 0 ||
                                                    sm_.isInSystemHeader(sm_.getExpansionLoc(callee->getLocation())));
-                if (known && !callee->isDependentContext() && !pure_function(callee, 0)) return true;
+                if (known && !callee->isDependentContext()) {
+                    // the standard library by its contract: std::to_string(n++)
+                    // changes nothing but n; push_back or getline change their objects
+                    if (in_std(callee) && sm_.isInSystemHeader(sm_.getExpansionLoc(callee->getLocation()))) {
+                        if (std_call_effect(call, nullptr) != nullptr) return true;
+                    } else if (!pure_function(callee, 0)) {
+                        return true;
+                    }
+                }
             }
         }
         for (const Stmt *child : stmt->children()) {
@@ -15839,7 +16087,18 @@ public:
         if (arg == nullptr || isa<CXXDefaultArgExpr>(arg)) return nullptr;
         const Expr *bare = arg->IgnoreParenImpCasts();
         if (bare->isTypeDependent() || !bare->getType()->isPointerType()) return nullptr;
+        if (released_by_smart_pointer(bare)) return nullptr;
         return bare;
+    }
+
+    // The pointer comes from release() of another smart pointer, also through casts:
+    // ownership moves from smart pointer to smart pointer.
+    static bool released_by_smart_pointer(const Expr *expr) {
+        const auto *call = dyn_cast<CXXMemberCallExpr>(expr->IgnoreParenCasts());
+        if (call == nullptr) return false;
+        const CXXMethodDecl *method = call->getMethodDecl();
+        return method != nullptr && method->getIdentifier() != nullptr && method->getName() == "release" &&
+               smart_pointer_class(method->getParent());
     }
 
     // The function calls written in an expression: calls of functions, members and
@@ -15919,7 +16178,14 @@ public:
             }
             return true;
         }
-        if (const auto *block = dyn_cast<CompoundStmt>(stmt)) return block->body_empty() || may_fall(block->body_back());
+        if (const auto *block = dyn_cast<CompoundStmt>(stmt)) {
+            // an empty statement after the end (`return x; ;`) is never reached
+            const Stmt *end = nullptr;
+            for (const Stmt *item : block->body()) {
+                if (!isa<NullStmt>(item) || end == nullptr) end = item;
+            }
+            return end == nullptr || may_fall(end);
+        }
         if (const auto *branch = dyn_cast<IfStmt>(stmt)) {
             return branch->getElse() == nullptr || may_fall(branch->getThen()) || may_fall(branch->getElse());
         }
@@ -15971,7 +16237,8 @@ public:
                 while (const auto *chained = dyn_cast_or_null<SwitchCase>(inner)) inner = chained->getSubStmt();
                 last = inner;
                 has_statements = inner != nullptr;
-            } else {
+            } else if (!(isa<NullStmt>(item) && has_statements)) {
+                // `case 1: { return 0; };` the `;` after the block is never reached
                 last = item;
                 has_statements = true;
             }
