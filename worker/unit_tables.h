@@ -8246,7 +8246,11 @@ public:
         unsigned first = 0;
         if (const auto *member_call = dyn_cast<CXXMemberCallExpr>(call)) {
             const Expr *object = member_call->getImplicitObjectArgument();
-            if (method != nullptr && std_changes_object(method) && object != nullptr && foreign(object)) return object;
+            // through a pointer (`keys->insert(key)`, also a smart pointer's
+            // operator->) the object is the one pointed to, never a temporary
+            bool pointed = object != nullptr && object->getType()->isPointerType();
+            bool changed = pointed ? (owner == nullptr || !own_object(object->IgnoreParenImpCasts(), owner)) : (object != nullptr && foreign(object));
+            if (method != nullptr && std_changes_object(method) && changed) return object;
         } else if (isa<CXXOperatorCallExpr>(call) && method != nullptr && !method->isStatic()) {
             // the object is the first argument
             if (call->getNumArgs() > 0 && std_changes_object(method) && foreign(call->getArg(0))) return call->getArg(0);
