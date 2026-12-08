@@ -2956,6 +2956,7 @@ public:
     // The line classes of every user file seen, after all records are in.
     void finish_lines(const LangOptions &lang) {
         finish_signals();
+        finish_errno_helpers();
         finish_process_calls();
         finish_tss();
         finish_positions();
@@ -5223,7 +5224,7 @@ public:
     using ErrnoStep = std::function<void(ErrnoEvent, bool &)>;
 
     std::map<const Stmt *, bool> errno_flow(const CFG &cfg, const std::map<const Stmt *, ErrnoEvent> &events, bool forward, bool all,
-                                            const ErrnoStep &step) const {
+                                            const ErrnoStep &step, bool start_fact = false) const {
         std::vector<std::optional<bool>> ends(cfg.getNumBlockIDs());
         auto event_of = [&](const Stmt *stmt) {
             auto found = events.find(stmt);
@@ -5231,7 +5232,7 @@ public:
         };
         auto start_of = [&](const CFGBlock *block, bool &fact) {
             if (block == (forward ? &cfg.getEntry() : &cfg.getExit())) {
-                fact = false;
+                fact = start_fact;
                 return true;
             }
             bool seen = false;
@@ -5293,8 +5294,9 @@ public:
     void note_batch89_function(const FunctionDecl *fn) {
         if (fn == nullptr || !fn->doesThisDeclarationHaveABody() || fn->isDependentContext() || fn->getBody() == nullptr) return;
         if (!user_location(sm_, fn->getLocation())) return;
-        // only functions that touch errno or call a setter get a CFG
+        // only functions that touch errno, call a setter or call an errno helper get a CFG
         bool relevant = false;
+        bool helper_calls = false;
         std::vector<const Stmt *> work{fn->getBody()};
         while (!work.empty() && !relevant) {
             const Stmt *stmt = work.back();
@@ -5304,6 +5306,7 @@ public:
                 const FunctionDecl *callee = call->getDirectCallee();
                 if (errno_accessor(call) || (callee != nullptr && callee->getIdentifier() != nullptr && errno_setter(callee->getName())))
                     relevant = true;
+                if (errno_helper(callee)) relevant = helper_calls = true;
             }
             for (const Stmt *child : stmt->children()) work.push_back(child);
         }
@@ -5327,7 +5330,7 @@ public:
                 if (event == ErrnoEvent::setter) setters = true;
             }
         }
-        if (!reads && !setters) return;
+        if (!reads && !setters && !helper_calls) return;
         auto library = [](ErrnoEvent event) {
             return event == ErrnoEvent::setter || event == ErrnoEvent::standard || event == ErrnoEvent::foreign;
         };
@@ -5338,10 +5341,18 @@ public:
             else if (event == ErrnoEvent::write || library(event)) fact = false;
         });
         // errno set by the last library call: a setter or a non-standard one
-        auto fresh = errno_flow(*cfg, events, true, true, [&](ErrnoEvent event, bool &fact) {
+        ErrnoStep fresh_step = [&](ErrnoEvent event, bool &fact) {
             if (event == ErrnoEvent::setter || event == ErrnoEvent::foreign || event == ErrnoEvent::unknown) fact = true;
             else if (event == ErrnoEvent::standard) fact = false;
-        });
+        };
+        auto fresh = errno_flow(*cfg, events, true, true, fresh_step);
+        // the same, with errno fresh when the function is entered (see finish_errno_helpers)
+        auto fresh_from_entry = errno_flow(*cfg, events, true, true, fresh_step, true);
+        for (const auto &[stmt, fact] : fresh) {
+            const auto *call = dyn_cast<CallExpr>(stmt);
+            if (call != nullptr && call->getDirectCallee() != nullptr) errno_fresh_calls_[call] = fact;
+        }
+        bool helper = !fn->isExternallyVisible() && !isa<CXXMethodDecl>(fn);
         // errno read on some path before another setter or write
         auto read_ahead = errno_flow(*cfg, events, false, false, [&](ErrnoEvent event, bool &fact) {
             if (looked_at(event)) fact = true;
@@ -5366,8 +5377,75 @@ public:
                     mark_errno("errno_not_checked", call->getBeginLoc());
             } else if (event == ErrnoEvent::test) {
                 auto known = fresh.find(stmt);
-                if (known != fresh.end() && !known->second) mark_errno("errno_stale_test", stmt->getBeginLoc());
+                if (known == fresh.end() || known->second) continue;
+                auto from_entry = fresh_from_entry.find(stmt);
+                if (helper && from_entry != fresh_from_entry.end() && from_entry->second)
+                    errno_entry_tests_.push_back({fn->getCanonicalDecl(), stmt->getBeginLoc()});
+                else
+                    mark_errno("errno_stale_test", stmt->getBeginLoc());
             }
+        }
+    }
+
+    // An internal function (static, unnamed namespace; no member) whose body reads
+    // errno: its tests may inspect the errno of its callers (finish_errno_helpers).
+    bool errno_helper(const FunctionDecl *callee) {
+        if (callee == nullptr || callee->isExternallyVisible() || isa<CXXMethodDecl>(callee)) return false;
+        const FunctionDecl *body_decl = nullptr;
+        if (!callee->hasBody(body_decl) || body_decl == nullptr || !user_location(sm_, body_decl->getLocation())) return false;
+        auto cached = errno_helpers_.find(body_decl);
+        if (cached != errno_helpers_.end()) return cached->second;
+        bool reads = false;
+        std::vector<const Stmt *> work{body_decl->getBody()};
+        while (!work.empty() && !reads) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (const auto *call = dyn_cast<CallExpr>(stmt)) reads = errno_accessor(call);
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        errno_helpers_[body_decl] = reads;
+        return reads;
+    }
+
+    // OC-0216 across calls.  A test of errno that is stale only on the path from the
+    // entry of an internal function (static, unnamed namespace) inspects the errno
+    // of its caller: `static int blocked(int r) { return errno == EAGAIN; }` after
+    // `recv`.  It is fresh when every use of the function in this unit is a direct
+    // call made where errno is fresh; an address taken, a call where it is not
+    // fresh, or no call at all reports the test.
+    void finish_errno_helpers() {
+        if (errno_entry_tests_.empty()) return;
+        std::map<const FunctionDecl *, bool> fresh_uses;
+        for (const ErrnoEntryTest &test : errno_entry_tests_) fresh_uses.emplace(test.function, false);
+        struct Uses : RecursiveASTVisitor<Uses> {
+            std::map<const FunctionDecl *, std::vector<const DeclRefExpr *>> refs;
+            bool VisitDeclRefExpr(DeclRefExpr *ref) {
+                if (const auto *fn = dyn_cast<FunctionDecl>(ref->getDecl())) refs[fn->getCanonicalDecl()].push_back(ref);
+                return true;
+            }
+        } uses;
+        uses.TraverseDecl(context_.getTranslationUnitDecl());
+        for (auto &[fn, fresh] : fresh_uses) {
+            auto found = uses.refs.find(fn);
+            if (found == uses.refs.end()) continue;
+            fresh = true;
+            for (const DeclRefExpr *ref : found->second) {
+                const CallExpr *call = nullptr;
+                for (const DynTypedNode &parent : context_.getParents(*ref)) {
+                    const auto *decay = parent.get<ImplicitCastExpr>();
+                    if (decay == nullptr) continue;
+                    for (const DynTypedNode &above : context_.getParents(*decay)) {
+                        const auto *candidate = above.get<CallExpr>();
+                        if (candidate != nullptr && candidate->getCallee() == decay) call = candidate;
+                    }
+                }
+                auto known = call != nullptr ? errno_fresh_calls_.find(call) : errno_fresh_calls_.end();
+                if (known == errno_fresh_calls_.end() || !known->second) fresh = false;
+            }
+        }
+        for (const ErrnoEntryTest &test : errno_entry_tests_) {
+            if (!fresh_uses[test.function]) mark_errno("errno_stale_test", test.at);
         }
     }
 
@@ -16728,6 +16806,13 @@ private:
     std::vector<FileEvent> file_events_;
     std::set<const FunctionDecl *> decayed_functions_;
     std::vector<const FunctionDecl *> defined_functions_;
+    struct ErrnoEntryTest {
+        const FunctionDecl *function;
+        SourceLocation at;
+    };
+    std::vector<ErrnoEntryTest> errno_entry_tests_;      // OC-0216, decided in finish_errno_helpers
+    std::map<const CallExpr *, bool> errno_fresh_calls_;  // errno fresh right before the call
+    std::map<const FunctionDecl *, bool> errno_helpers_;  // see errno_helper
     struct MutexOp {
         int kind = 0;   // 1 lock, 2 unlock, 3 destroy, 4 call of a function that locks
         std::pair<const ValueDecl *, bool> key;   // the variable and whether it was written as &variable

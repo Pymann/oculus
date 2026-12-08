@@ -1245,7 +1245,11 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   call after `errno = 0` whose errno is not read on every path before the next
   library call or the end (OC-0215). `errno_stale_test`: errno compared, negated
   or used as a condition when on some path the last library call was a
-  standard function that does not set it, or there was none (OC-0216)).
+  standard function that does not set it, or there was none (OC-0216); "none"
+  at the entry of an internal function (static, unnamed namespace, no member)
+  holds only when a use of it in the unit is not a direct call made where errno
+  is fresh: such a helper tests the errno of its callers, see
+  `finish_errno_helpers`).
   Batch 90 mark: `invariant_condition` (the controlling expression of `if`,
   `while`, `do`, `for` or `?:` is a comparison that is constant by the operand's
   type (an unsigned value against zero, a small type against a literal beyond

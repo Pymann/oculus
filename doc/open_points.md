@@ -634,7 +634,10 @@ and what it waits for. Rule numbers are the catalogue ids (Pymann/coding-rules).
   `realloc` are not followed. No finding in the real projects.
 - **OC-0214 / OC-0215 / OC-0216**: one function at a time; errno set or read
   in callees is not followed (the program's own calls are taken as possibly
-  setting errno). Math functions are not setters. Standard functions that POSIX
+  setting errno). Exception (OC-0216): an internal function that tests errno
+  before any call of its own is judged at its call sites in the unit (AIML's
+  `hs_blocked` after `recv`/`send`); a function with external linkage or whose
+  address is taken still reports such a test. Math functions are not setters. Standard functions that POSIX
   documents as setting errno (fopen, fflush...) count as not setting it.
   Findings: fmt 4 (OC-0216 after fopen and fflush in EINTR retry loops, errno
   read at function entry in gtest; OC-0214 strtoull in gtest), others 0.
