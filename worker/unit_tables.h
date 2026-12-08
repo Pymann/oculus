@@ -1434,6 +1434,20 @@ public:
         return false;
     }
 
+    // The declaration context lies in namespace std (also std::chrono, an
+    // inline namespace or a class of std): the C++ standard library.  Other C++
+    // libraries in system headers (LLVM, yaml-cpp) are judged like project code.
+    static bool in_std_library(const DeclContext *context) {
+        for (const DeclContext *at = context; at != nullptr; at = at->getParent()) {
+            if (at->isStdNamespace()) return true;
+            if (const auto *space = dyn_cast<NamespaceDecl>(at); space != nullptr && space->getIdentifier() != nullptr &&
+                space->getName() == "__gnu_cxx") {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // A call whose non-void result is thrown away: the call is an expression
     // statement (also as the body of if, while, for, case, a label, and the
     // first clause of a for header; not the third clause, not the last
@@ -1453,9 +1467,7 @@ public:
             SourceLocation declared = sm_.getSpellingLoc(callee->getFirstDecl()->getLocation());
             bool library = declared.isValid() && sm_.isInSystemHeader(declared);
             const DeclContext *owner = callee->getDeclContext();
-            bool cxx_library = library && context_.getLangOpts().CPlusPlus &&
-                               (callee->isInStdNamespace() || isa<CXXMethodDecl>(callee) ||
-                                !owner->getRedeclContext()->isTranslationUnit());
+            bool cxx_library = library && context_.getLangOpts().CPlusPlus && in_std_library(owner);
             if (cxx_library && !callee->hasAttr<WarnUnusedResultAttr>() &&
                 (!isa<CXXMethodDecl>(callee) || !cast<CXXMethodDecl>(callee)->getParent()->hasAttr<WarnUnusedResultAttr>())) {
                 return false;

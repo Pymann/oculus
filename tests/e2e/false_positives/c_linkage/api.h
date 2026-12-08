@@ -6,6 +6,7 @@
 extern "C" {
 #endif
 int api_version(void);
+int api_parse(const char *text);
 #ifdef __cplusplus
 }
 #endif

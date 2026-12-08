@@ -204,6 +204,18 @@
       - decl: [file, ref<IrFile>, { at: [info.files, pos.file_uid] }]
       - return: { "&&": [{ eq: [{ call: [regex.search, "^header$", file.kind] }, 0] }, { call: [header_name, file.path] }] }
 
+# Code in a function with C language linkage that is defined in a header (a
+# header shared with C) cannot use the C++ replacements; it is left out.  A
+# function with C linkage defined in a C++ source file is C++ code.
+- def:
+    name: c_header_function
+    args: [[info, RuleInformation], [function_uid, i32]]
+    return: bool
+    body:
+      - if: { condition: { eq: [{ call: [info_has_decl, info, function_uid] }, false] }, then: [{ return: false }] }
+      - decl: [owner, ref<IrDecl>, { at: [info.decls, function_uid] }]
+      - return: { "&&": [owner.in_extern_c, { call: [in_header, info, owner.name_pos] }] }
+
 # The canonical type of `type_uid`, -1 if it is not known.
 - def:
     name: canonical_of
