@@ -723,7 +723,7 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   variable is not declared in the for header.
   A node's shape is a comma-separated list. Explicit casts (a chain of them, at
   the outermost cast) carry `function_pointer_cast`, `incomplete_cast` (C),
-  `object_cast` (not to character types or `std::byte`, not to a leading member),
+  `object_cast` (not to character types or `std::byte`, not to a leading member, not between the `sockaddr` structures of the system's sockets API),
   `pointer_integer` (C++: `uintptr_t` allowed), `void_arithmetic` (C),
   `void_to_object` (C, not of malloc, calloc or realloc) and `drop_qualifier`.
   An implicit void-to-object pointer conversion in C marks its operand

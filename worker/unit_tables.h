@@ -1563,6 +1563,19 @@ public:
 
     // Does `part` lie at offset 0 of `whole`: its first member (any member of a
     // union), also nested?
+    // A socket address of the system's sockets API (struct sockaddr, sockaddr_in,
+    // sockaddr_in6, sockaddr_un, sockaddr_storage ...).  POSIX defines these
+    // structures to be passed to bind, connect, accept and getnameinfo through a
+    // struct sockaddr pointer, so converting between them is the interface, not a
+    // type pun.
+    bool socket_address(QualType type) const {
+        const RecordType *record = type->getAs<RecordType>();
+        if (!record) return false;
+        const RecordDecl *decl = record->getDecl();
+        if (!decl->getIdentifier() || !decl->getName().starts_with("sockaddr")) return false;
+        return sm_.isInSystemHeader(decl->getLocation());
+    }
+
     static bool leading_member(QualType whole, QualType part, int depth) {
         if (depth > 8) return false;
         const RecordDecl *record = whole->getAsRecordDecl();
@@ -1640,6 +1653,7 @@ public:
             if (kind != CK_BitCast) return;
             if (plain_target->isCharType() || plain_target->isStdByteType()) return;
             if (leading_member(plain_source, plain_target, 0) || leading_member(plain_target, plain_source, 0)) return;
+            if (socket_address(plain_source) && socket_address(plain_target)) return;
             shapes.push_back("object_cast");
             return;
         }

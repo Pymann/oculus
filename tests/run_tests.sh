@@ -114,6 +114,7 @@ for fe in inproc json; do
     expect "assert-place/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c11 --single-rule 369 $FP/assert_place.c 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0369) -eq 3 ] && echo \"\$out\" | grep -q 'assert_place.c:9:' && echo \"\$out\" | grep -q 'assert_place.c:7:' && echo \"\$out\" | grep -q 'assert_place.c:11:'"
     expect "fp-math-sums-vector/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c++17 --single-rule 438 $FP/math_sums_vector.cpp 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0438) -eq 1 ] && echo \"\$out\" | grep -q 'math_sums_vector.cpp:17:'"
     expect "fp-errno-helper/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c11 --single-rule 216 $FP/errno_helper.c 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0216) -eq 1 ] && echo \"\$out\" | grep -q 'errno_helper.c:9:'"
+    expect "fp-socket-address/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe --std c11 --single-rule 80 $FP/socket_address.c 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0080) -eq 1 ] && echo \"\$out\" | grep -q 'socket_address.c:20:'"
     LRDB="$(mktemp -d)"
     printf '[{"directory": "%s", "file": "use.cpp", "arguments": ["clang++", "-std=c++17", "-isystem", "include", "-c", "use.cpp"]}]\n' "$FP/library_results" > "$LRDB/compile_commands.json"
     expect "library-results/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe -p $LRDB --single-rule 126 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0126) -eq 2 ] && echo \"\$out\" | grep -q 'use.cpp:11:' && echo \"\$out\" | grep -q 'use.cpp:12:'"
