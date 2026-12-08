@@ -1379,6 +1379,12 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   `IrNode.detail` of `sizeof` (`sizeof` or `sizeof_type`), of `typeid`
   (`type`, `expr` or `polymorphic`, the evaluated form) and of `delete`
   (`incomplete` when it destroys an incomplete class).
+- `IrNode.detail` of a `StringLiteral` in a `std::string` concatenation that
+  builds a name of identifier characters: the name, the operands that are not
+  literals as `*` (`"aiml_regex_" + name` gives `aiml_regex_*`). Phase 2 takes
+  it like a name spelled as a whole literal: a function whose name matches is
+  looked up by name and has callers outside the source (OC-0237 and the other
+  rules that use `outside_uses`).
 - `IrDecl.copy_or_move`, `align_count`, `second_align_pos` and
   `zero_align_pos`; `IrNode.role` also `init` and `step` (the init statement
   of for, if and switch, the increment of for); a `_Generic` with only a

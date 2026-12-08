@@ -5449,6 +5449,88 @@ public:
         }
     }
 
+    // A std::string `+`: the concatenation that builds a name.
+    static bool string_plus(const Stmt *stmt) {
+        const auto *call = dyn_cast_or_null<CXXOperatorCallExpr>(stmt);
+        if (call == nullptr || call->getOperator() != OO_Plus) return false;
+        const CXXRecordDecl *record = call->getType()->getAsCXXRecordDecl();
+        return record != nullptr && record->getIdentifier() != nullptr && record->getName() == "basic_string";
+    }
+
+    // The wrappers between a string literal and the `+` that takes it.
+    static const Expr *plain_operand(const Expr *expr) {
+        while (expr != nullptr) {
+            expr = expr->IgnoreImplicit()->IgnoreParens();
+            if (const auto *construct = dyn_cast<CXXConstructExpr>(expr)) {
+                if (construct->getNumArgs() == 0) return expr;
+                expr = construct->getArg(0);
+            } else if (const auto *functional = dyn_cast<CXXFunctionalCastExpr>(expr)) {
+                expr = functional->getSubExpr();
+            } else if (const auto *temporary = dyn_cast<MaterializeTemporaryExpr>(expr)) {
+                expr = temporary->getSubExpr();
+            } else if (const auto *bind = dyn_cast<CXXBindTemporaryExpr>(expr)) {
+                expr = bind->getSubExpr();
+            } else {
+                return expr;
+            }
+        }
+        return expr;
+    }
+
+    // The parts of a concatenation in order: the text of each literal, `*` for
+    // any other operand.  False when a literal holds more than identifier
+    // characters (then it builds no name).
+    static bool concat_parts(const Expr *expr, std::string &pattern) {
+        const Expr *operand = plain_operand(expr);
+        if (string_plus(operand)) {
+            const auto *call = cast<CXXOperatorCallExpr>(operand);
+            return concat_parts(call->getArg(0), pattern) && concat_parts(call->getArg(1), pattern);
+        }
+        if (const auto *text = dyn_cast_or_null<StringLiteral>(operand)) {
+            if (!text->isOrdinary()) return false;
+            for (char letter : text->getString()) {
+                if (!isAsciiIdentifierContinue(letter)) return false;
+            }
+            pattern += text->getString().str();
+            return true;
+        }
+        if (pattern.empty() || pattern.back() != '*') pattern += '*';
+        return true;
+    }
+
+    // OC-0237 and the other phase 2 rules: a literal in a std::string
+    // concatenation that builds a name (`"aiml_regex_" + name`,
+    // `"aiml_" + kind + "_handle_incref"`) gives the name as a glob
+    // ("aiml_regex_*", "aiml_*_handle_incref"; a name of literals only is the
+    // name itself): a function looked up by a name built so is called from
+    // outside what the source shows.  "" otherwise.
+    std::string built_name_pattern(const StringLiteral *text) {
+        if (!text->isOrdinary()) return "";
+        const Stmt *at = text;
+        const Stmt *top = nullptr;
+        for (int depth = 0; depth < 64; ++depth) {
+            auto parents = context_.getParents(*at);
+            if (parents.empty()) break;
+            const Stmt *above = parents[0].get<Stmt>();
+            if (above == nullptr) break;
+            if (string_plus(above)) top = above;
+            else if (!isa<ImplicitCastExpr, CXXConstructExpr, CXXFunctionalCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr,
+                          ParenExpr, ExprWithCleanups>(above))
+                break;
+            at = above;
+        }
+        if (top == nullptr) return "";
+        std::string pattern;
+        if (!concat_parts(cast<Expr>(top), pattern)) return "";
+        size_t letters = 0;
+        for (char letter : pattern) {
+            if (letter != '*') ++letters;
+        }
+        // enough of the name spelled out to mean one ("rt_" + kind is too little)
+        if (letters < 4) return "";
+        return pattern;
+    }
+
     void mark_errno(const char *mark, SourceLocation loc) {
         SourceLocation at = sm_.getExpansionLoc(loc);
         if (at.isInvalid() || !user_location(sm_, at)) return;
@@ -16048,6 +16130,8 @@ public:
             if (lookup->getName().isIdentifier()) rec.detail = lookup->getName().getAsString();
         } else if (const auto *literal = dyn_cast<IntegerLiteral>(stmt)) {
             rec.detail = llvm::toString(literal->getValue(), 10, false);
+        } else if (const auto *text = dyn_cast<StringLiteral>(stmt)) {
+            rec.detail = built_name_pattern(text);
         } else if (const auto *fresh = dyn_cast<CXXNewExpr>(stmt)) {
             rec.detail = placement_new(fresh) ? "placement" : "";
         } else if (const auto *member_call = dyn_cast<CXXMemberCallExpr>(stmt)) {

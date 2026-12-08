@@ -127,6 +127,9 @@ for fe in inproc json; do
     BN="$FP/by_name"
     printf '[{"directory": "%s", "file": "main.c", "arguments": ["clang", "-std=c11", "-c", "main.c"]},{"directory": "%s", "file": "lib.c", "arguments": ["clang", "-std=c11", "-c", "lib.c"]}]\n' "$BN" "$BN" > "$FPDB/compile_commands.json"
     expect "fp-called-by-name/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe -p $FPDB --single-rule 237 2>/dev/null); echo \"\$out\" | grep -q \"'plugin_entry'\" && exit 1; echo \"\$out\" | grep -q \"'never_called'\" || exit 2; exit 0"
+    BU="$FP/built_names"
+    printf '[{"directory": "%s", "file": "main.cpp", "arguments": ["clang++", "-std=c++17", "-c", "main.cpp"]},{"directory": "%s", "file": "runtime.cpp", "arguments": ["clang++", "-std=c++17", "-c", "runtime.cpp"]}]\n' "$BU" "$BU" > "$FPDB/compile_commands.json"
+    expect "fp-built-names/$fe" 0 - sh -c "out=\$(\"$OCULUS\" --frontend $fe -p $FPDB --single-rule 237 2>/dev/null); [ \$(echo \"\$out\" | grep -c OC-0237) -eq 1 ] && echo \"\$out\" | grep -q \"'rt_never_called'\""
     rm -rf "$FPDB"
 
     # Phase 2 programs (tests/e2e/programs): a compilation database holds one

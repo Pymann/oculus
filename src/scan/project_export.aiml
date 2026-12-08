@@ -79,6 +79,8 @@
                 condition: { eq: [{ call: [regex.search, "^StringLiteral$", node.kind] }, 0] }
                 then:
                   - decl: [word, string, { call: [literal_name, node.spelling] }]
+                  # a part of a name built by concatenation: the name, or a glob of it ("aiml_regex_*")
+                  - if: { condition: { gt: [node.detail.len, 0] }, then: [{ set: [word, node.detail] }] }
                   - if:
                       condition: { "&&": [{ gt: [word.len, 0] }, { eq: [{ call: [words.has, word] }, 0] }] }
                       then:
@@ -92,6 +94,61 @@
                   - call: [facts.unresolved.push, node.detail]
             - set: [nix, { "+": [nix, 1] }]
       - return: facts
+
+# The globs among the named words ("aiml_*_handle_incref", from the frontend: only
+# identifier characters and `*`) as regular expressions.
+- def:
+    name: glob_regexes
+    args: [[named, map<string:i32>]]
+    return: list<string>
+    body:
+      - decl: [out, list<string>]
+      - decl: [wild, string, "[A-Za-z0-9_]*"]
+      - decl: [words, list<string>, { call: [named.keys] }]
+      - decl: [wix, i32, 0]
+      - while:
+          condition: { lt: [wix, words.len] }
+          body:
+            - decl: [word, string, { at: [words, wix] }]
+            - if:
+                condition: { call: [word.contains, "*"] }
+                then:
+                  - decl: [parts, list<string>, { call: [word.split, "*"] }]
+                  - decl: [text, string, "^"]
+                  - if: { condition: { call: [word.starts_with, "*"] }, then: [{ set: [text, "${text}${wild}"] }] }
+                  - decl: [spelled, i32, 0]
+                  - decl: [pix, i32, 0]
+                  - while:
+                      condition: { lt: [pix, parts.len] }
+                      body:
+                        - decl: [part, string, { at: [parts, pix] }]
+                        - if:
+                            condition: { gt: [part.len, 0] }
+                            then:
+                              - if: { condition: { gt: [spelled, 0] }, then: [{ set: [text, "${text}${wild}"] }] }
+                              - set: [text, "${text}${part}"]
+                              - set: [spelled, { "+": [spelled, 1] }]
+                        - set: [pix, { "+": [pix, 1] }]
+                  - if: { condition: { call: [word.ends_with, "*"] }, then: [{ set: [text, "${text}${wild}"] }] }
+                  - decl: [ending, string, "$"]
+                  - call: [out.push, "${text}${ending}"]
+            - set: [wix, { "+": [wix, 1] }]
+      - return: out
+
+# The name matches one of the globs of glob_regexes.
+- def:
+    name: name_built
+    args: [[globs, list<string>], [name, string]]
+    return: bool
+    body:
+      - decl: [gix, i32, 0]
+      - while:
+          condition: { lt: [gix, globs.len] }
+          body:
+            - decl: [pattern, string, { at: [globs, gix] }]
+            - if: { condition: { eq: [{ call: [regex.search, pattern, name] }, 0] }, then: [{ return: true }] }
+            - set: [gix, { "+": [gix, 1] }]
+      - return: false
 
 # The identifier a string literal spells as a whole: "aiml_str_len" for the
 # spelling "\"aiml_str_len\"", "" for any other literal.
@@ -309,6 +366,7 @@
                   - call: [named.set, { at: [facts.named, wix] }, 1]
                   - set: [wix, { "+": [wix, 1] }]
             - set: [uix, { "+": [uix, 1] }]
+      - decl: [name_globs, list<string>, { call: [glob_regexes, named] }]
       - decl: [eix, i32, 0]
       - while:
           condition: { lt: [eix, project.entities.len] }
@@ -322,9 +380,10 @@
             - if:
                 condition: { "||": [{ call: [exported.contains, ent.name] }, { call: [exported.contains, ent.link_name] }] }
                 then: [{ set: [ent.outside_uses, true] }]
-            # looked up by its name in a string literal of the project
+            # looked up by its name in a string literal of the project, or by a
+            # name the project builds by concatenation ("aiml_regex_" + name)
             - if:
-                condition: { "||": [{ gt: [{ call: [named.get, ent.name, 0] }, 0] }, { gt: [{ call: [named.get, ent.link_name, 0] }, 0] }] }
+                condition: { "||": [{ gt: [{ call: [named.get, ent.name, 0] }, 0] }, { gt: [{ call: [named.get, ent.link_name, 0] }, 0] }, { call: [name_built, name_globs, ent.name] }] }
                 then: [{ set: [ent.outside_uses, true] }]
             - set: [eix, { "+": [eix, 1] }]
       - call: [merge_flows, project, exports]
