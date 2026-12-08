@@ -2718,7 +2718,12 @@ public:
         }
         if (args != nullptr && info->getNumParams() == 1 && args->getNumMacroArguments() == 1) {
             const Token *tok = args->getUnexpArgument(0);
-            if (tok != nullptr && tok->isNot(tok::eof)) rec.argument_pos = pos_of(sm_.getSpellingLoc(tok->getLocation()));
+            // an argument that a wrapping macro passed on (MA_ASSERT(MA_FALSE)
+            // calls assert(condition)) is placed where that macro was given it
+            if (tok != nullptr && tok->isNot(tok::eof)) {
+                SourceLocation at = tok->getLocation();
+                rec.argument_pos = pos_of(at.isMacroID() && sm_.isMacroArgExpansion(at) ? sm_.getFileLoc(at) : sm_.getSpellingLoc(at));
+            }
             if (tok != nullptr && tok->isNot(tok::eof) && ctype_name(rec.name)) ctype_args_.insert(sm_.getSpellingLoc(tok->getLocation()).getRawEncoding());
             for (; tok != nullptr && tok->isNot(tok::eof); ++tok) {
                 if (!rec.body.empty()) rec.body += " ";
@@ -8292,6 +8297,19 @@ public:
         return nullptr;
     }
 
+    // __atomic_load_n or __c11_atomic_load of an object that is not volatile:
+    // a read (the order operand is a constant).
+    static bool atomic_plain_load(const AtomicExpr *atomic) {
+        AtomicExpr::AtomicOp op = atomic->getOp();
+        if (op != AtomicExpr::AO__atomic_load_n && op != AtomicExpr::AO__c11_atomic_load) return false;
+        QualType pointer = atomic->getPtr()->getType();
+        if (!pointer->isPointerType()) return false;
+        QualType target = pointer->getPointeeType();
+        if (target.isVolatileQualified()) return false;
+        if (const auto *wrapped = target->getAs<AtomicType>()) return !wrapped->getValueType().isVolatileQualified();
+        return true;
+    }
+
     bool body_pure(const Stmt *stmt, const FunctionDecl *owner, int depth) { return body_effect(stmt, owner, depth) == nullptr; }
 
     // The first statement of a body that has a persistent side effect, or
@@ -8299,7 +8317,11 @@ public:
     const Stmt *body_effect(const Stmt *stmt, const FunctionDecl *owner, int depth) {
         if (stmt == nullptr) return nullptr;
         // an atomic operation (__atomic_exchange_n behind a library's atomic
-        // macros) writes or orders memory others see
+        // macros) writes or orders memory others see; an atomic load of an
+        // object that is not volatile only reads it (miniaudio's state queries)
+        if (const auto *atomic = dyn_cast<AtomicExpr>(stmt); atomic != nullptr && atomic_plain_load(atomic)) {
+            return body_effect(atomic->getPtr(), owner, depth);
+        }
         if (isa<AsmStmt>(stmt) || isa<CXXDeleteExpr>(stmt) || isa<AtomicExpr>(stmt)) return stmt;
         // new alone changes no object: where the pointer goes is judged by
         // the assignment or call that takes it (a lazily built member in a
