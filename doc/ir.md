@@ -1013,7 +1013,8 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   in the main file through which nothing is written or passed on as
   mutable, used other than in a `(void)` cast), `could_be_const` (C++: a
   local of scalar or pointer type with an initializer that
-  ExprMutationAnalyzer finds never changed), `macro_param_bare` (a function
+  ExprMutationAnalyzer finds never changed; for both, a name that code
+  skipped by `#if` in the same body writes is left out), `macro_param_bare` (a function
   macro parameter in the body next to an operator without parentheses;
   declarators, casts and in C++ template and scope tokens are skipped) and
   `relaxed_order` (a `__c11_atomic` builtin or C11 fence with an order other

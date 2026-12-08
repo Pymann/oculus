@@ -14404,7 +14404,8 @@ public:
     // taken, not virtual, pointing to a non-const object type that is not void,
     // a pointer or written through a typedef, every use of it read only) and
     // could_be_const (OC-0260, C++: a local never modified per Clang's
-    // ExprMutationAnalyzer).
+    // ExprMutationAnalyzer).  Neither is set for a name that code skipped by #if
+    // in the same body writes: another build may modify it there.
     // OC-0054: an object its one function modifies keeps its value between calls;
     // inside the function it would be a static local, which OC-0333 rejects.
     bool keeps_state(const VarDecl *var, const Decl *home) {
@@ -14507,7 +14508,9 @@ public:
                     read_only = read_only && read_only_use(use, 0, 0);
                     used = used || !voided(use);
                 }
-                if (read_only && used) add_ast_mark("pointer_could_be_const", param->getBeginLoc());
+                if (read_only && used && skipped_body_names(fn).count(param->getName().str()) == 0) {
+                    add_ast_mark("pointer_could_be_const", param->getBeginLoc());
+                }
             }
             if (!context_.getLangOpts().CPlusPlus) continue;
             for (const VarDecl *var : locals) {
@@ -14518,7 +14521,9 @@ public:
                                  !var->isImplicit() &&  // __range, __begin, __end of a range-based for
                                  user_location(sm_, var->getLocation()) && !type->isRecordType() && !type->isArrayType();
                 if (!candidate) continue;
-                if (!mutated_in_function(var)) add_ast_mark("could_be_const", var->getLocation());
+                if (!mutated_in_function(var) && skipped_body_names(fn).count(var->getName().str()) == 0) {
+                    add_ast_mark("could_be_const", var->getLocation());
+                }
             }
         }
     }
@@ -16762,6 +16767,46 @@ private:
         return names;
     }
 
+    // The identifiers written in code of a function body that the preprocessor
+    // skipped (an #if branch not taken in this build).  A variable named there
+    // may be modified in another configuration of the same source.
+    const std::set<std::string> &skipped_body_names(const FunctionDecl *fn) {
+        auto known = skipped_body_names_.find(fn);
+        if (known != skipped_body_names_.end()) return known->second;
+        std::set<std::string> &names = skipped_body_names_[fn];
+        const Stmt *body = fn->getBody();
+        if (body == nullptr) return names;
+        SourceLocation open = sm_.getExpansionLoc(body->getBeginLoc());
+        SourceLocation close = sm_.getExpansionRange(body->getEndLoc()).getEnd();
+        if (open.isInvalid() || close.isInvalid()) return names;
+        std::pair<FileID, unsigned> first = sm_.getDecomposedLoc(open);
+        std::pair<FileID, unsigned> last = sm_.getDecomposedLoc(close);
+        auto ranges = skipped_.find(first.first);
+        if (first.first != last.first || first.second > last.second || ranges == skipped_.end()) return names;
+        std::vector<std::pair<unsigned, unsigned>> inside;
+        for (const auto &range : ranges->second) {
+            if (range.second >= first.second && range.first <= last.second) inside.push_back(range);
+        }
+        if (inside.empty()) return names;
+        bool invalid = false;
+        llvm::StringRef buffer = sm_.getBufferData(first.first, &invalid);
+        if (invalid) return names;
+        for (const auto &range : inside) {
+            unsigned from = std::max(range.first, first.second);
+            Lexer lexer(sm_.getLocForStartOfFile(first.first), context_.getLangOpts(), buffer.begin(),
+                        buffer.begin() + from, buffer.end());
+            Token tok;
+            while (true) {
+                lexer.LexFromRawLexer(tok);
+                if (tok.is(tok::eof)) break;
+                unsigned at = sm_.getFileOffset(tok.getLocation());
+                if (at > range.second || at > last.second) break;
+                if (tok.is(tok::raw_identifier)) names.insert(tok.getRawIdentifier().str());
+            }
+        }
+        return names;
+    }
+
     // The * of the outermost pointer of the written type.
     void note_pointer(TypeLoc loc, DeclRec &rec) {
         for (;;) {
@@ -16837,6 +16882,7 @@ private:
     std::map<const NamedDecl *, int> decl_ids_;
     std::map<std::pair<const void *, unsigned>, int> groups_;
     std::map<const FunctionDecl *, std::map<std::string, int>> body_names_;
+    std::map<const FunctionDecl *, std::set<std::string>> skipped_body_names_;
     std::map<const Stmt *, std::string> roles_;
     std::map<const Stmt *, std::string> default_order_;
     std::map<FileID, std::vector<std::pair<unsigned, unsigned>>> skipped_;
