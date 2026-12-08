@@ -10,15 +10,13 @@
 - import: "src/rules/rule_kit.aiml"
 - import: "src/rules/library_macros.aiml"
 
-# Is the node in a function declared extern "C"?
+# Is the node in a function with C linkage defined in a header shared with C?
 - def:
     name: in_extern_c_function
     args: [[info, RuleInformation], [rec, ref<IrNode>]]
     return: bool
     body:
-      - if: { condition: { eq: [{ call: [info_has_decl, info, rec.function_uid] }, false] }, then: [{ return: false }] }
-      - decl: [owner, ref<IrDecl>, { at: [info.decls, rec.function_uid] }]
-      - return: owner.in_extern_c
+      - return: { call: [c_header_function, info, rec.function_uid] }
 
 - class:
     name: NullptrOnlyRule

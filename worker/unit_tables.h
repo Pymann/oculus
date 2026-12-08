@@ -1434,6 +1434,20 @@ public:
         return false;
     }
 
+    // The declaration context lies in namespace std (also std::chrono, an
+    // inline namespace or a class of std): the C++ standard library.  Other C++
+    // libraries in system headers (LLVM, yaml-cpp) are judged like project code.
+    static bool in_std_library(const DeclContext *context) {
+        for (const DeclContext *at = context; at != nullptr; at = at->getParent()) {
+            if (at->isStdNamespace()) return true;
+            if (const auto *space = dyn_cast<NamespaceDecl>(at); space != nullptr && space->getIdentifier() != nullptr &&
+                space->getName() == "__gnu_cxx") {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // A call whose non-void result is thrown away: the call is an expression
     // statement (also as the body of if, while, for, case, a label, and the
     // first clause of a for header; not the third clause, not the last
@@ -1453,9 +1467,7 @@ public:
             SourceLocation declared = sm_.getSpellingLoc(callee->getFirstDecl()->getLocation());
             bool library = declared.isValid() && sm_.isInSystemHeader(declared);
             const DeclContext *owner = callee->getDeclContext();
-            bool cxx_library = library && context_.getLangOpts().CPlusPlus &&
-                               (callee->isInStdNamespace() || isa<CXXMethodDecl>(callee) ||
-                                !owner->getRedeclContext()->isTranslationUnit());
+            bool cxx_library = library && context_.getLangOpts().CPlusPlus && in_std_library(owner);
             if (cxx_library && !callee->hasAttr<WarnUnusedResultAttr>() &&
                 (!isa<CXXMethodDecl>(callee) || !cast<CXXMethodDecl>(callee)->getParent()->hasAttr<WarnUnusedResultAttr>())) {
                 return false;
@@ -2706,7 +2718,12 @@ public:
         }
         if (args != nullptr && info->getNumParams() == 1 && args->getNumMacroArguments() == 1) {
             const Token *tok = args->getUnexpArgument(0);
-            if (tok != nullptr && tok->isNot(tok::eof)) rec.argument_pos = pos_of(sm_.getSpellingLoc(tok->getLocation()));
+            // an argument that a wrapping macro passed on (MA_ASSERT(MA_FALSE)
+            // calls assert(condition)) is placed where that macro was given it
+            if (tok != nullptr && tok->isNot(tok::eof)) {
+                SourceLocation at = tok->getLocation();
+                rec.argument_pos = pos_of(at.isMacroID() && sm_.isMacroArgExpansion(at) ? sm_.getFileLoc(at) : sm_.getSpellingLoc(at));
+            }
             if (tok != nullptr && tok->isNot(tok::eof) && ctype_name(rec.name)) ctype_args_.insert(sm_.getSpellingLoc(tok->getLocation()).getRawEncoding());
             for (; tok != nullptr && tok->isNot(tok::eof); ++tok) {
                 if (!rec.body.empty()) rec.body += " ";
@@ -8280,6 +8297,19 @@ public:
         return nullptr;
     }
 
+    // __atomic_load_n or __c11_atomic_load of an object that is not volatile:
+    // a read (the order operand is a constant).
+    static bool atomic_plain_load(const AtomicExpr *atomic) {
+        AtomicExpr::AtomicOp op = atomic->getOp();
+        if (op != AtomicExpr::AO__atomic_load_n && op != AtomicExpr::AO__c11_atomic_load) return false;
+        QualType pointer = atomic->getPtr()->getType();
+        if (!pointer->isPointerType()) return false;
+        QualType target = pointer->getPointeeType();
+        if (target.isVolatileQualified()) return false;
+        if (const auto *wrapped = target->getAs<AtomicType>()) return !wrapped->getValueType().isVolatileQualified();
+        return true;
+    }
+
     bool body_pure(const Stmt *stmt, const FunctionDecl *owner, int depth) { return body_effect(stmt, owner, depth) == nullptr; }
 
     // The first statement of a body that has a persistent side effect, or
@@ -8287,7 +8317,11 @@ public:
     const Stmt *body_effect(const Stmt *stmt, const FunctionDecl *owner, int depth) {
         if (stmt == nullptr) return nullptr;
         // an atomic operation (__atomic_exchange_n behind a library's atomic
-        // macros) writes or orders memory others see
+        // macros) writes or orders memory others see; an atomic load of an
+        // object that is not volatile only reads it (miniaudio's state queries)
+        if (const auto *atomic = dyn_cast<AtomicExpr>(stmt); atomic != nullptr && atomic_plain_load(atomic)) {
+            return body_effect(atomic->getPtr(), owner, depth);
+        }
         if (isa<AsmStmt>(stmt) || isa<CXXDeleteExpr>(stmt) || isa<AtomicExpr>(stmt)) return stmt;
         // new alone changes no object: where the pointer goes is judged by
         // the assignment or call that takes it (a lazily built member in a
@@ -11986,8 +12020,22 @@ public:
         return level;
     }
     std::set<const VarDecl *> written_sign_busy_;
+    // No side effect: also the subscript operator of a standard container
+    // (buf[d] on a std::vector) with operands free of side effects.
+    bool effect_free(const Expr *expr) const {
+        const Expr *plain = expr->IgnoreParenImpCasts();
+        if (const auto *call = dyn_cast<CXXOperatorCallExpr>(plain); call != nullptr && call->getOperator() == OO_Subscript) {
+            const auto *method = dyn_cast_or_null<CXXMethodDecl>(call->getDirectCallee());
+            if (method == nullptr || !in_std_library(method->getDeclContext())) return false;
+            for (const Expr *arg : call->arguments()) {
+                if (!effect_free(arg)) return false;
+            }
+            return true;
+        }
+        return !plain->HasSideEffects(context_);
+    }
     bool spelled_same(const Expr *left, const Expr *right) const {
-        if (left->HasSideEffects(context_) || right->HasSideEffects(context_)) return false;
+        if (!effect_free(left) || !effect_free(right)) return false;
         llvm::FoldingSetNodeID one;
         llvm::FoldingSetNodeID two;
         left->IgnoreParenImpCasts()->Profile(one, context_, true);

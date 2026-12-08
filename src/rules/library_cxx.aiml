@@ -9,16 +9,14 @@
 - import: "src/rules/rule_kit.aiml"
 - import: "src/rules/library_calls.aiml"
 
-# Code in a function with C language linkage (an extern "C" block of a header
-# shared with C) cannot use the C++ replacements; it is left out.
+# Code in a function with C linkage defined in a header shared with C cannot use
+# the C++ replacements; it is left out (c_header_function of rule_kit.aiml).
 - def:
     name: cxx_only_call
     args: [[info, RuleInformation], [rec, ref<IrNode>]]
     return: bool
     body:
-      - if: { condition: { eq: [{ call: [info_has_decl, info, rec.function_uid] }, false] }, then: [{ return: true }] }
-      - decl: [owner, ref<IrDecl>, { at: [info.decls, rec.function_uid] }]
-      - return: { eq: [owner.in_extern_c, false] }
+      - return: { eq: [{ call: [c_header_function, info, rec.function_uid] }, false] }
 
 - class:
     name: NoCStringFunctionsRule
