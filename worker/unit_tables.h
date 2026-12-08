@@ -12020,8 +12020,22 @@ public:
         return level;
     }
     std::set<const VarDecl *> written_sign_busy_;
+    // No side effect: also the subscript operator of a standard container
+    // (buf[d] on a std::vector) with operands free of side effects.
+    bool effect_free(const Expr *expr) const {
+        const Expr *plain = expr->IgnoreParenImpCasts();
+        if (const auto *call = dyn_cast<CXXOperatorCallExpr>(plain); call != nullptr && call->getOperator() == OO_Subscript) {
+            const auto *method = dyn_cast_or_null<CXXMethodDecl>(call->getDirectCallee());
+            if (method == nullptr || !in_std_library(method->getDeclContext())) return false;
+            for (const Expr *arg : call->arguments()) {
+                if (!effect_free(arg)) return false;
+            }
+            return true;
+        }
+        return !plain->HasSideEffects(context_);
+    }
     bool spelled_same(const Expr *left, const Expr *right) const {
-        if (left->HasSideEffects(context_) || right->HasSideEffects(context_)) return false;
+        if (!effect_free(left) || !effect_free(right)) return false;
         llvm::FoldingSetNodeID one;
         llvm::FoldingSetNodeID two;
         left->IgnoreParenImpCasts()->Profile(one, context_, true);
