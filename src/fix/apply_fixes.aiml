@@ -276,73 +276,78 @@
       - if: { condition: { lt: [idx, count] }, then: [{ return: idx }] }
       - return: 0
 
-# Plans the fixes of `findings` for the rules in `rules`: which findings are
-# fixed, the new contents and the diff.  Nothing is written.
-- def:
-    name: plan_fixes
-    args: [[findings, list<Finding>], [rules, list<i32>]]
-    return: FixResult
-    body:
-      - decl: [result, FixResult]
-      - decl: [index, map<string:i32>]
-      - decl: [plans, list<FileEdits>]
-      - decl: [idx, i32, 0]
-      - while:
-          condition: { lt: [idx, findings.len] }
+# The fix step of a run: plan the edits, then write them (`--fix`) or show the
+# diff (`--fix-dry-run`).
+- class:
+    name: Fixer
+    methods:
+      # Plans the fixes of `findings` for the rules in `rules`: which findings are
+      # fixed, the new contents and the diff.  Nothing is written.
+      - def:
+          name: plan
+          args: [[findings, list<Finding>], [rules, list<i32>]]
+          return: FixResult
           body:
-            - decl: [hit, Finding, { at: [findings, idx] }]
-            - set: [idx, { "+": [idx, 1] }]
-            - decl: [wanted, bool, { call: [rules.contains, hit.rule_id] }]
-            - if: { condition: { "||": [{ gt: [hit.macro.len, 0] }, { gt: [hit.justification.len, 0] }, { eq: [hit.file_name.len, 0] }] }, then: [{ set: [wanted, false] }] }
-            - decl: [taken, i32, -1]
-            - if:
-                condition: wanted
-                then:
+            - decl: [result, FixResult]
+            - decl: [index, map<string:i32>]
+            - decl: [plans, list<FileEdits>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, findings.len] }
+                body:
+                  - decl: [hit, Finding, { at: [findings, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [wanted, bool, { call: [rules.contains, hit.rule_id] }]
+                  - if: { condition: { "||": [{ gt: [hit.macro.len, 0] }, { gt: [hit.justification.len, 0] }, { eq: [hit.file_name.len, 0] }] }, then: [{ set: [wanted, false] }] }
+                  - decl: [taken, i32, -1]
                   - if:
-                      condition: { eq: [{ call: [index.has, hit.file_name] }, 0] }
+                      condition: wanted
                       then:
-                        - call: [index.set, hit.file_name, plans.len]
-                        - call: [plans.push, { call: [load_file_edits, hit.file_name] }]
-                  - decl: [plan, ref<FileEdits>, { at: [plans, { call: [index.get, hit.file_name, 0] }] }]
-                  - decl: [edits, list<FixEdit>]
+                        - if:
+                            condition: { eq: [{ call: [index.has, hit.file_name] }, 0] }
+                            then:
+                              - call: [index.set, hit.file_name, plans.len]
+                              - call: [plans.push, { call: [load_file_edits, hit.file_name] }]
+                        - decl: [plan, ref<FileEdits>, { at: [plans, { call: [index.get, hit.file_name, 0] }] }]
+                        - decl: [edits, list<FixEdit>]
+                        - if:
+                            condition: { "&&": [{ gte: [hit.line, 1] }, { lte: [hit.line, plan.rows.len] }] }
+                            then:
+                              - set: [edits, { call: [token_fix, hit, { at: [plan.rows, { "-": [hit.line, 1] }] }] }]
+                              - if: { condition: { eq: [edits.len, 0] }, then: [{ set: [edits, { call: [range_fix, hit, plan.rows] }] }] }
+                        - if: { condition: { gt: [edits.len, 0] }, then: [{ set: [taken, { call: [take_edits, plan, edits] }] }] }
+                  - if: { condition: { eq: [taken, 1] }, then: [{ call: [result.fixed.push, hit] }], else: [{ call: [result.left.push, hit] }] }
+                  - if: { condition: { eq: [taken, 0] }, then: [{ set: [result.deferred, { "+": [result.deferred, 1] }] }] }
+            - decl: [diffs, list<string>]
+            - set: [idx, 0]
+            - while:
+                condition: { lt: [idx, plans.len] }
+                body:
+                  - decl: [plan, ref<FileEdits>, { at: [plans, idx] }]
                   - if:
-                      condition: { "&&": [{ gte: [hit.line, 1] }, { lte: [hit.line, plan.rows.len] }] }
+                      condition: { gt: [plan.starts.len, 0] }
                       then:
-                        - set: [edits, { call: [token_fix, hit, { at: [plan.rows, { "-": [hit.line, 1] }] }] }]
-                        - if: { condition: { eq: [edits.len, 0] }, then: [{ set: [edits, { call: [range_fix, hit, plan.rows] }] }] }
-                  - if: { condition: { gt: [edits.len, 0] }, then: [{ set: [taken, { call: [take_edits, plan, edits] }] }] }
-            - if: { condition: { eq: [taken, 1] }, then: [{ call: [result.fixed.push, hit] }], else: [{ call: [result.left.push, hit] }] }
-            - if: { condition: { eq: [taken, 0] }, then: [{ set: [result.deferred, { "+": [result.deferred, 1] }] }] }
-      - decl: [diffs, list<string>]
-      - set: [idx, 0]
-      - while:
-          condition: { lt: [idx, plans.len] }
-          body:
-            - decl: [plan, ref<FileEdits>, { at: [plans, idx] }]
-            - if:
-                condition: { gt: [plan.starts.len, 0] }
-                then:
-                  - call: [result.files.push, plan.file_name]
-                  - call: [result.contents.push, { call: [fixed_content, plan] }]
-                  - call: [diffs.push, { call: [file_diff, plan] }]
-            - set: [idx, { "+": [idx, 1] }]
-      - set: [result.diff, { call: [diffs.join, ""] }]
-      - return: result
+                        - call: [result.files.push, plan.file_name]
+                        - call: [result.contents.push, { call: [fixed_content, plan] }]
+                        - call: [diffs.push, { call: [file_diff, plan] }]
+                  - set: [idx, { "+": [idx, 1] }]
+            - set: [result.diff, { call: [diffs.join, ""] }]
+            - return: result
 
-# Writes the new contents of the planned files; a file that cannot be written
-# goes to `result.problems`.
-- def:
-    name: write_fixes
-    args: [[result, ref<FixResult>]]
-    return: void
-    body:
-      - decl: [idx, i32, 0]
-      - while:
-          condition: { lt: [idx, result.files.len] }
+      # Writes the new contents of the planned files; a file that cannot be written
+      # goes to `result.problems`.
+      - def:
+          name: write
+          args: [[result, ref<FixResult>]]
+          return: void
           body:
-            - decl: [name, string, { at: [result.files, idx] }]
-            - if:
-                condition: { neq: [{ call: [io.write_file, { call: [path.from_string, name] }, { at: [result.contents, idx] }] }, 0] }
-                then:
-                  - call: [result.problems.push, "cannot write ${name}"]
-            - set: [idx, { "+": [idx, 1] }]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, result.files.len] }
+                body:
+                  - decl: [name, string, { at: [result.files, idx] }]
+                  - if:
+                      condition: { neq: [{ call: [io.write_file, { call: [path.from_string, name] }, { at: [result.contents, idx] }] }, 0] }
+                      then:
+                        - call: [result.problems.push, "cannot write ${name}"]
+                  - set: [idx, { "+": [idx, 1] }]

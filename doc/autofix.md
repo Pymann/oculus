@@ -1,8 +1,8 @@
 # Automatic fixes and formatting (draft, not final)
 
 Which OC rules Oculus can fix by itself, how a fix is built and applied, and how a
-formatter fits in. Part 1 (token fixes, `--fix`, `--fix-dry-run`) is implemented in
-`src/fix/`; the rest is the plan.
+formatter fits in. Token fixes, the OC-0109 brace fix, `--fix` and `--fix-dry-run` are
+implemented in `src/fix/`; the rest is the plan.
 
 ## 1. What "safe" means
 
@@ -48,11 +48,11 @@ where a fix pays off. Classes:
 | OC-0195 explicit_function_address (1,242) | `on_error` -> `&on_error` | a function designator decays to the same pointer; not applied after `::`, `.`, `->` or when `&` is written already |
 | OC-0024 no_digraphs | `<%` -> `{`, `<:` -> `[`, `%:` -> `#` ... | digraphs and their tokens are the same token |
 
-### B: range fixes (next)
+### B: range fixes (OC-0109 implemented, the rest next)
 
 | Rule | Fix | Needs |
 |---|---|---|
-| OC-0109 braced_bodies (9,550) | `if (c) x;` -> `if (c) { x; }` | end of the body statement including its `;`; begin and end in the same file, not in a macro |
+| OC-0109 braced_bodies (9,550), **implemented** | `if (c) x;` -> `if (c) { x; }`; a body on a line of its own gets ` {` after the `)`, `else` or `do` and `}` on a new line | end of the body statement including its `;` (`IrNode.end_line`, `end_column`); begin and end in the same file, not in a macro; no directive inside the body |
 | OC-0254 no_c_style_cast (7,522) | `(T)e` -> `static_cast<T>(e)` / `const_cast` / `reinterpret_cast` | the cast kind Clang chose (a C-style cast that was a static_cast becomes one, and so on; a cast that combines several named casts is left alone); ranges of type and operand |
 | OC-0103 boolean_condition (7,964) | `if (p)` -> `if (p != nullptr)`, `if (n)` -> `if (n != 0)` | the condition's range and type (pointer, integer, floating); parentheses when the condition is not a primary expression |
 | OC-0126 use_return_value (3,010) | `f();` -> `static_cast<void>(f());` (C: `(void)f();`) | the call's range. Mechanical, but it hides a possibly missing error check: offered as class C, opt-in with `--fix-rules 126` |
@@ -88,8 +88,10 @@ scan -> findings -> fold macro uses -> suppressions -> [fix] -> baseline -> repo
 ```
 
 - `src/fix/token_fixes.aiml`: class A, `token_fix(finding, line)` gives the edits.
-- `src/fix/apply_fixes.aiml`: `plan_fixes(findings, rules)` collects the edits of
-  the findings of the chosen rules; `write_fixes` writes the files.
+- `src/fix/range_fixes.aiml`: class B, `range_fix(finding, lines)` from the end
+  position the rule put into the finding (`Finding.end_line`, `end_column`).
+- `src/fix/apply_fixes.aiml`: `Fixer.plan(findings, rules)` collects the edits of
+  the findings of the chosen rules; `Fixer.write` writes the files.
 - A finding is fixed as a whole (all its edits or none). Findings in a user macro
   body (reported at a use) and suppressed findings (`oculus-ignore`) are not fixed.
 - The same edit from several units (a header) is applied once.
@@ -112,19 +114,21 @@ oculus -p build --fix --fix-rules 44,337   only these rules' fixes
 The report of a `--fix` run lists the findings that were not fixed; the exit code
 counts them. The diff applies with `patch -p0` or `git apply --unidiff-zero`.
 
-## 4. Next: end positions in the IR (class B and C)
+## 4. End positions in the IR (class B and C)
 
-`IrNode` has a begin position only. The frontends add, for statements,
-expressions and declarations that a fixing rule needs:
+`IrNode` had a begin position only. The frontends now give `end_line` and
+`end_column` for unbraced bodies (OC-0109); the other range fixes need the same
+for the nodes they report:
 
 - `end`: the position after the last token (`Lexer::getLocForEndOfToken`), and
   for a statement that ends with `;` the position after the `;`;
 - `range_in_file`: begin and end lie in the same file and neither in a macro;
   rules fix only such nodes.
 
-The rule that reports the finding builds its edits (it has the node, the types and
-the cast kind) and puts them into `Finding.edits`; `plan_fixes` takes rule edits
-and token fixes alike. The unit cache keeps the edits with the findings.
+The rule copies the end into the finding (`Finding.end_line`, `end_column`; the
+unit cache keeps it), and `range_fix` builds the edits from it and the file's
+lines. Fixes that need more than the extent (the cast kind of OC-0254, the type of
+an OC-0103 condition) will get further finding fields from their rule.
 
 ## 5. Formatter
 

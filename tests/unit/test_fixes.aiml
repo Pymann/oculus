@@ -43,6 +43,7 @@
     return: i32
     body:
       - decl: [fails, i32, 0]
+      - decl: [fixer, ptr<Fixer>, { new: Fixer }]
       # OC-0044 upper-case suffixes
       - set: [fails, { "+": [fails, { call: [expect_text, "44 long", { call: [fixed_line, 44, "x = 100l;", 5] }, "x = 100L;"] }] }]
       - set: [fails, { "+": [fails, { call: [expect_text, "44 ull", { call: [fixed_line, 44, "x = 7ull + y;", 5] }, "x = 7ULL + y;"] }] }]
@@ -94,7 +95,7 @@
       - call: [found.push, in_macro]
       - call: [found.push, { call: [finding_at, 108, 4, 1] }]
       - decl: [rules, list<i32>, [44, 337]]
-      - decl: [plan, FixResult, { call: [plan_fixes, found, rules] }]
+      - decl: [plan, FixResult, { call: [fixer.plan, found, rules] }]
       - set: [fails, { "+": [fails, { call: [expect_text, "plan counts", "${plan.fixed.len} ${plan.left.len} ${plan.deferred} ${plan.files.len}", "4 3 0 1"] }] }]
       - set: [fails, { "+": [fails, { call: [expect_text, "plan content", { at: [plan.contents, 0] }, "long a = 1L + 2L;\nint *p = nullptr;\nint b = 3;\nlong c = 4l;\n"] }] }]
       - set: [fails, { "+": [fails, { call: [expect_text, "plan diff", plan.diff, "--- ${name}\n+++ ${name}\n@@ -1,1 +1,1 @@\n-long a = 1l + 2l;\n+long a = 1L + 2L;\n@@ -2,1 +2,1 @@\n-int *p = NULL;\n+int *p = nullptr;\n"] }] }]
@@ -104,10 +105,10 @@
       - call: [twice.push, { call: [finding_at, 43, 1, 10] }]
       - call: [io.write_file, { call: [path.from_string, name] }, "long a = 01l;\n"]
       - decl: [both, list<i32>, [43, 44]]
-      - decl: [second, FixResult, { call: [plan_fixes, twice, both] }]
+      - decl: [second, FixResult, { call: [fixer.plan, twice, both] }]
       - set: [fails, { "+": [fails, { call: [expect_text, "conflict", "${second.fixed.len} ${second.deferred}", "1 1"] }] }]
       - set: [fails, { "+": [fails, { call: [expect_text, "conflict content", { at: [second.contents, 0] }, "long a = 01L;\n"] }] }]
-      - call: [write_fixes, second]
+      - call: [fixer.write, second]
       - set: [fails, { "+": [fails, { call: [expect_text, "written", { call: [io.read_file, { call: [path.from_string, name] }] }, "long a = 01L;\n"] }] }]
       # OC-0109 braces: on the line of the if, on a line of its own, after a
       # comment line (inline), after a directive (inline), without an end (none)
@@ -131,8 +132,9 @@
       - call: [braces.push, directive]
       - call: [braces.push, { call: [finding_at, 109, 8, 9] }]
       - decl: [only, list<i32>, [109]]
-      - decl: [braced, FixResult, { call: [plan_fixes, braces, only] }]
+      - decl: [braced, FixResult, { call: [fixer.plan, braces, only] }]
       - set: [fails, { "+": [fails, { call: [expect_text, "braces counts", "${braced.fixed.len} ${braced.left.len} ${braced.deferred}", "4 1 0"] }] }]
       - set: [fails, { "+": [fails, { call: [expect_text, "braces content", { at: [braced.contents, 0] }, "    if (a) { x = 1; }\n    if (b) {\n        y = 2;\n    }\n    else // why\n        { z = 3; }\n    while (c)\n#if X\n        { w(); }\n#endif\n"] }] }]
+      - free: [fixer]
       - if: { condition: { gt: [fails, 0] }, then: [{ return: 1 }] }
       - return: 0

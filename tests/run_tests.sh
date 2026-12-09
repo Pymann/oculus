@@ -272,8 +272,8 @@ for fe in inproc json; do
     expect "fix-rules-filter/$fe" 0 - fix_rules_filter "$fe" "$FXD/token_fixes.cpp"
     expect "fix-rules-unknown/$fe" 2 - sh -c "\"$OCULUS\" --frontend $fe --fix --fix-rules 108 $FXD/token_fixes.cpp 2>/dev/null"
     expect "fix-and-dry-run/$fe" 2 - sh -c "\"$OCULUS\" --frontend $fe --fix --fix-dry-run $FXD/token_fixes.cpp 2>/dev/null"
-    # OC-0109: nested bodies end at the same place, so the outer one is fixed by
-    # the second run.
+    # OC-0109: nested bodies end at the same place, so the first run braces the
+    # outer one and the second run the inner one.
     cp "$FXD/brace_fixes.c" "$FXT/brace_fixes.c"
     expect "fix-braces/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c11 --fix --fix-rules 109 $FXT/brace_fixes.c > /dev/null 2>&1; exit 0"
     expect "fix-braces-result/$fe" 0 - diff "$FXD/brace_fixes.fixed.c" "$FXT/brace_fixes.c"

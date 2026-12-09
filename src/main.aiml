@@ -249,12 +249,13 @@
       - if:
           condition: { "||": [opts.fix, opts.fix_dry_run] }
           then:
-            - decl: [repair, FixResult, { call: [plan_fixes, kept_part, opts.fix_rules] }]
+            - decl: [fixer, ptr<Fixer>, { new: Fixer }]
+            - decl: [repair, FixResult, { call: [fixer.plan, kept_part, opts.fix_rules] }]
             - decl: [verb, string, "fixable"]
             - if:
                 condition: opts.fix
                 then:
-                  - call: [write_fixes, repair]
+                  - call: [fixer.write, repair]
                   - set: [verb, "fixed"]
                   - if:
                       condition: { gt: [repair.problems.len, 0] }
@@ -262,6 +263,7 @@
                         - decl: [fix_why, string, { call: [repair.problems.join, "\noculus: error: "] }]
                         - call: [io.write, io.stderr, "oculus: error: ${fix_why}\n"]
                         - return: 2
+            - free: [fixer]
             - decl: [later, string, ""]
             - if: { condition: { gt: [repair.deferred, 0] }, then: [{ set: [later, "; ${repair.deferred} more after the next run (their edits touch another fix or the text changed)"] }] }
             - call: [io.write, io.stderr, "oculus: note: ${repair.fixed.len} finding(s) ${verb} in ${repair.files.len} file(s) (${{ call: [fix_rule_names, opts.fix_rules] }})${later}\n"]
