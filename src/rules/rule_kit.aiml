@@ -284,7 +284,15 @@
             - if:
                 condition: { "&&": [{ call: [user_node, node] }, { gte: [{ call: [regex.search, pattern, node.shape] }, 0] }] }
                 then:
-                  - call: [out.push, { call: [src_finding, unit, node.pos, rule_id, message] }]
+                  - decl: [hit, Finding, { call: [src_finding, unit, node.pos, rule_id, message] }]
+                  # the frontend's fix for this shape at the node, if any (src/fix)
+                  - decl: [fid, i32, node.pos.expansion.file_uid]
+                  - if:
+                      condition: { "&&": [{ eq: [hit.macro.len, 0] }, { gte: [fid, 0] }, { lt: [fid, info.files.len] }] }
+                      then:
+                        - decl: [file, ref<IrFile>, { at: [info.files, fid] }]
+                        - call: [attach_fix, file.fix_marks, shape, hit]
+                  - call: [out.push, hit]
             - set: [idx, { "+": [idx, 1] }]
 
 # Reports every user declaration whose IrDecl.shape lists `shape`, at its name.

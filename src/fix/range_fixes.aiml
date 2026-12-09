@@ -16,13 +16,24 @@
 - import: "src/report/finding.aiml"
 - import: "src/fix/fix_model.aiml"
 
-# The rules that have a range fix.
+# The rules whose range fix `--fix` applies by default.
 - def:
     name: range_fix_rules
     args: []
     return: list<i32>
     body:
-      - decl: [ids, list<i32>, [103, 109, 254]]
+      - decl: [ids, list<i32>, [103, 109, 254, 260]]
+      - return: ids
+
+# The rules whose range fix only `--fix-rules` applies, by number: OC-0126 hides a
+# possibly missing error check, OC-0352 turns a read of an indeterminate value
+# into a read of zero (doc/autofix.md, class C).
+- def:
+    name: optin_fix_rules
+    args: []
+    return: list<i32>
+    body:
+      - decl: [ids, list<i32>, [126, 352]]
       - return: ids
 
 # An insertion of `text` before (line, column) of the finding's file.

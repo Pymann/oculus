@@ -295,6 +295,20 @@ for fe in inproc json; do
     expect "fix-conditions-c/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c11 --fix --fix-rules 103 $FXT/conditions.c > /dev/null 2>&1; exit 0"
     expect "fix-conditions-c-result/$fe" 0 - diff "$FXD/conditions.fixed.c" "$FXT/conditions.c"
     expect "fix-conditions-c-compile/$fe" 0 - "$("${LLVM_CONFIG:-llvm-config}" --bindir)/clang" -std=c11 -fsyntax-only "$FXT/conditions.c"
+    # OC-0260 by default; OC-0352 and OC-0126 only when named.
+    cp "$FXD/const_locals.cpp" "$FXT/const_locals.cpp"
+    expect "fix-const/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c++17 --fix $FXT/const_locals.cpp > /dev/null 2>&1; exit 0"
+    expect "fix-const-result/$fe" 0 - diff "$FXD/const_locals.fixed.cpp" "$FXT/const_locals.cpp"
+    expect "fix-const-compile/$fe" 0 - "$("${LLVM_CONFIG:-llvm-config}" --bindir)/clang++" -std=c++17 -fsyntax-only "$FXT/const_locals.cpp"
+    cp "$FXD/init_discard.c" "$FXT/init_discard.c"
+    cp "$FXD/init_discard.cpp" "$FXT/init_discard.cpp"
+    expect "fix-optin-not-default/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c11 --fix $FXT/init_discard.c > /dev/null 2>&1; cmp -s $FXD/init_discard.c $FXT/init_discard.c"
+    expect "fix-optin-c/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c11 --fix --fix-rules 126,352 $FXT/init_discard.c > /dev/null 2>&1; exit 0"
+    expect "fix-optin-c-result/$fe" 0 - diff "$FXD/init_discard.fixed.c" "$FXT/init_discard.c"
+    expect "fix-optin-c-compile/$fe" 0 - "$("${LLVM_CONFIG:-llvm-config}" --bindir)/clang" -std=c11 -fsyntax-only "$FXT/init_discard.c"
+    expect "fix-optin-cpp/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c++17 --fix --fix-rules 126,352 $FXT/init_discard.cpp > /dev/null 2>&1; exit 0"
+    expect "fix-optin-cpp-result/$fe" 0 - diff "$FXD/init_discard.fixed.cpp" "$FXT/init_discard.cpp"
+    expect "fix-optin-cpp-compile/$fe" 0 - "$("${LLVM_CONFIG:-llvm-config}" --bindir)/clang++" -std=c++17 -fsyntax-only "$FXT/init_discard.cpp"
     rm -rf "$FXT"
 
     if tests/run_catalog.sh "$OCULUS" $fe; then :; else fails=$((fails + 1)); fi

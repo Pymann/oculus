@@ -24,8 +24,8 @@
       - call: [ids.extend, ranges]
       - return: ids
 
-# "44, 109" -> [44, 109]; "all" or "" -> the default rules.  An id without a fix
-# goes to `problem`.
+# "44, 109" -> [44, 109]; "all" or "" -> the default rules.  An opt-in rule
+# (optin_fix_rules) is taken only by number.  An id without a fix goes to `problem`.
 - def:
     name: parse_fix_rules
     args: [[text, string], [problem, list<string>]]
@@ -33,6 +33,8 @@
     body:
       - decl: [known, list<i32>, { call: [default_fix_rules] }]
       - if: { condition: { "||": [{ eq: [text.len, 0] }, { eq: [{ call: [regex.match, "\\s*all\\s*", text] }, 1] }] }, then: [{ return: known }] }
+      - decl: [optin, list<i32>, { call: [optin_fix_rules] }]
+      - call: [known.extend, optin]
       - decl: [out, list<i32>]
       - decl: [parts, list<string>, { call: [text.split, ","] }]
       - decl: [idx, i32, 0]

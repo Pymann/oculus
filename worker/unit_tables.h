@@ -3474,6 +3474,82 @@ public:
                std::to_string(sm_.getSpellingColumnNumber(after)) + ":" + escaped + ";";
     }
 
+    // OC-0126: an ignored result made explicit: `static_cast<void>(f())` (C:
+    // `(void)f()`).  Opt-in: it hides a missing error check (doc/autofix.md).
+    void note_discard_fix(const CallExpr *call) {
+        std::string text = fix_source(call->getBeginLoc(), call->getEndLoc());
+        if (text.empty()) return;
+        std::string discarded = context_.getLangOpts().CPlusPlus ? "static_cast<void>(" + text + ")" : "(void)" + text;
+        add_fix("unused_result", call->getBeginLoc(), call->getBeginLoc(), call->getEndLoc(), discarded);
+    }
+
+    // OC-0352: the initializer a local without one gets: `= 0` (0U unsigned, 0.0
+    // floating, '\0' char, false C++ bool, nullptr or NULL pointers), `{}` for C++
+    // arrays and classes and `= {0}` for C arrays and structures.  Nothing for
+    // enums, C _Bool, atomics and variably modified types.  Opt-in: it turns a
+    // read of an indeterminate value into a read of zero.
+    void note_init_fix(const VarDecl *var) {
+        QualType type = var->getType();
+        const LangOptions &lang = context_.getLangOpts();
+        if (type.isNull() || type->isVariablyModifiedType() || type->isAtomicType() || type.isVolatileQualified() || type->isEnumeralType()) return;
+        std::string tail;
+        QualType plain = type.getCanonicalType();
+        if (plain->isPointerType() || plain->isMemberPointerType() || plain->isBlockPointerType()) {
+            if (lang.CPlusPlus11) tail = " = nullptr";
+            else if (context_.Idents.get("NULL").hasMacroDefinition()) tail = " = NULL";
+            else tail = " = 0";
+        } else if (plain->isBooleanType()) {
+            if (!lang.CPlusPlus) return;
+            tail = " = false";
+        } else if (plain->isSpecificBuiltinType(BuiltinType::Char_S) || plain->isSpecificBuiltinType(BuiltinType::Char_U)) {
+            tail = " = '\\0'";
+        } else if (plain->isRealFloatingType()) {
+            if (plain->isSpecificBuiltinType(BuiltinType::Float)) tail = " = 0.0F";
+            else if (plain->isSpecificBuiltinType(BuiltinType::LongDouble)) tail = " = 0.0L";
+            else if (plain->isSpecificBuiltinType(BuiltinType::Double)) tail = " = 0.0";
+            else return;
+        } else if (plain->isIntegerType()) {
+            tail = plain->isUnsignedIntegerType() ? " = 0U" : " = 0";
+        } else if (plain->isArrayType() || plain->isRecordType()) {
+            if (const auto *record = plain->getAsCXXRecordDecl()) {
+                if (record->hasUserProvidedDefaultConstructor()) return;
+            }
+            if (plain->isUnionType() && !lang.CPlusPlus) return;
+            tail = lang.CPlusPlus ? "{}" : " = {0}";
+        } else {
+            return;
+        }
+        SourceLocation last = var->getSourceRange().getEnd();
+        std::string text = fix_source(last, last);
+        if (text.empty()) return;
+        add_fix("uninitialised_local", var->getLocation(), last, last, text + tail);
+    }
+
+    // OC-0260: `const` for a local that declares one variable: before the type
+    // (`const int n`, `const auto x`, `const Alias p`), or before the name when the
+    // declarator makes a pointer (`int *const p`, `int (*const fn)(int)`), where a
+    // leading const would qualify what it points to.
+    void note_const_fix(const VarDecl *var) {
+        if (var->getTypeSourceInfo() == nullptr) return;
+        TypeLoc spelled = var->getTypeSourceInfo()->getTypeLoc();
+        while (true) {
+            if (auto qualified = spelled.getAs<QualifiedTypeLoc>()) spelled = qualified.getUnqualifiedLoc();
+            else if (auto attributed = spelled.getAs<AttributedTypeLoc>()) spelled = attributed.getModifiedLoc();
+            else break;
+        }
+        bool declarator = !spelled.getAs<PointerTypeLoc>().isNull() || !spelled.getAs<MemberPointerTypeLoc>().isNull() ||
+                          !spelled.getAs<ParenTypeLoc>().isNull() || !spelled.getAs<BlockPointerTypeLoc>().isNull();
+        SourceLocation name = var->getLocation();
+        if (declarator) {
+            add_fix("could_be_const", name, name, name, "const " + var->getName().str());
+            return;
+        }
+        SourceLocation start = var->getTypeSpecStartLoc();
+        std::string first = fix_source(start, start);
+        if (first.empty()) return;
+        add_fix("could_be_const", name, start, start, "const " + first);
+    }
+
     // Whether `expr` can be the left operand of != without parentheses: a
     // primary, postfix or unary expression or a cast.
     static bool tight_operand(const Expr *expr) {
@@ -7544,7 +7620,10 @@ public:
             bool plain = var->hasLocalStorage() && !isa<ParmVarDecl>(var) && !var->isExceptionVariable() && var->getInit() == nullptr &&
                          !var->getType()->isDependentType() && !var->getDeclContext()->isDependentContext() && !isa<DecompositionDecl>(var) &&
                          !var->getLocation().isMacroID();
-            if (plain) add_ast_mark("uninitialised_local", var->getLocation());
+            if (plain) {
+                add_ast_mark("uninitialised_local", var->getLocation());
+                note_init_fix(var);
+            }
         }
         if (!lang.CPlusPlus) return;
         const NamedDecl *primary = nullptr;
@@ -14682,6 +14761,7 @@ public:
             std::map<const ParmVarDecl *, std::vector<const DeclRefExpr *>> uses;
             std::vector<const Stmt *> work = {body};
             std::vector<const VarDecl *> locals;
+            std::set<const VarDecl *> alone;
             while (!work.empty()) {
                 const Stmt *node = work.back();
                 work.pop_back();
@@ -14692,6 +14772,9 @@ public:
                 if (const auto *group = dyn_cast<DeclStmt>(node)) {
                     for (const Decl *one : group->decls()) {
                         if (const auto *var = dyn_cast<VarDecl>(one)) locals.push_back(var);
+                    }
+                    if (group->isSingleDecl()) {
+                        if (const auto *var = dyn_cast<VarDecl>(group->getSingleDecl())) alone.insert(var);
                     }
                 }
                 if (isa<LambdaExpr>(node)) continue;
@@ -14726,6 +14809,7 @@ public:
                 if (!candidate) continue;
                 if (!mutated_in_function(var) && skipped_body_names(fn).count(var->getName().str()) == 0) {
                     add_ast_mark("could_be_const", var->getLocation());
+                    if (alone.count(var) > 0) note_const_fix(var);
                 }
             }
         }
@@ -16210,7 +16294,10 @@ public:
         if (const auto *call = dyn_cast<CallExpr>(stmt)) {
             note_move(call);
             note_array_decay(call);
-            if (unused_result(call)) add_shape(rec, "unused_result");
+            if (unused_result(call)) {
+                add_shape(rec, "unused_result");
+                note_discard_fix(call);
+            }
         }
         if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) note_precedence(binary);
         if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {

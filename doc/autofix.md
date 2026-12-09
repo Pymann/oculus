@@ -55,7 +55,7 @@ where a fix pays off. Classes:
 | OC-0109 braced_bodies (9,550), **implemented** | `if (c) x;` -> `if (c) { x; }`; a body on a line of its own gets ` {` after the `)`, `else` or `do` and `}` on a new line | end of the body statement including its `;` (`IrNode.end_line`, `end_column`); begin and end in the same file, not in a macro; no directive inside the body |
 | OC-0254 no_c_style_cast (7,522), **implemented** | `(T)e`, `T(e)` -> `static_cast<T>(e)` / `const_cast` / `reinterpret_cast` | the frontend picks the cast from Clang's cast kind: a bit cast between object pointers or between pointer and integer becomes `reinterpret_cast`, a cast that only drops qualifiers `const_cast`, the rest `static_cast`. A cast that would need two named casts (drops qualifiers and converts) is left alone, and so is a cast inside a macro |
 | OC-0103 boolean_condition (7,964), **implemented** | `if (p)` -> `if (p != nullptr)` (C: `NULL` when it is defined), `if (n)` -> `if (n != 0)` (`0U` for unsigned, `'\0'` for char), `!x` -> `x == 0` | the condition's type; parentheses when the operand is not a primary expression, and around `x == 0` unless it stands alone in a condition. Floating, enum and bool conditions and condition variables are left alone |
-| OC-0126 use_return_value (3,010) | `f();` -> `static_cast<void>(f());` (C: `(void)f();`) | the call's range. Mechanical, but it hides a possibly missing error check: offered as class C, opt-in with `--fix-rules 126` |
+| OC-0126 use_return_value (3,010), **implemented, opt-in** | `f();` -> `static_cast<void>(f());` (C: `(void)f();`) | the call's range. Mechanical, but it hides a possibly missing error check: only with `--fix-rules 126` |
 | OC-0282 marked_override | `void run();` -> `void run() override;` | the end of the declarator before `;`, `= 0` or the body |
 | OC-0258 null_statement_alone | `a = 1;;` -> `a = 1;` | only after `;` or `}`; after `)` the `;` may be a loop's body |
 | OC-0114 switch_has_default, OC-0110 final_else | add `default: break;`, `else { }` | safe but adds code someone has to read; opt-in |
@@ -64,9 +64,9 @@ where a fix pays off. Classes:
 
 | Rule | Fix | Condition |
 |---|---|---|
-| OC-0260 const_if_unmodified (8,953) | `int n = f();` -> `const int n = f();` | the function has no skipped `#if` code that writes the name (already checked by the rule) and the declaration declares one variable |
+| OC-0260 const_if_unmodified (8,953), **implemented** | `int n = f();` -> `const int n = f();`, `int *p = q;` -> `int *const p = q;` | the function has no skipped `#if` code that writes the name (already checked by the rule) and the declaration declares one variable. `const` goes before the type, or before the name when the declarator makes a pointer (a leading `const` would qualify what it points to) |
 | OC-0058 pointer_to_const_if_possible | `char *s` -> `const char *s` | as OC-0260; for parameters also every declaration of the function in the project (phase 2) |
-| OC-0352 initialize_all_variables (2,631) | `int n;` -> `int n = 0;` / `T t{};` | only scalars and aggregates; it changes a read of an indeterminate value into a read of 0, which is the intended behaviour but not "the same program": opt-in |
+| OC-0352 initialize_all_variables (2,631), **implemented, opt-in** | `int n;` -> `int n = 0;` (`0U`, `0.0F`, `'\0'`, `false`, `nullptr` or `NULL` by type), arrays and structures `T t{};` (C: `= {0}`) | not for enums, C `_Bool`, C unions, atomics and variably modified types. It changes a read of an indeterminate value into a read of 0, which is the intended behaviour but not "the same program": only with `--fix-rules 352` |
 | OC-0346 single_declarator (562) | `int a, *b;` -> `int a; int *b;` | the declaration specifiers can be repeated (no tag definition, no attribute on the group) |
 | OC-0053 static_on_internal_decls | add `static` to the redeclaration | the declaration's begin |
 | OC-0262 global_namespace_contents (2,497) | wrap file-local entities into an unnamed namespace | only `static` functions and objects of a source file |

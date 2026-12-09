@@ -81,6 +81,14 @@
       - set: [fails, { "+": [fails, { call: [expect_text, "parse rules", "${picked.len} ${said.len}", "2 0"] }] }]
       - decl: [bad, list<i32>, { call: [parse_fix_rules, "44,108", said] }]
       - set: [fails, { "+": [fails, { call: [expect_text, "parse unknown", "${bad.len} ${said.len}", "1 1"] }] }]
+      # opt-in rules only by number, not with "all"
+      - decl: [quiet, list<string>]
+      - decl: [optin, list<i32>, { call: [parse_fix_rules, "126,OC-0352", quiet] }]
+      - decl: [every, list<i32>, { call: [parse_fix_rules, "all", quiet] }]
+      - decl: [flags, string, "${optin.len} ${quiet.len}"]
+      - if: { condition: { call: [every.contains, 126] }, then: [{ set: [flags, "${flags} 126"] }] }
+      - if: { condition: { call: [every.contains, 260] }, then: [{ set: [flags, "${flags} 260"] }] }
+      - set: [fails, { "+": [fails, { call: [expect_text, "parse opt-in", flags, "2 0 260"] }] }]
       # the plan on a file: two fixes on one line, a duplicate finding, a conflict,
       # a finding with a changed text, a macro finding, a rule not chosen
       - decl: [name, string, "/tmp/oculus_test_fixes.cpp"]
