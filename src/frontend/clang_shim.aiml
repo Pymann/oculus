@@ -217,6 +217,8 @@
       - macro_body
       - side_effect
       - errno_write
+      - end_line
+      - end_column
 
 - enum:
     name: ClangMacroText

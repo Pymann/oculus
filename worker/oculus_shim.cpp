@@ -371,6 +371,8 @@ OC_EXPORT int32_t oc_node_num(void *unit, int32_t index, int32_t field) {
     case ClangNodeNum_macro_body: return flag(node->macro_body);
     case ClangNodeNum_side_effect: return flag(node->side_effect);
     case ClangNodeNum_errno_write: return flag(node->errno_write);
+    case ClangNodeNum_end_line: return node->end_line;
+    case ClangNodeNum_end_column: return node->end_column;
     default: return -1;
     }
 }

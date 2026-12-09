@@ -247,6 +247,8 @@ void write_document(llvm::raw_ostream &stream, const UnitResult &unit) {
                     put_text(out, "spelling", node.spelling);
                     put_text(out, "role", node.role);
                     put_text(out, "before", node.before);
+                    put_num(out, "end_line", node.end_line, 0);
+                    put_num(out, "end_column", node.end_column, 0);
                     put_bool(out, "macro_body", node.macro_body, false);
                     put_bool(out, "side_effect", node.side_effect, false);
                     put_bool(out, "errno_write", node.errno_write, false);

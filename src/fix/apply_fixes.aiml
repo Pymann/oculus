@@ -11,6 +11,7 @@
 - import: "src/report/finding.aiml"
 - import: "src/fix/fix_model.aiml"
 - import: "src/fix/token_fixes.aiml"
+- import: "src/fix/range_fixes.aiml"
 
 # The rules whose fixes `--fix` applies when `--fix-rules` does not name others.
 - def:
@@ -18,7 +19,10 @@
     args: []
     return: list<i32>
     body:
-      - return: { call: [token_fix_rules] }
+      - decl: [ids, list<i32>, { call: [token_fix_rules] }]
+      - decl: [ranges, list<i32>, { call: [range_fix_rules] }]
+      - call: [ids.extend, ranges]
+      - return: ids
 
 # "44, 109" -> [44, 109]; "all" or "" -> the default rules.  An id without a fix
 # goes to `problem`.
@@ -167,8 +171,9 @@
     args: [[plan, ref<FileEdits>]]
     return: list<i32>
     body:
+      - decl: [starts, list<i32>, plan.starts]
       - decl: [sorted, list<i32>]
-      - call: [sorted.extend, plan.starts]
+      - call: [sorted.extend, starts]
       - call: [sorted.sort]
       - decl: [order, list<i32>]
       - decl: [idx, i32, 0]
@@ -304,6 +309,7 @@
                       condition: { "&&": [{ gte: [hit.line, 1] }, { lte: [hit.line, plan.rows.len] }] }
                       then:
                         - set: [edits, { call: [token_fix, hit, { at: [plan.rows, { "-": [hit.line, 1] }] }] }]
+                        - if: { condition: { eq: [edits.len, 0] }, then: [{ set: [edits, { call: [range_fix, hit, plan.rows] }] }] }
                   - if: { condition: { gt: [edits.len, 0] }, then: [{ set: [taken, { call: [take_edits, plan, edits] }] }] }
             - if: { condition: { eq: [taken, 1] }, then: [{ call: [result.fixed.push, hit] }], else: [{ call: [result.left.push, hit] }] }
             - if: { condition: { eq: [taken, 0] }, then: [{ set: [result.deferred, { "+": [result.deferred, 1] }] }] }

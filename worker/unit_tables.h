@@ -317,6 +317,11 @@ struct NodeRec {
     std::string spelling;           // literals: the characters as written (spelling file)
     std::string role;               // then | else | body: the sub-statement of its parent
     std::string before;             // NullStmt: the character before it on its line, "" if none
+    // the end of an unbraced body (role then, else, body; not a compound
+    // statement) for automatic fixes: the position after its last token and its
+    // `;`; 0 when begin and end are not both written in one file outside macros
+    int end_line = 0;
+    int end_column = 0;
     // its key token (the keyword, a binary operator, the ? of ?:) is written in a
     // macro body, not in the source or a macro argument
     bool macro_body = false;
@@ -15958,6 +15963,29 @@ public:
         return text;
     }
 
+    // The end of a statement for automatic fixes (src/fix): the position after its
+    // last token and, when a `;` ends it, after the `;`.  Left 0 unless begin and
+    // end are written in one file and in no macro.
+    void note_fix_end(const Stmt *stmt, NodeRec &rec) {
+        SourceLocation begin = stmt->getBeginLoc();
+        SourceLocation end = stmt->getEndLoc();
+        if (begin.isInvalid() || end.isInvalid() || begin.isMacroID() || end.isMacroID()) return;
+        if (sm_.getFileID(begin) != sm_.getFileID(end)) return;
+        const LangOptions &lang = context_.getLangOpts();
+        SourceLocation after = Lexer::getLocForEndOfToken(end, 0, sm_, lang);
+        if (after.isInvalid()) return;
+        bool invalid = false;
+        const char *last = sm_.getCharacterData(end, &invalid);
+        if (invalid) return;
+        if (!isa<NullStmt>(stmt) && *last != ';') {
+            SourceLocation semi = Lexer::findLocationAfterToken(end, tok::semi, sm_, lang, false);
+            if (semi.isValid()) after = semi;
+        }
+        if (after.isMacroID() || sm_.getFileID(after) != sm_.getFileID(begin)) return;
+        rec.end_line = static_cast<int>(sm_.getSpellingLineNumber(after));
+        rec.end_column = static_cast<int>(sm_.getSpellingColumnNumber(after));
+    }
+
     // Interns one statement or expression (NodeCollector).
     int node_of(const Stmt *stmt, int parent_uid, int function_uid) {
         NodeRec rec;
@@ -15977,6 +16005,7 @@ public:
             rec.spelling = literal_spelling(stmt);
         }
         if (isa<NullStmt>(stmt)) rec.before = char_before(stmt->getBeginLoc());
+        if (!rec.role.empty() && !isa<CompoundStmt>(stmt)) note_fix_end(stmt, rec);
         rec.errno_write = errno_write(stmt);
         if (const auto *list = dyn_cast<InitListExpr>(stmt)) note_init_list(list, rec);
         if (const auto *call = dyn_cast<CallExpr>(stmt)) {

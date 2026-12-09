@@ -1,0 +1,103 @@
+# Range fixes (doc/autofix.md, class B): rules whose fix needs where the reported
+# code ends.  The frontend gives the end (IrNode.end_line, end_column) only when
+# begin and end are written in one file outside macros; the rule copies it into
+# the finding.
+#
+#   OC-0109 braced bodies   if (c) x;        ->  if (c) { x; }
+#                           if (c)               if (c) {
+#                               x;                   x;
+#                                                }
+#
+# A body whose lines hold a preprocessor directive is left alone: braces around
+# the branch Clang saw would not enclose the others.
+
+- import: "src/report/finding.aiml"
+- import: "src/fix/fix_model.aiml"
+
+# The rules that have a range fix.
+- def:
+    name: range_fix_rules
+    args: []
+    return: list<i32>
+    body:
+      - decl: [ids, list<i32>, [109]]
+      - return: ids
+
+# An insertion of `text` before (line, column) of the finding's file.
+- def:
+    name: insert_edit
+    args: [[hit, Finding], [line, i32], [column, i32], [text, string]]
+    return: FixEdit
+    body:
+      - decl: [edit, FixEdit]
+      - set: [edit.file_name, hit.file_name]
+      - set: [edit.line, line]
+      - set: [edit.column, column]
+      - set: [edit.end_line, line]
+      - set: [edit.end_column, column]
+      - set: [edit.new_text, text]
+      - return: edit
+
+# Whether one of the lines `first`..`last` (from 1) is a preprocessor directive.
+- def:
+    name: has_directive
+    args: [[rows, list<string>], [first, i32], [last, i32]]
+    return: bool
+    body:
+      - decl: [line, i32, first]
+      - while:
+          condition: { lte: [line, last] }
+          body:
+            - if: { condition: { eq: [{ call: [regex.search, "^\\s*#", { at: [rows, { "-": [line, 1] }] }] }, 0] }, then: [{ return: true }] }
+            - set: [line, { "+": [line, 1] }]
+      - return: false
+
+# OC-0109: braces around the body that starts at the finding and ends at its end.
+# A body on the line of its `if`, `else` or loop gets `{ ` and ` }` on its own
+# lines; a body on a line of its own gets ` {` at the end of the line before
+# (when that line ends with `)`, `else` or `do` and holds no comment) and `}` on
+# a new line, indented like that line.
+- def:
+    name: brace_fix
+    args: [[hit, Finding], [rows, list<string>]]
+    return: list<FixEdit>
+    body:
+      - decl: [out, list<FixEdit>]
+      - if: { condition: { "||": [{ lt: [hit.end_line, hit.line] }, { lt: [hit.line, 1] }, { gt: [hit.end_line, rows.len] }] }, then: [{ return: out }] }
+      - if: { condition: { "&&": [{ eq: [hit.end_line, hit.line] }, { lte: [hit.end_column, hit.column] }] }, then: [{ return: out }] }
+      - decl: [last_row, string, { at: [rows, { "-": [hit.end_line, 1] }] }]
+      - if: { condition: { gt: [hit.end_column, { "+": [last_row.len, 1] }] }, then: [{ return: out }] }
+      - if: { condition: { call: [has_directive, rows, hit.line, hit.end_line] }, then: [{ return: out }] }
+      - decl: [row, string, { at: [rows, { "-": [hit.line, 1] }] }]
+      - decl: [lead, string, { call: [row.substr, 0, { "-": [hit.column, 1] }] }]
+      - decl: [own_line, bool, { eq: [{ call: [regex.match, "\\s*", lead] }, 1] }]
+      - if:
+          condition: { "&&": [own_line, { gt: [hit.line, 1] }] }
+          then:
+            - decl: [above, string, { call: [regex.replace, "\\s+$", { at: [rows, { "-": [hit.line, 2] }] }, ""] }]
+            - decl: [opener, bool, { gte: [{ call: [regex.search, "(?:\\)|\\belse|\\bdo)$", above] }, 0] }]
+            - if: { condition: { "||": [{ gte: [{ call: [above.index_of, "//"] }, 0] }, { gte: [{ call: [above.index_of, "/*"] }, 0] }, { gte: [{ call: [above.index_of, "*/"] }, 0] }, { eq: [{ call: [regex.search, "^\\s*#", above] }, 0] }] }, then: [{ set: [opener, false] }] }
+            - if:
+                condition: opener
+                then:
+                  - decl: [indent, list<string>, { call: [regex.find, "^\\s*", above] }]
+                  - call: [out.push, { call: [insert_edit, hit, { "-": [hit.line, 1] }, { "+": [above.len, 1] }, " {"] }]
+                  - decl: [margin, string, { at: [indent, 0] }]
+                  - decl: [pieces, list<string>, ["\n", margin, "}"]]
+                  - call: [out.push, { call: [insert_edit, hit, hit.end_line, hit.end_column, { call: [pieces.join, ""] }] }]
+                  - return: out
+      - call: [out.push, { call: [insert_edit, hit, hit.line, hit.column, "{ "] }]
+      - call: [out.push, { call: [insert_edit, hit, hit.end_line, hit.end_column, " }"] }]
+      - return: out
+
+# The edits that fix `hit` from the lines of its file; [] when the rule has no
+# range fix or the finding has no end.
+- def:
+    name: range_fix
+    args: [[hit, Finding], [rows, list<string>]]
+    return: list<FixEdit>
+    body:
+      - decl: [none, list<FixEdit>]
+      - if: { condition: { eq: [hit.end_line, 0] }, then: [{ return: none }] }
+      - if: { condition: { eq: [hit.rule_id, 109] }, then: [{ return: { call: [brace_fix, hit, rows] } }] }
+      - return: none

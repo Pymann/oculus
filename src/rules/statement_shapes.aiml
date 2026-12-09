@@ -60,7 +60,11 @@
                   - if:
                       condition: { "&&": [{ call: [user_node, rec] }, { call: [unbraced_body, rec] }] }
                       then:
-                        - call: [push_spelled, unit, rec.pos, 109, "this body is a single statement without braces; put it in { }", out]
+                        - decl: [hit, Finding, { call: [pos_finding, unit, { call: [written_pos, rec.pos] }, 109, "this body is a single statement without braces; put it in { }"] }]
+                        # where the body ends, for the brace fix (src/fix/range_fixes.aiml)
+                        - set: [hit.end_line, rec.end_line]
+                        - set: [hit.end_column, rec.end_column]
+                        - call: [out.push, hit]
                   - set: [idx, { "+": [idx, 1] }]
 
 - class:

@@ -253,6 +253,8 @@
       - set: [rec.macro_body, { eq: [{ call: [oc_node_num, unit, index, ClangNodeNum.macro_body] }, 1] }]
       - set: [rec.side_effect, { eq: [{ call: [oc_node_num, unit, index, ClangNodeNum.side_effect] }, 1] }]
       - set: [rec.errno_write, { eq: [{ call: [oc_node_num, unit, index, ClangNodeNum.errno_write] }, 1] }]
+      - set: [rec.end_line, { call: [oc_node_num, unit, index, ClangNodeNum.end_line] }]
+      - set: [rec.end_column, { call: [oc_node_num, unit, index, ClangNodeNum.end_column] }]
       - return: rec
 
 - def:

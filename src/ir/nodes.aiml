@@ -47,6 +47,11 @@
       - [role, string, ""]
       # NullStmt: the character before it on its line ("" if it starts the line)
       - [before, string, ""]
+      # unbraced bodies (role then, else, body): where the statement ends, after
+      # its last token and its `;`, in the file of `pos.spelling`; 0 when begin or
+      # end is in a macro (for automatic fixes, src/fix)
+      - [end_line, i32, 0]
+      - [end_column, i32, 0]
       # the key token (keyword, binary operator, the ? of ?:) is written in a macro
       # body, not in the file or in a macro argument
       - [macro_body, bool, false]

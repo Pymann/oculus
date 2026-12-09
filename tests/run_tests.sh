@@ -272,6 +272,14 @@ for fe in inproc json; do
     expect "fix-rules-filter/$fe" 0 - fix_rules_filter "$fe" "$FXD/token_fixes.cpp"
     expect "fix-rules-unknown/$fe" 2 - sh -c "\"$OCULUS\" --frontend $fe --fix --fix-rules 108 $FXD/token_fixes.cpp 2>/dev/null"
     expect "fix-and-dry-run/$fe" 2 - sh -c "\"$OCULUS\" --frontend $fe --fix --fix-dry-run $FXD/token_fixes.cpp 2>/dev/null"
+    # OC-0109: nested bodies end at the same place, so the outer one is fixed by
+    # the second run.
+    cp "$FXD/brace_fixes.c" "$FXT/brace_fixes.c"
+    expect "fix-braces/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c11 --fix --fix-rules 109 $FXT/brace_fixes.c > /dev/null 2>&1; exit 0"
+    expect "fix-braces-result/$fe" 0 - diff "$FXD/brace_fixes.fixed.c" "$FXT/brace_fixes.c"
+    expect "fix-braces-again/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c11 --fix --fix-rules 109 $FXT/brace_fixes.c > /dev/null 2>&1; exit 0"
+    expect "fix-braces-second/$fe" 0 - diff "$FXD/brace_fixes.second.c" "$FXT/brace_fixes.c"
+    expect "fix-braces-none-left/$fe" 1 - sh -c "\"$OCULUS\" --frontend $fe --std c11 --single-rule 109 $FXT/brace_fixes.c 2>/dev/null | grep -q OC-0109"
     rm -rf "$FXT"
 
     if tests/run_catalog.sh "$OCULUS" $fe; then :; else fails=$((fails + 1)); fi
