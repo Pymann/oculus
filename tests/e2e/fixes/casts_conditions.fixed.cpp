@@ -15,7 +15,8 @@ int convert(const char *text, double ratio, void *raw, Base *base, long wide)
     (void)ratio;
     int again = static_cast<int>(ratio * 2.0);
     const char *view = static_cast<const char *>(bytes);
-    return whole + low + mutable_text[0] + static_cast<int>(address) + (derived != nullptr) + ints[0] + again + view[0];
+    void *opaque = (void *)text;  // drops const and converts: left alone
+    return whole + low + mutable_text[0] + static_cast<int>(address) + (derived != nullptr) + ints[0] + again + view[0] + (opaque != nullptr);
 }
 int conditions(int *ptr, unsigned count, char letter, int number)
 {

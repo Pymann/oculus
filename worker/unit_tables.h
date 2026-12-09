@@ -3660,7 +3660,15 @@ public:
             break;
         case CK_NoOp:
             if ((from->isPointerType() && to->isPointerType()) || to->isReferenceType()) {
-                if (drops_qualifiers(from, to)) name = "const_cast";
+                if (drops_qualifiers(from, to)) {
+                    // const_cast only when the pointee stays the same type apart
+                    // from qualifiers: (void *)text with `const char *text` drops
+                    // const and converts, which needs two named casts.
+                    QualType source = from->isPointerType() ? from->getPointeeType() : from;
+                    QualType target = to->getPointeeType();
+                    if (!context_.hasSameUnqualifiedType(source, target)) return;
+                    name = "const_cast";
+                }
             }
             break;
         default:
