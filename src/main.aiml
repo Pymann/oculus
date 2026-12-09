@@ -19,13 +19,14 @@
 - import: "src/report/trend_render.aiml"
 - import: "src/report/compliance.aiml"
 - import: "src/fix/apply_fixes.aiml"
+- import: "src/format/format_command.aiml"
 
 - def:
     name: usage_text
     args: []
     return: string
     body:
-      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv|sarif|html]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\n              [-k|--keep-going]   (project rules also when units had compile errors)\n              [--no-macro-uses]   (a violation in a macro body once at the macro, not at each use)\n              [--count-macro-uses]   (the finding at the macro says how often the macro is used)\n              [--custom-rules|--no-custom-rules]   (switch the custom rules of oculus.json, such as its naming rules, on or off)\n              [--loc]   (lines per file and language, function sizes and their statistics, no findings)\n              [-o|--output FILE]   (the report to FILE instead of stdout)\n              [--baseline FILE|REVISION]   (report only new findings: text and csv list them, json, sarif and html mark new, unchanged and fixed)\n              [--save-baseline FILE]   (also write the JSON report with fingerprints, a baseline for later runs)\n              [--store DIR [--store-branch NAME] [--tag NAME] [--no-record]]   (keep the run as a commit of the bare git repository DIR; compared with its tag baseline, else the run before)\n              [--source-root DIR]   (fingerprint paths relative to DIR, default .)\n              [--cache DIR]   (incremental: a unit whose command, files and settings are unchanged is taken from DIR)\n              [--compliance FILE]   (per rule of the guideline in FILE: compliant, with deviations, violated or not checked; html and json)\n              [--fix | --fix-dry-run] [--fix-rules ID,...]   (apply the automatic fixes to the files, or print them as a diff; doc/autofix.md)\n       oculus split-db -p BUILD_DIR -o OUT_DIR   (one compilation database per program of a CMake/Ninja build)\n       oculus trend [--store DIR] [--store-branch NAME] [--last N] [--format text|json|csv|html] [-o FILE]   (findings and metrics over the runs of a store)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings (with a baseline: new findings), 2 error\n"
+      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv|sarif|html]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\n              [-k|--keep-going]   (project rules also when units had compile errors)\n              [--no-macro-uses]   (a violation in a macro body once at the macro, not at each use)\n              [--count-macro-uses]   (the finding at the macro says how often the macro is used)\n              [--custom-rules|--no-custom-rules]   (switch the custom rules of oculus.json, such as its naming rules, on or off)\n              [--loc]   (lines per file and language, function sizes and their statistics, no findings)\n              [-o|--output FILE]   (the report to FILE instead of stdout)\n              [--baseline FILE|REVISION]   (report only new findings: text and csv list them, json, sarif and html mark new, unchanged and fixed)\n              [--save-baseline FILE]   (also write the JSON report with fingerprints, a baseline for later runs)\n              [--store DIR [--store-branch NAME] [--tag NAME] [--no-record]]   (keep the run as a commit of the bare git repository DIR; compared with its tag baseline, else the run before)\n              [--source-root DIR]   (fingerprint paths relative to DIR, default .)\n              [--cache DIR]   (incremental: a unit whose command, files and settings are unchanged is taken from DIR)\n              [--compliance FILE]   (per rule of the guideline in FILE: compliant, with deviations, violated or not checked; html and json)\n              [--fix | --fix-dry-run] [--fix-rules ID,...]   (apply the automatic fixes to the files, or print them as a diff; doc/autofix.md)\n       oculus split-db -p BUILD_DIR -o OUT_DIR   (one compilation database per program of a CMake/Ninja build)\n       oculus format [-i | --check] [--config FILE] FILES...   (lay out C and C++ files: indentation, spaces, empty lines; style in the formatter section of oculus.json)\n       oculus trend [--store DIR] [--store-branch NAME] [--last N] [--format text|json|csv|html] [-o FILE]   (findings and metrics over the runs of a store)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings (with a baseline: new findings), 2 error\n"
 
 # The translation units of this scan: the compilation database, else the paths.
 - def:
@@ -115,6 +116,38 @@
       - if: { condition: { eq: [{ call: [emit_report, text, cli.output] }, false] }, then: [{ return: 2 }] }
       - return: 0
 
+# `oculus format [-i] [--check] [--config FILE] FILES...`
+# (src/format/format_command.aiml); the style is the `formatter` section of oculus.json.
+- def:
+    name: format_command
+    args: [[cli, CliArgs]]
+    return: i32
+    body:
+      - decl: [problem, list<string>]
+      - decl: [loader, ptr<ConfigIO>, { new: ConfigIO }]
+      - decl: [project, ProjectConfig, { call: [loader.load_project, cli, problem] }]
+      - free: [loader]
+      - decl: [files, list<string>, cli.positional]
+      - call: [files.remove, 0]
+      - if: { condition: { eq: [files.len, 0] }, then: [{ call: [problem.push, "usage: oculus format [-i] [--check] [--config FILE] FILES..."] }] }
+      - if: { condition: { "&&": [cli.in_place, cli.check] }, then: [{ call: [problem.push, "format: -i and --check exclude each other"] }] }
+      - if:
+          condition: { gt: [problem.len, 0] }
+          then:
+            - decl: [why, string, { call: [problem.join, "\noculus: "] }]
+            - call: [io.write, io.stderr, "oculus: ${why}\n"]
+            - return: 2
+      - decl: [layout, ptr<Formatter>, { new: Formatter }]
+      - set: [layout.style, project.formatter]
+      - decl: [code, i32, { call: [layout.run, files, cli.in_place, cli.check] }]
+      - if:
+          condition: { gt: [layout.problems.len, 0] }
+          then:
+            - decl: [failed, string, { call: [layout.problems.join, "\noculus: "] }]
+            - call: [io.write, io.stderr, "oculus: ${failed}\n"]
+      - free: [layout]
+      - return: code
+
 - def:
     name: main
     args: []
@@ -152,6 +185,10 @@
                   - if: { condition: { eq: [split_code, 0] }, then: [{ call: [io.write, io.stdout, "${text}\n"] }], else: [{ call: [io.write, io.stderr, "oculus: ${text}\n"] }] }
                   - set: [sid, { "+": [sid, 1] }]
             - return: split_code
+      # `oculus format` (src/format/format_command.aiml)
+      - if:
+          condition: { "&&": [{ gt: [cli.positional.len, 0] }, { eq: [{ call: [regex.search, "^format$", { at: [cli.positional, 0] }] }, 0] }] }
+          then: [{ return: { call: [format_command, cli] } }]
       # `oculus trend` (src/report/trend.aiml)
       - if:
           condition: { "&&": [{ gt: [cli.positional.len, 0] }, { eq: [{ call: [regex.search, "^trend$", { at: [cli.positional, 0] }] }, 0] }] }

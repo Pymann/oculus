@@ -1,0 +1,420 @@
+# The layout of `oculus format` (doc/autofix.md section 5): the white space
+# between the tokens of src/format/format_lexer.aiml.  Line breaks stay where they
+# are (empty lines are limited to max_blank_lines); each line gets the indentation
+# of its nesting, and the spaces between tokens on a line follow a few fixed rules.
+# Token texts are never changed.
+#
+# Indentation: one level per open brace (two for a switch with
+# indent_case_labels, none for a namespace without indent_namespaces); the body
+# of an if, else, loop or do without braces one level deeper; inside parentheses
+# and for a statement continued after an operator one more level; case, default
+# and access specifiers one level less.  Directives start in column 1.
+# Not yet: breaking long lines, braces in #if branches that differ in nesting.
+
+- import: "src/format/format_lexer.aiml"
+- import: "src/format/format_style.aiml"
+
+- class:
+    name: FormatLayout
+    members:
+      - [style, FormatStyle, null, { access: public }]
+      # per open brace: the level of its line, the level of its contents, the
+      # number of open parentheses outside it, whether it is a switch body
+      - [open_levels, list<i32>, null]
+      - [inner_levels, list<i32>, null]
+      - [paren_bases, list<i32>, null]
+      - [switch_flags, list<i32>, null]
+      # per open parenthesis: 1 when it holds the condition of if, for, while,
+      # switch or catch (2 for switch), else 0
+      - [parens, list<i32>, null]
+      # the level of the innermost brace's contents
+      - [depth, i32, 0]
+      # control headers (if (...), else, do, loops) whose body without braces has
+      # not ended yet
+      - [pending, i32, 0]
+      # the level of the current line
+      - [line_level, i32, 0]
+      # the last token that is no comment, and whether there is one
+      - [last_code, FormatToken, null]
+      - [has_code, bool, false]
+      # the first word of the current statement (namespace, extern ...)
+      - [stmt_first, string, ""]
+      # the token before was if, for, while, switch or catch (1, 2 for switch)
+      - [control_next, i32, 0]
+      # a switch's condition was closed: its `{` is a switch body
+      - [switch_header, bool, false]
+      # the ifs whose else may still come: the level of each one's line and the
+      # number of braces open around it
+      - [if_levels, list<i32>, null]
+      - [if_marks, list<i32>, null]
+    methods:
+      # `tokens` laid out as text; with `crlf` the lines end with \r\n.
+      - def:
+          name: render
+          args: [[tokens, list<FormatToken>], [crlf, bool]]
+          return: string
+          body:
+            - call: [<.reset]
+            - decl: [out, list<string>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, tokens.len] }
+                body:
+                  - decl: [tok, FormatToken, { at: [tokens, idx] }]
+                  - if:
+                      condition: { "||": [{ eq: [idx, 0] }, { gt: [tok.breaks, 0] }] }
+                      then:
+                        - if:
+                            condition: { gt: [idx, 0] }
+                            then:
+                              - decl: [count, i32, tok.breaks]
+                              - decl: [most, i32, { "+": [<.style.max_blank_lines, 1] }]
+                              - if: { condition: { gt: [count, most] }, then: [{ set: [count, most] }] }
+                              - decl: [nls, i32, 0]
+                              - while:
+                                  condition: { lt: [nls, count] }
+                                  body:
+                                    - call: [out.push, "\n"]
+                                    - set: [nls, { "+": [nls, 1] }]
+                        - if:
+                            condition: { neq: [tok.kind, TokenKind.directive] }
+                            then:
+                              - set: [<.line_level, { call: [<.start_level, tokens, idx] }]
+                              - call: [out.push, { call: [<.indent, <.line_level] }]
+                      else:
+                        - call: [out.push, { call: [<.space_between, tokens, idx] }]
+                  - call: [out.push, tok.text]
+                  - call: [<.update, tokens, idx]
+                  - set: [idx, { "+": [idx, 1] }]
+            - if: { condition: { gt: [tokens.len, 0] }, then: [{ call: [out.push, "\n"] }] }
+            - decl: [text, string, { call: [out.join, ""] }]
+            - if: { condition: crlf, then: [{ set: [text, { call: [text.replace, "\n", "\r\n"] }] }] }
+            - return: text
+
+      - def:
+          name: reset
+          args: []
+          return: void
+          body:
+            - set: [<.open_levels, []]
+            - set: [<.inner_levels, []]
+            - set: [<.paren_bases, []]
+            - set: [<.switch_flags, []]
+            - set: [<.parens, []]
+            - set: [<.depth, 0]
+            - set: [<.pending, 0]
+            - set: [<.line_level, 0]
+            - set: [<.has_code, false]
+            - set: [<.stmt_first, ""]
+            - set: [<.control_next, 0]
+            - set: [<.switch_header, false]
+            - set: [<.if_levels, []]
+            - set: [<.if_marks, []]
+
+      # The level of the if an else belongs to, -1 when none is open in this brace.
+      - def:
+          name: open_if_level
+          args: []
+          return: i32
+          body:
+            - if: { condition: { eq: [<.if_levels.len, 0] }, then: [{ return: -1 }] }
+            - if: { condition: { neq: [{ at: [<.if_marks, { "-": [<.if_marks.len, 1] }] }, <.open_levels.len] }, then: [{ return: -1 }] }
+            - return: { at: [<.if_levels, { "-": [<.if_levels.len, 1] }] }
+
+      # Forgets the ifs of this brace (and deeper ones) unless tokens[after] is
+      # an else that may still belong to one of them.
+      - def:
+          name: drop_ifs
+          args: [[tokens, list<FormatToken>], [after, i32]]
+          return: void
+          body:
+            - decl: [else_next, bool, false]
+            - if: { condition: { gte: [after, 0] }, then: [{ set: [else_next, { call: [<.word_is, { at: [tokens, after] }, "else"] }] }] }
+            - if: { condition: else_next, then: [{ return: [] }] }
+            - while:
+                condition: { "&&": [{ gt: [<.if_marks.len, 0] }, { gte: [{ at: [<.if_marks, { "-": [<.if_marks.len, 1] }] }, <.open_levels.len] }] }
+                body:
+                  - call: [<.if_marks.pop]
+                  - call: [<.if_levels.pop]
+
+      # White space for `level` levels.
+      - def:
+          name: indent
+          args: [[level, i32]]
+          return: string
+          body:
+            - decl: [unit, string, "\t"]
+            - if:
+                condition: { eq: [<.style.use_tabs, false] }
+                then:
+                  - decl: [spaces, list<string>]
+                  - decl: [col, i32, 0]
+                  - while:
+                      condition: { lt: [col, <.style.indent_width] }
+                      body:
+                        - call: [spaces.push, " "]
+                        - set: [col, { "+": [col, 1] }]
+                  - set: [unit, { call: [spaces.join, ""] }]
+            - decl: [parts, list<string>]
+            - decl: [lev, i32, 0]
+            - while:
+                condition: { lt: [lev, level] }
+                body:
+                  - call: [parts.push, unit]
+                  - set: [lev, { "+": [lev, 1] }]
+            - return: { call: [parts.join, ""] }
+
+      # Whether `tok` is a punctuator, or a word, whose whole text matches `pattern`.
+      - def:
+          name: punct_is
+          args: [[tok, FormatToken], [pattern, string]]
+          return: bool
+          body:
+            - if: { condition: { neq: [tok.kind, TokenKind.punct] }, then: [{ return: false }] }
+            - return: { eq: [{ call: [regex.match, pattern, tok.text] }, 1] }
+
+      - def:
+          name: word_is
+          args: [[tok, FormatToken], [pattern, string]]
+          return: bool
+          body:
+            - if: { condition: { neq: [tok.kind, TokenKind.word] }, then: [{ return: false }] }
+            - return: { eq: [{ call: [regex.match, pattern, tok.text] }, 1] }
+
+      - def:
+          name: is_comment
+          args: [[tok, FormatToken]]
+          return: bool
+          body:
+            - return: { "||": [{ eq: [tok.kind, TokenKind.line_comment] }, { eq: [tok.kind, TokenKind.block_comment] }] }
+
+      # The index of the next token after `idx` that is no comment, -1 if none.
+      - def:
+          name: next_code
+          args: [[tokens, list<FormatToken>], [idx, i32]]
+          return: i32
+          body:
+            - decl: [pos, i32, { "+": [idx, 1] }]
+            - while:
+                condition: { lt: [pos, tokens.len] }
+                body:
+                  - if: { condition: { eq: [{ call: [<.is_comment, { at: [tokens, pos] }] }, false] }, then: [{ return: pos }] }
+                  - set: [pos, { "+": [pos, 1] }]
+            - return: -1
+
+      # Parentheses are open inside the innermost brace.
+      - def:
+          name: in_parens
+          args: []
+          return: bool
+          body:
+            - decl: [base, i32, 0]
+            - if: { condition: { gt: [<.paren_bases.len, 0] }, then: [{ set: [base, { at: [<.paren_bases, { "-": [<.paren_bases.len, 1] }] }] }] }
+            - return: { gt: [<.parens.len, base] }
+
+      # The level of the line that `tokens[idx]` starts.
+      - def:
+          name: start_level
+          args: [[tokens, list<FormatToken>], [idx, i32]]
+          return: i32
+          body:
+            - decl: [tok, FormatToken, { at: [tokens, idx] }]
+            - if:
+                condition: { call: [<.punct_is, tok, "\\}|%>"] }
+                then:
+                  - if: { condition: { gt: [<.open_levels.len, 0] }, then: [{ return: { at: [<.open_levels, { "-": [<.open_levels.len, 1] }] } }] }
+                  - return: 0
+            - decl: [extra, i32, { "-": [<.pending, 1] }]
+            - if: { condition: { lt: [extra, 0] }, then: [{ set: [extra, 0] }] }
+            - if: { condition: { call: [<.punct_is, tok, "\\{|<%"] }, then: [{ return: { "+": [<.depth, extra] } }] }
+            - decl: [level, i32, { "+": [<.depth, <.pending] }]
+            - if:
+                condition: { "&&": [{ call: [<.word_is, tok, "else"] }, { gte: [{ call: [<.open_if_level] }, 0] }] }
+                then: [{ return: { call: [<.open_if_level] } }]
+            - if:
+                condition: { call: [<.is_comment, tok] }
+                then:
+                  - if: { condition: { call: [<.in_parens] }, then: [{ set: [level, { "+": [level, 1] }] }] }
+                  - return: level
+            - decl: [closing, bool, { call: [<.punct_is, tok, "\\)|\\]|:>"] }]
+            - if:
+                condition: { "&&": [{ call: [<.in_parens] }, { eq: [closing, false] }] }
+                then: [{ set: [level, { "+": [level, 1] }] }]
+                else:
+                  - if: { condition: { "&&": [{ eq: [closing, false] }, { call: [<.continued, tok] }] }, then: [{ set: [level, { "+": [level, 1] }] }] }
+            - decl: [after, i32, { call: [<.next_code, tokens, idx] }]
+            - decl: [colon_next, bool, false]
+            - if: { condition: { gte: [after, 0] }, then: [{ set: [colon_next, { call: [<.punct_is, { at: [tokens, after] }, ":"] }] }] }
+            - decl: [in_switch, bool, false]
+            - if: { condition: { gt: [<.switch_flags.len, 0] }, then: [{ set: [in_switch, { eq: [{ at: [<.switch_flags, { "-": [<.switch_flags.len, 1] }] }, 1] }] }] }
+            - if: { condition: { "&&": [in_switch, { call: [<.word_is, tok, "case|default"] }] }, then: [{ set: [level, { "-": [level, 1] }] }] }
+            - if: { condition: { "&&": [colon_next, { call: [<.word_is, tok, "public|private|protected"] }] }, then: [{ set: [level, { "-": [level, 1] }] }] }
+            - if: { condition: { lt: [level, 0] }, then: [{ set: [level, 0] }] }
+            - return: level
+
+      # A line that goes on with a statement of the line before: after an
+      # operator, or starting with one.
+      - def:
+          name: continued
+          args: [[tok, FormatToken]]
+          return: bool
+          body:
+            - if: { condition: { eq: [<.has_code, false] }, then: [{ return: false }] }
+            - decl: [prev, FormatToken, <.last_code]
+            - if: { condition: { eq: [prev.kind, TokenKind.directive] }, then: [{ return: false }] }
+            - if: { condition: { call: [<.punct_is, tok, "&&|\\|\\||\\?|:|->|<<|>>|==|!=|=|\\||\\^|/|,"] }, then: [{ return: true }] }
+            - if: { condition: { call: [<.punct_is, prev, "=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|<<=|>>=|==|!=|<=|>=|&&|\\|\\||\\?|\\+|-|/|%|\\||\\^|<<|::|->|\\."] }, then: [{ return: true }] }
+            - if: { condition: { call: [<.word_is, prev, "return"] }, then: [{ return: true }] }
+            - return: { "&&": [{ eq: [prev.kind, TokenKind.quoted] }, { eq: [tok.kind, TokenKind.quoted] }] }
+
+      # The white space between tokens[idx - 1] and tokens[idx] on one line.
+      - def:
+          name: space_between
+          args: [[tokens, list<FormatToken>], [idx, i32]]
+          return: string
+          body:
+            - decl: [tok, FormatToken, { at: [tokens, idx] }]
+            - decl: [prev, FormatToken, { at: [tokens, { "-": [idx, 1] }] }]
+            - decl: [keep, string, ""]
+            - if: { condition: tok.spaced, then: [{ set: [keep, " "] }] }
+            - if: { condition: { call: [<.is_comment, tok] }, then: [{ return: " " }] }
+            - if: { condition: { call: [<.is_comment, prev] }, then: [{ return: keep }] }
+            - if: { condition: { call: [<.punct_is, prev, "\\(|\\[|<:"] }, then: [{ return: "" }] }
+            - if: { condition: { call: [<.punct_is, tok, "\\)|\\]|:>|,|;"] }, then: [{ return: "" }] }
+            - if: { condition: { call: [<.punct_is, prev, ",|;"] }, then: [{ return: " " }] }
+            - decl: [member_lhs, bool, { "||": [{ eq: [prev.kind, TokenKind.word] }, { call: [<.punct_is, prev, "\\)|\\]"] }] }]
+            - if: { condition: { "&&": [member_lhs, { call: [<.punct_is, tok, "\\.|->|\\.\\*|->\\*"] }] }, then: [{ return: "" }] }
+            - if: { condition: { call: [<.punct_is, prev, "\\.|->|\\.\\*|->\\*|::"] }, then: [{ return: "" }] }
+            # the symbol of an operator name keeps its spacing: operator=(
+            - if: { condition: { call: [<.word_is, prev, "operator"] }, then: [{ return: keep }] }
+            - if: { condition: { "&&": [{ gte: [idx, 2] }, { call: [<.word_is, { at: [tokens, { "-": [idx, 2] }] }, "operator"] }] }, then: [{ return: keep }] }
+            - if:
+                condition: { "&&": [{ call: [<.word_is, prev, "if|for|while|switch|catch"] }, { call: [<.punct_is, tok, "\\("] }] }
+                then:
+                  - if: { condition: <.style.space_before_control_paren, then: [{ return: " " }] }
+                  - return: ""
+            - if:
+                condition: { "&&": [{ call: [<.punct_is, tok, "\\{"] }, { "||": [{ call: [<.punct_is, prev, "\\)"] }, { call: [<.word_is, prev, "else|do|try"] }] }] }
+                then: [{ return: " " }]
+            - if: { condition: { "&&": [{ call: [<.punct_is, prev, "\\}"] }, { call: [<.word_is, tok, "else|while|catch"] }] }, then: [{ return: " " }] }
+            - decl: [spaced_ops, string, "=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|<<=|>>=|==|!=|<=|>=|\\|\\||<=>|\\?|/|%|\\||\\^"]
+            - if: { condition: { "||": [{ call: [<.punct_is, prev, spaced_ops] }, { call: [<.punct_is, tok, spaced_ops] }] }, then: [{ return: " " }] }
+            - return: keep
+
+      # Follows the nesting after tokens[idx].
+      - def:
+          name: update
+          args: [[tokens, list<FormatToken>], [idx, i32]]
+          return: void
+          body:
+            - decl: [tok, FormatToken, { at: [tokens, idx] }]
+            - if: { condition: { call: [<.is_comment, tok] }, then: [{ return: [] }] }
+            - decl: [was_control, i32, <.control_next]
+            - set: [<.control_next, 0]
+            - if:
+                condition: { eq: [tok.kind, TokenKind.word] }
+                then:
+                  - if: { condition: { eq: [<.stmt_first.len, 0] }, then: [{ set: [<.stmt_first, tok.text] }] }
+                  - if: { condition: { call: [<.word_is, tok, "if|for|while|catch"] }, then: [{ set: [<.control_next, 1] }] }
+                  - if:
+                      condition: { call: [<.word_is, tok, "if"] }
+                      then:
+                        - call: [<.if_levels.push, <.line_level]
+                        - call: [<.if_marks.push, <.open_levels.len]
+                  - if: { condition: { call: [<.word_is, tok, "switch"] }, then: [{ set: [<.control_next, 2] }] }
+                  - if: { condition: { call: [<.word_is, tok, "do"] }, then: [{ set: [<.pending, { "+": [<.pending, 1] }] }] }
+                  - if:
+                      condition: { call: [<.word_is, tok, "else"] }
+                      then:
+                        - decl: [after, i32, { call: [<.next_code, tokens, idx] }]
+                        - decl: [chained, bool, false]
+                        - if: { condition: { gte: [after, 0] }, then: [{ set: [chained, { call: [<.word_is, { at: [tokens, after] }, "if"] }] }] }
+                        - decl: [owner, i32, { call: [<.open_if_level] }]
+                        - if:
+                            condition: { gte: [owner, 0] }
+                            then:
+                              - call: [<.if_marks.pop]
+                              - call: [<.if_levels.pop]
+                        - if:
+                            condition: { eq: [chained, false] }
+                            then:
+                              - if: { condition: { lt: [owner, 0] }, then: [{ set: [owner, { "+": [<.depth, <.pending] }] }] }
+                              - decl: [body_level, i32, { "-": [{ "+": [owner, 1] }, <.depth] }]
+                              - if: { condition: { lt: [body_level, 1] }, then: [{ set: [body_level, 1] }] }
+                              - set: [<.pending, body_level]
+            - if: { condition: { eq: [tok.kind, TokenKind.punct] }, then: [{ call: [<.update_punct, tok, was_control] }] }
+            # after the end of a statement or block: an else can only follow now
+            - decl: [ends, bool, { call: [<.punct_is, tok, "\\}|%>"] }]
+            - if: { condition: { "&&": [{ call: [<.punct_is, tok, ";"] }, { eq: [{ call: [<.in_parens] }, false] }] }, then: [{ set: [ends, true] }] }
+            - if: { condition: ends, then: [{ call: [<.drop_ifs, tokens, { call: [<.next_code, tokens, idx] }] }] }
+            - set: [<.last_code, tok]
+            - set: [<.has_code, true]
+
+      - def:
+          name: update_punct
+          args: [[tok, FormatToken], [was_control, i32]]
+          return: void
+          body:
+            - if:
+                condition: { call: [<.punct_is, tok, "\\("] }
+                then:
+                  - call: [<.parens.push, was_control]
+                  - return: []
+            - if:
+                condition: { call: [<.punct_is, tok, "\\)"] }
+                then:
+                  - if:
+                      condition: { call: [<.in_parens] }
+                      then:
+                        - decl: [flag, i32, { call: [<.parens.pop] }]
+                        - if: { condition: { gt: [flag, 0] }, then: [{ set: [<.pending, { "+": [<.pending, 1] }] }] }
+                        - if: { condition: { eq: [flag, 2] }, then: [{ set: [<.switch_header, true] }] }
+                  - return: []
+            - if:
+                condition: { call: [<.punct_is, tok, "\\{|<%"] }
+                then:
+                  - decl: [open, i32, <.line_level]
+                  - decl: [inner, i32, { "+": [open, 1] }]
+                  - decl: [switch_body, i32, 0]
+                  - if:
+                      condition: <.switch_header
+                      then:
+                        - set: [switch_body, 1]
+                        - if: { condition: <.style.indent_case_labels, then: [{ set: [inner, { "+": [inner, 1] }] }] }
+                  - if:
+                      condition: { "&&": [{ eq: [<.style.indent_namespaces, false] }, { eq: [{ call: [regex.match, "namespace|extern", <.stmt_first] }, 1] }] }
+                      then: [{ set: [inner, open] }]
+                  - call: [<.open_levels.push, open]
+                  - call: [<.inner_levels.push, inner]
+                  - call: [<.paren_bases.push, <.parens.len]
+                  - call: [<.switch_flags.push, switch_body]
+                  - set: [<.depth, inner]
+                  - set: [<.pending, 0]
+                  - set: [<.switch_header, false]
+                  - set: [<.stmt_first, ""]
+                  - return: []
+            - if:
+                condition: { call: [<.punct_is, tok, "\\}|%>"] }
+                then:
+                  - if:
+                      condition: { gt: [<.open_levels.len, 0] }
+                      then:
+                        - decl: [base, i32, { call: [<.paren_bases.pop] }]
+                        - call: [<.open_levels.pop]
+                        - call: [<.inner_levels.pop]
+                        - call: [<.switch_flags.pop]
+                        - while:
+                            condition: { gt: [<.parens.len, base] }
+                            body:
+                              - call: [<.parens.pop]
+                  - set: [<.depth, 0]
+                  - if: { condition: { gt: [<.inner_levels.len, 0] }, then: [{ set: [<.depth, { at: [<.inner_levels, { "-": [<.inner_levels.len, 1] }] }] }] }
+                  - set: [<.pending, 0]
+                  - set: [<.stmt_first, ""]
+                  - return: []
+            - if:
+                condition: { "&&": [{ call: [<.punct_is, tok, ";"] }, { eq: [{ call: [<.in_parens] }, false] }] }
+                then:
+                  - set: [<.pending, 0]
+                  - set: [<.stmt_first, ""]
+                  - set: [<.switch_header, false]

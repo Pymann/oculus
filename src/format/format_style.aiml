@@ -1,0 +1,20 @@
+# The layout `oculus format` gives a file: the `formatter` section of oculus.json.
+#
+#   { "formatter": { "indent_width": 4, "use_tabs": false, "max_blank_lines": 1,
+#                 "indent_case_labels": true, "indent_namespaces": false,
+#                 "space_before_control_paren": true } }
+
+- model:
+    name: FormatStyle
+    fields:
+      # columns per indentation level, or one tab per level
+      - [indent_width, i32, 4]
+      - [use_tabs, bool, false]
+      # empty lines kept in a row
+      - [max_blank_lines, i32, 1]
+      # case and default one level deeper than their switch
+      - [indent_case_labels, bool, true]
+      # the body of a namespace (and of extern "C") one level deeper
+      - [indent_namespaces, bool, false]
+      # `if (`, `for (`, `while (`, `switch (`, `catch (` instead of `if(`
+      - [space_before_control_paren, bool, true]

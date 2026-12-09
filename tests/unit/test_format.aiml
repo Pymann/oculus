@@ -1,0 +1,33 @@
+# The formatter (src/format): tokens that span lines stay as written, the
+# indentation of nested and unbraced bodies, spaces between tokens, \r\n.
+
+- import: "src/format/format_command.aiml"
+
+- def:
+    name: expect_text
+    args: [[what, string], [got, string], [want, string]]
+    return: i32
+    body:
+      - if: { condition: { eq: [got, want] }, then: [{ return: 0 }] }
+      - call: [io.write, io.stderr, "FAIL ${what}: got [${got}] want [${want}]\n"]
+      - return: 1
+
+- def:
+    name: main
+    args: []
+    return: i32
+    body:
+      - decl: [fails, i32, 0]
+      - decl: [layout, ptr<Formatter>, { new: Formatter }]
+      - decl: [style, FormatStyle]
+      - set: [layout.style, style]
+      - set: [fails, { "+": [fails, { call: [expect_text, "else if chain", { call: [layout.format_text, "void f(int a){\nif(a==1){\na=2;\n}else if(a==2)\na=3;\nelse\na=4;\n}\n"] }, "void f(int a) {\n    if (a == 1) {\n        a = 2;\n    } else if (a == 2)\n        a = 3;\n    else\n        a = 4;\n}\n"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "nested unbraced", { call: [layout.format_text, "void f(int a){\nif(a)\nif(a>1)\na=1;\nelse\na=2;\nelse\na=3;\n}\n"] }, "void f(int a) {\n    if (a)\n        if (a>1)\n            a = 1;\n        else\n            a = 2;\n    else\n        a = 3;\n}\n"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "multi-line tokens", { call: [layout.format_text, "  /* a\n     b */\n   #define X(a) \\\n      (a)\nconst char *s = R\"(x\n  y)\";\n"] }, "/* a\n     b */\n#define X(a) \\\n      (a)\nconst char *s = R\"(x\n  y)\";\n"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "spaces", { call: [layout.format_text, "x=a [ i ]+f( 1 ,2 )->m ;\n"] }, "x = a [i]+f(1, 2)->m;\n"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "operator name", { call: [layout.format_text, "T& operator=(const T&o);\n"] }, "T& operator=(const T&o);\n"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "crlf", { call: [layout.format_text, "int a;\r\n\r\n\r\n\r\nint b;\r\n"] }, "int a;\r\n\r\nint b;\r\n"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "comment in body", { call: [layout.format_text, "void f(){\nif(x)\n// why\ny();\n}\n"] }, "void f() {\n    if (x)\n        // why\n        y();\n}\n"] }] }]
+      - free: [layout]
+      - if: { condition: { gt: [fails, 0] }, then: [{ return: 1 }] }
+      - return: 0

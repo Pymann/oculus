@@ -1,0 +1,209 @@
+# The tokens of a C or C++ file for `oculus format` (doc/autofix.md section 5).
+# Our own lexer, not Clang: the formatter must work on files that do not compile
+# and without a compilation database.  It keeps every token's text as written; the
+# formatter changes only the white space between tokens, and checks afterwards
+# that lexing its result gives the same tokens.
+#
+# A preprocessor directive (with its continuation lines) is one token, so are a
+# block comment and a raw string literal over several lines.
+
+- enum:
+    name: TokenKind
+    values: [word, number, quoted, punct, line_comment, block_comment, directive, other]
+
+- model:
+    name: FormatToken
+    fields:
+      - [kind, i32, 0]
+      - [text, string, ""]
+      # line breaks between the token before and this one (0: on the same line)
+      - [breaks, i32, 0]
+      # white space before it on its line
+      - [spaced, bool, false]
+
+- class:
+    name: FormatLexer
+    members:
+      # the file uses \r\n line ends
+      - [crlf, bool, false, { access: public }]
+      - [tokens, list<FormatToken>, null, { access: public }]
+      # a token open over several lines: 0 none, 1 block comment, 2 raw string,
+      # 3 directive with a continuation line; its pieces and the raw string's end
+      - [open_kind, i32, 0]
+      - [open_pieces, list<string>, null]
+      - [raw_end, string, ""]
+      - [breaks, i32, 0]
+      - [spaced, bool, false]
+    methods:
+      # The tokens of `content`.
+      - def:
+          name: lex
+          args: [[content, string]]
+          return: list<FormatToken>
+          body:
+            - set: [<.tokens, []]
+            - set: [<.open_kind, 0]
+            - set: [<.breaks, 0]
+            - set: [<.spaced, false]
+            - set: [<.crlf, { gte: [{ call: [content.index_of, "\r\n"] }, 0] }]
+            - decl: [rows, list<string>, { call: [content.split, "\n"] }]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, rows.len] }
+                body:
+                  - decl: [row, string, { at: [rows, idx] }]
+                  - if: { condition: { call: [row.ends_with, "\r"] }, then: [{ set: [row, { call: [row.substr, 0, { "-": [row.len, 1] }] }] }] }
+                  - if:
+                      condition: { gt: [idx, 0] }
+                      then:
+                        - if: { condition: { gt: [<.open_kind, 0] }, then: [{ call: [<.open_pieces.push, "\n"] }], else: [{ set: [<.breaks, { "+": [<.breaks, 1] }] }] }
+                  - call: [<.lex_row, row]
+                  - set: [idx, { "+": [idx, 1] }]
+            - if: { condition: { gt: [<.open_kind, 0] }, then: [{ call: [<.close_open] }] }
+            - return: <.tokens
+
+      # Ends the token open over several lines.
+      - def:
+          name: close_open
+          args: []
+          return: void
+          body:
+            - decl: [kinds, list<i32>, [TokenKind.other, TokenKind.block_comment, TokenKind.quoted, TokenKind.directive]]
+            - call: [<.add, { at: [kinds, <.open_kind] }, { call: [<.open_pieces.join, ""] }]
+            - set: [<.open_kind, 0]
+            - set: [<.open_pieces, []]
+
+      - def:
+          name: add
+          args: [[kind, i32], [text, string]]
+          return: void
+          body:
+            - decl: [tok, FormatToken]
+            - set: [tok.kind, kind]
+            - set: [tok.text, text]
+            - set: [tok.breaks, <.breaks]
+            - set: [tok.spaced, <.spaced]
+            - call: [<.tokens.push, tok]
+            - set: [<.breaks, 0]
+            - set: [<.spaced, false]
+
+      # Starts a token that continues on the next lines with `piece`.
+      - def:
+          name: open_with
+          args: [[kind, i32], [piece, string]]
+          return: void
+          body:
+            - set: [<.open_kind, kind]
+            - set: [<.open_pieces, [piece]]
+
+      # The tokens of one line, after the end of a token open from the lines before.
+      - def:
+          name: lex_row
+          args: [[row, string]]
+          return: void
+          body:
+            - decl: [pos, i32, 0]
+            - if:
+                condition: { eq: [<.open_kind, 3] }
+                then:
+                  - call: [<.open_pieces.push, row]
+                  - if: { condition: { eq: [{ call: [regex.search, "\\\\$", row] }, -1] }, then: [{ call: [<.close_open] }] }
+                  - return: []
+            - decl: [closer, string, "*/"]
+            - if: { condition: { eq: [<.open_kind, 2] }, then: [{ set: [closer, <.raw_end] }] }
+            - if:
+                condition: { gt: [<.open_kind, 0] }
+                then:
+                  - decl: [found, i32, { call: [row.index_of, closer] }]
+                  - if:
+                      condition: { lt: [found, 0] }
+                      then:
+                        - call: [<.open_pieces.push, row]
+                        - return: []
+                  - set: [pos, { "+": [found, closer.len] }]
+                  - call: [<.open_pieces.push, { call: [row.substr, 0, pos] }]
+                  - call: [<.close_open]
+            - decl: [first, bool, { eq: [pos, 0] }]
+            - while:
+                condition: { lt: [pos, row.len] }
+                body:
+                  - decl: [rest, string, { call: [row.substr, pos] }]
+                  - decl: [blank, list<string>, { call: [regex.find, "^[ \\t\\f\\v]+", rest] }]
+                  - if:
+                      condition: { gt: [blank.len, 0] }
+                      then:
+                        - set: [<.spaced, true]
+                        - decl: [gap, string, { at: [blank, 0] }]
+                        - set: [pos, { "+": [pos, gap.len] }]
+                      else:
+                        - decl: [taken, i32, { call: [<.lex_token, rest, first] }]
+                        - set: [first, false]
+                        - if: { condition: { lt: [taken, 0] }, then: [{ set: [pos, row.len] }], else: [{ set: [pos, { "+": [pos, taken] }] }] }
+
+      # Lexes the token at the start of `rest`: its length, or -1 when the token
+      # takes the rest of the line or goes on in the next lines.
+      - def:
+          name: lex_token
+          args: [[rest, string], [first, bool]]
+          return: i32
+          body:
+            - if:
+                condition: { "&&": [first, { call: [rest.starts_with, "#"] }] }
+                then:
+                  - if:
+                      condition: { gte: [{ call: [regex.search, "\\\\$", rest] }, 0] }
+                      then: [{ call: [<.open_with, 3, rest] }]
+                      else: [{ call: [<.add, TokenKind.directive, { call: [regex.replace, "[ \\t]+$", rest, ""] }] }]
+                  - return: -1
+            - if:
+                condition: { call: [rest.starts_with, "//"] }
+                then:
+                  - decl: [comment, string, rest]
+                  - if: { condition: { eq: [{ call: [regex.search, "\\\\[ \\t]*$", rest] }, -1] }, then: [{ set: [comment, { call: [regex.replace, "[ \\t]+$", rest, ""] }] }] }
+                  - call: [<.add, TokenKind.line_comment, comment]
+                  - return: -1
+            - if:
+                condition: { call: [rest.starts_with, "/*"] }
+                then:
+                  - decl: [after, string, { call: [rest.substr, 2] }]
+                  - decl: [stop, i32, { call: [after.index_of, "*/"] }]
+                  - if:
+                      condition: { lt: [stop, 0] }
+                      then:
+                        - call: [<.open_with, 1, rest]
+                        - return: -1
+                  - call: [<.add, TokenKind.block_comment, { call: [rest.substr, 0, { "+": [stop, 4] }] }]
+                  - return: { "+": [stop, 4] }
+            - decl: [raw, list<string>, { call: [regex.find, "^(?:u8|u|U|L)?R\"([^ ()\\\\\\t]{0,16})\\(", rest] }]
+            - if:
+                condition: { gt: [raw.len, 0] }
+                then:
+                  - decl: [ending, list<string>, [")", { at: [raw, 1] }, "\""]]
+                  - set: [<.raw_end, { call: [ending.join, ""] }]
+                  - decl: [opening, string, { at: [raw, 0] }]
+                  - decl: [body, string, { call: [rest.substr, opening.len] }]
+                  - decl: [stop, i32, { call: [body.index_of, <.raw_end] }]
+                  - if:
+                      condition: { lt: [stop, 0] }
+                      then:
+                        - call: [<.open_with, 2, rest]
+                        - return: -1
+                  - decl: [size, i32, { "+": [{ "+": [opening.len, stop] }, <.raw_end.len] }]
+                  - call: [<.add, TokenKind.quoted, { call: [rest.substr, 0, size] }]
+                  - return: size
+            - decl: [kinds, list<i32>, [TokenKind.quoted, TokenKind.quoted, TokenKind.number, TokenKind.word, TokenKind.punct, TokenKind.other]]
+            - decl: [patterns, list<string>, ["^(?:u8|u|U|L)?\"(?:[^\"\\\\]|\\\\.)*\"", "^(?:u8|u|U|L)?'(?:[^'\\\\]|\\\\.)*'", "^\\.?[0-9](?:[eEpP][+-]|[0-9A-Za-z_.']|[^\\x00-\\x7f])*", "^(?:[A-Za-z_$]|[^\\x00-\\x7f])(?:[A-Za-z0-9_$]|[^\\x00-\\x7f])*", "^(?:%:%:|\\.\\.\\.|<<=|>>=|<=>|->\\*|::|\\+\\+|--|<<|>>|<=|>=|==|!=|&&|\\|\\||\\+=|-=|\\*=|/=|%=|&=|\\^=|\\|=|->|\\.\\*|##|<:|:>|<%|%>|%:|[-+*/%=<>!&|^~?:;,.(){}\\[\\]#@\\\\])", "^."]]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, patterns.len] }
+                body:
+                  - decl: [hit, list<string>, { call: [regex.find, { at: [patterns, idx] }, rest] }]
+                  - if:
+                      condition: { gt: [hit.len, 0] }
+                      then:
+                        - decl: [text, string, { at: [hit, 0] }]
+                        - call: [<.add, { at: [kinds, idx] }, text]
+                        - return: text.len
+                  - set: [idx, { "+": [idx, 1] }]
+            - call: [<.add, TokenKind.other, rest]
+            - return: -1

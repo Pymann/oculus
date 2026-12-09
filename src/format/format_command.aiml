@@ -1,0 +1,95 @@
+# `oculus format [-i] [--check] [--config FILE] FILES...` (doc/autofix.md section 5):
+# lays out C and C++ files with src/format/format_layout.aiml in the style of the
+# `formatter` section of oculus.json.
+#
+#   without -i and --check   the formatted text of each file to stdout
+#   -i                       rewrite the files that change
+#   --check                  one line `FILE: not formatted` per file that would
+#                            change; exit 1 when there is one
+#
+# A result whose tokens differ from the file's (which would be a bug of the
+# formatter) is never written: the file is reported and the exit code is 2.
+
+- import: "src/format/format_lexer.aiml"
+- import: "src/format/format_layout.aiml"
+
+- class:
+    name: Formatter
+    members:
+      - [style, FormatStyle, null, { access: public }]
+      - [problems, list<string>, null, { access: public }]
+    methods:
+      # `content` laid out; "" when the result would not have the same tokens.
+      - def:
+          name: format_text
+          args: [[content, string]]
+          return: string
+          body:
+            - decl: [lexer, ptr<FormatLexer>, { new: FormatLexer }]
+            - decl: [before, list<FormatToken>, { call: [lexer.lex, content] }]
+            - decl: [crlf, bool, lexer.crlf]
+            - decl: [layout, ptr<FormatLayout>, { new: FormatLayout }]
+            - set: [layout.style, <.style]
+            - decl: [text, string, { call: [layout.render, before, crlf] }]
+            - free: [layout]
+            - decl: [after, list<FormatToken>, { call: [lexer.lex, text] }]
+            - free: [lexer]
+            - if: { condition: { call: [<.same_tokens, before, after] }, then: [{ return: text }] }
+            - return: ""
+
+      # The same tokens in the same order, on the same lines relative to each other.
+      - def:
+          name: same_tokens
+          args: [[first, list<FormatToken>], [second, list<FormatToken>]]
+          return: bool
+          body:
+            - if: { condition: { neq: [first.len, second.len] }, then: [{ return: false }] }
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, first.len] }
+                body:
+                  - decl: [one, FormatToken, { at: [first, idx] }]
+                  - decl: [two, FormatToken, { at: [second, idx] }]
+                  - if: { condition: { "||": [{ neq: [one.kind, two.kind] }, { neq: [one.text, two.text] }] }, then: [{ return: false }] }
+                  - if: { condition: { "&&": [{ gt: [idx, 0] }, { neq: [{ gt: [one.breaks, 0] }, { gt: [two.breaks, 0] }] }] }, then: [{ return: false }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - return: true
+
+      # Formats `files`: to stdout, in place (`in_place`) or as a check
+      # (`check`).  The exit code: 0, 1 (check: a file is not formatted), 2 (a
+      # file cannot be read, written or formatted).
+      - def:
+          name: run
+          args: [[files, list<string>], [in_place, bool], [check, bool]]
+          return: i32
+          body:
+            - decl: [code, i32, 0]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, files.len] }
+                body:
+                  - decl: [name, string, { at: [files, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [where, path, { call: [path.from_string, name] }]
+                  - decl: [readable, bool, { call: [io.is_file, where] }]
+                  - decl: [content, string, ""]
+                  - if: { condition: readable, then: [{ set: [content, { call: [io.read_file, where] }] }], else: [{ call: [<.problems.push, "${name}: no such file"] }] }
+                  - decl: [text, string, ""]
+                  - if: { condition: { "&&": [readable, { gt: [content.len, 0] }] }, then: [{ set: [text, { call: [<.format_text, content] }] }] }
+                  - decl: [broken, bool, { "&&": [readable, { gt: [content.len, 0] }, { eq: [text.len, 0] }] }]
+                  - if: { condition: broken, then: [{ call: [<.problems.push, "${name}: not formatted: the layout would change its tokens (a formatter bug; the file is left as it is)"] }] }
+                  - decl: [usable, bool, { "&&": [readable, { eq: [broken, false] }] }]
+                  - if: { condition: { "&&": [usable, { eq: [content.len, 0] }] }, then: [{ set: [text, content] }] }
+                  - decl: [differs, bool, { "&&": [usable, { neq: [text, content] }] }]
+                  - if:
+                      condition: { "&&": [check, differs] }
+                      then:
+                        - call: [io.write, io.stdout, "${name}: not formatted\n"]
+                        - if: { condition: { eq: [code, 0] }, then: [{ set: [code, 1] }] }
+                  - if:
+                      condition: { "&&": [in_place, differs] }
+                      then:
+                        - if: { condition: { neq: [{ call: [io.write_file, where, text] }, 0] }, then: [{ call: [<.problems.push, "cannot write ${name}"] }] }
+                  - if: { condition: { "&&": [usable, { eq: [in_place, false] }, { eq: [check, false] }] }, then: [{ call: [io.write, io.stdout, text] }] }
+            - if: { condition: { gt: [<.problems.len, 0] }, then: [{ set: [code, 2] }] }
+            - return: code

@@ -5,6 +5,7 @@
 - import: "src/report/finding.aiml"
 - import: "src/config/fallback.aiml"
 - import: "src/rules/naming_model.aiml"
+- import: "src/format/format_style.aiml"
 
 # Read by sys.arg_dump: `--single-rule 7` sets single_rule, `-p dir` sets build_dir,
 # `-I dir` and `-D name` (repeatable) and `--std c11` the fallback flags.
@@ -58,6 +59,10 @@
       - [fix, bool, false]
       - [fix_dry_run, bool, false]
       - [fix_rules, string, ""]
+      # `oculus format -i`: rewrite the files; `--check`: only report the ones
+      # that are not formatted (src/format/format_command.aiml)
+      - [in_place, bool, false, { alias: "i" }]
+      - [check, bool, false]
       # `oculus trend --last N`: only the last N runs (0: all)
       - [last, i32, 0]
       - [version, bool, false]
@@ -97,6 +102,8 @@
       - [cache, string, ""]
       # the guideline file of the compliance overview (src/report/compliance.aiml)
       - [compliance, string, ""]
+      # the layout of `oculus format` (src/format/format_style.aiml)
+      - [formatter, FormatStyle]
 
 - model:
     name: ScanOptions

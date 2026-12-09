@@ -273,6 +273,8 @@ oculus [-p BUILD_DIR] [PATHS ...]
 oculus split-db -p BUILD_DIR -o OUT_DIR
 
 oculus trend [--store DIR] [--store-branch NAME] [--last N] [--format text|json|csv|html] [-o FILE]
+
+oculus format [-i | --check] [--config FILE] FILES...
 ```
 
 `trend` takes the store and branch from `oculus.json` when they are not given;

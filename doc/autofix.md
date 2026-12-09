@@ -132,27 +132,47 @@ an OC-0103 condition) will get further finding fields from their rule.
 
 ## 5. Formatter
 
-A formatter is a separate command, `oculus format`, not part of `--fix`: it
-changes white space only, and it must be possible to run it on files that do not
-compile.
-
-Recommended: Clang's libFormat (Apache 2.0 with LLVM exception, no GPL), linked
-into the shim that already holds LLVM statically, behind our own interface
-(`oc_format(text, style, file name) -> text`), so that an own formatter can replace
-it later without changing the command:
+Decided: an own formatter in AIML (`src/format/`), not Clang's libFormat. It is a
+separate command, not part of `--fix`: it changes white space only, and it runs on
+files that do not compile and without a compilation database.
 
 ```
-oculus format [-i] [--check] [--style FILE] FILES...
-    -i        rewrite the files
-    --check   exit 1 and one finding per file that is not formatted
-              (file:line:col: OC-xxxx: the file is not formatted)
+oculus format [-i | --check] [--config FILE] FILES...
+    (none)    the formatted text to stdout
+    -i        rewrite the files that change
+    --check   one line `FILE: not formatted` per file that would change; exit 1
 ```
 
-The style is a `format` section of `oculus.json` (our own keys, mapped to
-libFormat options), with `.clang-format` as fallback so existing projects keep
-their style. `--fix` runs the formatter on the changed lines afterwards when
-`format.after_fix` is set, so that inserted braces follow the project style.
+- `format_lexer.aiml`: our own tokenizer (not Clang). A directive with its
+  continuation lines, a block comment and a raw string are one token each.
+- `format_layout.aiml`: the white space between the tokens. Version 1 keeps the
+  line breaks (empty lines limited to `max_blank_lines`) and sets
+  - the indentation: one level per brace (a switch two with `indent_case_labels`,
+    a namespace or `extern "C"` none without `indent_namespaces`), the body of an
+    `if`, `else`, loop or `do` without braces one level deeper (an `else` at its
+    `if`), one more inside parentheses and for a statement continued after or
+    before an operator, `case`/`default` and access specifiers one less,
+    directives in column 1;
+  - the spaces on a line: none inside `()` and `[]`, before `,` `;` `)` `]`, around
+    `.` `->` `::`; one after `,` and `;`, between `if`/`for`/`while`/`switch`/`catch`
+    and `(`, before a `{` after `)`, `else`, `do` or `try`, around assignments,
+    comparisons, `||`, `?`, `/`, `%`, `|`, `^`. Operators whose meaning depends on
+    context (`*`, `&`, `&&`, `+`, `-`, `<`, `>`, `<<`, `>>`, `:`) keep the spacing
+    as written (collapsed to one space).
+- `format_command.aiml`: lexes the result again; if its tokens or its line
+  structure differ from the file's, the file is not written (exit 2). This makes a
+  layout bug visible instead of changing the program.
 
-An own formatter in AIML on Oculus' lexer is possible but needs a full layout
-engine (line breaking with penalties, alignment, comment reflow) to come close to
-clang-format; that is weeks of work with no gain for the user at first.
+Style: the `formatter` section of `oculus.json`:
+
+```json
+{ "formatter": { "indent_width": 4, "use_tabs": false, "max_blank_lines": 1,
+                 "indent_case_labels": true, "indent_namespaces": false,
+                 "space_before_control_paren": true } }
+```
+
+Next: a column limit with line breaking (penalties for breaks at operators,
+after `(` and `,`, alignment of arguments), brace placement (attach or own line),
+alignment of trailing comments and declarations, both branches of `#if` with
+different nesting, a rule finding per unformatted file, and `--fix` running the
+formatter on the lines it changed.

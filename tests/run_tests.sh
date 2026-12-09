@@ -42,6 +42,12 @@ fix_rules_filter() {
     return 0
 }
 
+# With use_tabs the body of a member function is indented by two tabs.
+format_with_tabs() {
+    printf '{"formatter": {"use_tabs": true}}' > "$1/tabs.json"
+    "$OCULUS" format --config "$1/tabs.json" "$2" | grep -q "$(printf '^\t\tint total = 0;$')"
+}
+
 FIX=tests/e2e/fixture
 FB=tests/e2e/fallback
 expect version 0 - "$OCULUS" --version
@@ -284,6 +290,28 @@ for fe in inproc json; do
 
     if tests/run_catalog.sh "$OCULUS" $fe; then :; else fails=$((fails + 1)); fi
 done
+
+# oculus format (src/format): the expected layout, --check, -i, idempotence; on
+# every catalogue example the layout keeps the tokens (no exit 2) and a second
+# run changes nothing.
+FMD=tests/e2e/format
+expect format-stdout 0 "$FMD/formatted.cpp" "$OCULUS" format "$FMD/messy.cpp"
+expect format-check-messy 1 - sh -c "\"$OCULUS\" format --check $FMD/messy.cpp > /dev/null"
+expect format-check-clean 0 - "$OCULUS" format --check "$FMD/formatted.cpp"
+FMT="$(mktemp -d)"
+cp "$FMD/messy.cpp" "$FMT/messy.cpp"
+expect format-in-place 0 - "$OCULUS" format -i "$FMT/messy.cpp"
+expect format-in-place-result 0 - diff "$FMD/formatted.cpp" "$FMT/messy.cpp"
+expect format-usage 2 - sh -c "\"$OCULUS\" format 2>/dev/null"
+expect format-tabs 0 - format_with_tabs "$FMT" "$FMD/messy.cpp"
+mkdir -p "$FMT/catalog"
+n=0
+for src in $(find tests/catalog -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' \) | sort); do
+    n=$((n + 1)); cp "$src" "$FMT/catalog/$n.${src##*.}"
+done
+expect format-catalog-tokens 0 - "$OCULUS" format -i $FMT/catalog/*
+expect format-catalog-idempotent 0 - "$OCULUS" format --check $FMT/catalog/*
+rm -rf "$FMT"
 
 # Without its JSON worker oculus must fail the unit, not report it clean.
 lonely="$(mktemp -d)"
