@@ -8793,6 +8793,15 @@ public:
         // input, like yaml-cpp's Node::Type()), and building the exception is
         // no effect either
         if (isa<CXXThrowExpr>(stmt)) return nullptr;
+        // a lambda written in the body runs only when it is called, and that
+        // call judges its body with its own locals; building it evaluates
+        // only the initializers of its captures
+        if (const auto *lambda = dyn_cast<LambdaExpr>(stmt)) {
+            for (const Expr *init : lambda->capture_inits()) {
+                if (const Stmt *found = body_effect(init, owner, depth)) return found;
+            }
+            return nullptr;
+        }
         if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
             if (binary->isAssignmentOp() && !own_object(binary->getLHS(), owner)) return stmt;
         }

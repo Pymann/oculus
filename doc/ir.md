@@ -1110,7 +1110,8 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   marked pure or const, builtins Clang knows as such, a list of reading C
   library functions, `noreturn` functions, const member functions without a
   visible body, and functions whose visible body writes only its own locals
-  and calls only pure functions (more than six calls deep is not judged);
+  and calls only pure functions (more than six calls deep is not judged; a lambda
+  written in such a body is judged where it is called, its own locals being its own);
   member functions and operators called on such own objects (and, in a
   constructor, on the object being built) count as writes of that object.
   Batch 58 marks: `predicate_side_effect` (C++: a lambda, function or
