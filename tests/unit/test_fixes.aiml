@@ -2,6 +2,7 @@
 # duplicates, the new content and the diff.
 
 - import: "src/fix/apply_fixes.aiml"
+- import: "src/rules/rule_kit.aiml"
 
 - def:
     name: expect_text
@@ -135,6 +136,27 @@
       - decl: [braced, FixResult, { call: [fixer.plan, braces, only] }]
       - set: [fails, { "+": [fails, { call: [expect_text, "braces counts", "${braced.fixed.len} ${braced.left.len} ${braced.deferred}", "4 1 0"] }] }]
       - set: [fails, { "+": [fails, { call: [expect_text, "braces content", { at: [braced.contents, 0] }, "    if (a) { x = 1; }\n    if (b) {\n        y = 2;\n    }\n    else // why\n        { z = 3; }\n    while (c)\n#if X\n        { w(); }\n#endif\n"] }] }]
+      # OC-0254, OC-0103: the frontend's marks (src/rules/rule_kit.aiml attach_fix)
+      # replaced in the file; a mark of another code or place is not taken
+      - call: [io.write_file, { call: [path.from_string, name] }, "    x = (int)ratio;\n    if (!(mask & 2U)) { }\n    s = (char *)raw;\n"]
+      - decl: [marks, string, "c_style_cast:1:9:1:9:1:19:static_cast<int>(ratio);non_boolean_condition:2:9:2:9:2:21:(mask & 2U) == 0U%3B;c_style_cast:3:9:3:9:3:20:static_cast<char *>(raw);"]
+      - decl: [replaced, list<Finding>]
+      - decl: [cast_hit, Finding, { call: [finding_at, 254, 1, 9] }]
+      - call: [attach_fix, marks, "c_style_cast", cast_hit]
+      - call: [replaced.push, cast_hit]
+      - decl: [not_hit, Finding, { call: [finding_at, 103, 2, 9] }]
+      - call: [attach_fix, marks, "non_boolean_condition", not_hit]
+      - set: [fails, { "+": [fails, { call: [expect_text, "attach escaped", not_hit.fix_text, "(mask & 2U) == 0U;"] }] }]
+      - set: [not_hit.fix_text, "(mask & 2U) == 0U"]
+      - call: [replaced.push, not_hit]
+      - decl: [wrong_code, Finding, { call: [finding_at, 254, 3, 9] }]
+      - call: [attach_fix, marks, "non_boolean_condition", wrong_code]
+      - set: [fails, { "+": [fails, { call: [expect_text, "attach other code", "${wrong_code.fix_line} ${wrong_code.end_line}", "0 0"] }] }]
+      - call: [replaced.push, wrong_code]
+      - decl: [marked, list<i32>, [103, 254]]
+      - decl: [swapped, FixResult, { call: [fixer.plan, replaced, marked] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "replace counts", "${swapped.fixed.len} ${swapped.left.len}", "2 1"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "replace content", { at: [swapped.contents, 0] }, "    x = static_cast<int>(ratio);\n    if ((mask & 2U) == 0U) { }\n    s = (char *)raw;\n"] }] }]
       - free: [fixer]
       - if: { condition: { gt: [fails, 0] }, then: [{ return: 1 }] }
       - return: 0

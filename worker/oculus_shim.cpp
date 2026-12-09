@@ -150,6 +150,7 @@ OC_EXPORT char *oc_file_text(void *unit, int32_t index, int32_t field) {
     case ClangFileText_line_classes: return fresh(file->line_classes);
     case ClangFileText_lexical_marks: return fresh(file->lexical_marks);
     case ClangFileText_macro_marks: return fresh(file->macro_marks);
+    case ClangFileText_fix_marks: return fresh(file->fix_marks);
     default: return fresh("");
     }
 }

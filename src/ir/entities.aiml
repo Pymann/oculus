@@ -28,6 +28,10 @@
       # marks of the AST in a user macro body, at their expansion:
       # "line:col:MACRO:file_uid:line:col;" each, the last three the place in the body
       - [macro_marks, string, ""]
+      # automatic fixes of marked findings (src/fix): "code:line:col:begin_line:
+      # begin_col:end_line:end_col:text;" each, keyed by the mark's place; the
+      # range becomes text, in which %25, %3B, %0A, %0D stand for % ; \n \r
+      - [fix_marks, string, ""]
 
 # One type without qualifiers.  `sugar_uid` is the next step of the typedef or
 # alias chain (-1 at its end), `canonical_uid` the type with all sugar removed.

@@ -33,6 +33,11 @@
       # file, for automatic fixes (src/fix); 0 when the rule does not say
       - [end_line, i32, 0]
       - [end_column, i32, 0]
+      # a replacement fix of the rule (src/fix/range_fixes.aiml): the text from
+      # (fix_line, fix_column) to (end_line, end_column) becomes fix_text
+      - [fix_line, i32, 0]
+      - [fix_column, i32, 0]
+      - [fix_text, string, ""]
 
 # The displayed form of a rule id: 7 -> "OC-0007".  The id itself is the number.
 - def:

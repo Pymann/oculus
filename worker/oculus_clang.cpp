@@ -101,6 +101,7 @@ void write_document(llvm::raw_ostream &stream, const UnitResult &unit) {
                     put_text(out, "line_classes", file.line_classes);
                     put_text(out, "lexical_marks", file.lexical_marks);
                     put_text(out, "macro_marks", file.macro_marks);
+                    put_text(out, "fix_marks", file.fix_marks);
                 });
             }
         });

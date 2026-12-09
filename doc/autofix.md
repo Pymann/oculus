@@ -48,13 +48,13 @@ where a fix pays off. Classes:
 | OC-0195 explicit_function_address (1,242) | `on_error` -> `&on_error` | a function designator decays to the same pointer; not applied after `::`, `.`, `->` or when `&` is written already |
 | OC-0024 no_digraphs | `<%` -> `{`, `<:` -> `[`, `%:` -> `#` ... | digraphs and their tokens are the same token |
 
-### B: range fixes (OC-0109 implemented, the rest next)
+### B: range fixes (OC-0109, OC-0254 and OC-0103 implemented)
 
 | Rule | Fix | Needs |
 |---|---|---|
 | OC-0109 braced_bodies (9,550), **implemented** | `if (c) x;` -> `if (c) { x; }`; a body on a line of its own gets ` {` after the `)`, `else` or `do` and `}` on a new line | end of the body statement including its `;` (`IrNode.end_line`, `end_column`); begin and end in the same file, not in a macro; no directive inside the body |
-| OC-0254 no_c_style_cast (7,522) | `(T)e` -> `static_cast<T>(e)` / `const_cast` / `reinterpret_cast` | the cast kind Clang chose (a C-style cast that was a static_cast becomes one, and so on; a cast that combines several named casts is left alone); ranges of type and operand |
-| OC-0103 boolean_condition (7,964) | `if (p)` -> `if (p != nullptr)`, `if (n)` -> `if (n != 0)` | the condition's range and type (pointer, integer, floating); parentheses when the condition is not a primary expression |
+| OC-0254 no_c_style_cast (7,522), **implemented** | `(T)e`, `T(e)` -> `static_cast<T>(e)` / `const_cast` / `reinterpret_cast` | the frontend picks the cast from Clang's cast kind: a bit cast between object pointers or between pointer and integer becomes `reinterpret_cast`, a cast that only drops qualifiers `const_cast`, the rest `static_cast`. A cast that would need two named casts (drops qualifiers and converts) is left alone, and so is a cast inside a macro |
+| OC-0103 boolean_condition (7,964), **implemented** | `if (p)` -> `if (p != nullptr)` (C: `NULL` when it is defined), `if (n)` -> `if (n != 0)` (`0U` for unsigned, `'\0'` for char), `!x` -> `x == 0` | the condition's type; parentheses when the operand is not a primary expression, and around `x == 0` unless it stands alone in a condition. Floating, enum and bool conditions and condition variables are left alone |
 | OC-0126 use_return_value (3,010) | `f();` -> `static_cast<void>(f());` (C: `(void)f();`) | the call's range. Mechanical, but it hides a possibly missing error check: offered as class C, opt-in with `--fix-rules 126` |
 | OC-0282 marked_override | `void run();` -> `void run() override;` | the end of the declarator before `;`, `= 0` or the body |
 | OC-0258 null_statement_alone | `a = 1;;` -> `a = 1;` | only after `;` or `}`; after `)` the `;` may be a loop's body |
@@ -127,8 +127,14 @@ for the nodes they report:
 
 The rule copies the end into the finding (`Finding.end_line`, `end_column`; the
 unit cache keeps it), and `range_fix` builds the edits from it and the file's
-lines. Fixes that need more than the extent (the cast kind of OC-0254, the type of
-an OC-0103 condition) will get further finding fields from their rule.
+lines.
+
+Fixes that need more than the extent (the cast kind of OC-0254, the type of an
+OC-0103 condition) are computed by the frontend, which has the types: it gives
+each file a list `fix_marks` (`;code:line:col:begin_line:begin_col:end_line:end_col:text`,
+`%` `;` and line breaks escaped). The rule attaches the mark of its code and
+position to the finding (`attach_fix`, `Finding.fix_line`, `fix_column`,
+`fix_text`), and `range_fix` replaces the range with the text.
 
 ## 5. Formatter
 

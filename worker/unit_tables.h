@@ -117,6 +117,11 @@ struct FileRec {
     // marks of the AST found in the body of a user macro, at their expansion:
     // "line:col:MACRO:file:line:col;" each, the last three the place in the body
     std::string macro_marks;
+    // automatic fixes (src/fix) of marked findings: "code:line:col:begin_line:
+    // begin_col:end_line:end_col:text;" each, keyed by the mark's place; the range
+    // (end exclusive) is replaced by text, in which %, ; and line ends are written
+    // as %25, %3B, %0A and %0D
+    std::string fix_marks;
 };
 
 // One #define, #undef or #pragma (or _Pragma) outside system headers, in source
@@ -3015,6 +3020,8 @@ public:
             if (ast != ast_marks_.end()) rec.lexical_marks += ast->second;
             auto in_macro = macro_marks_.find(entry.first);
             if (in_macro != macro_marks_.end()) rec.macro_marks = in_macro->second;
+            auto fixes = fix_marks_.find(entry.first);
+            if (fixes != fix_marks_.end()) rec.fix_marks = fixes->second;
         }
     }
 
@@ -3428,6 +3435,196 @@ public:
             if (kind == 2) statement = true;
         }
         return statement;
+    }
+
+    // The source text from `begin` to the end of the token at `last`, when both
+    // are written in one file outside macros; "" otherwise.
+    std::string fix_source(SourceLocation begin, SourceLocation last) const {
+        if (begin.isInvalid() || last.isInvalid() || begin.isMacroID() || last.isMacroID()) return "";
+        if (sm_.getFileID(begin) != sm_.getFileID(last) || sm_.isInSystemHeader(begin)) return "";
+        SourceLocation after = Lexer::getLocForEndOfToken(last, 0, sm_, context_.getLangOpts());
+        if (after.isInvalid() || sm_.getFileOffset(after) < sm_.getFileOffset(begin)) return "";
+        bool invalid = false;
+        llvm::StringRef text = Lexer::getSourceText(CharSourceRange::getCharRange(begin, after), sm_,
+                                                    context_.getLangOpts(), &invalid);
+        return invalid ? std::string() : text.str();
+    }
+
+    // A fix for the mark `code` at `key`: the text from `begin` to the end of the
+    // token at `last` becomes `text` (FileRec.fix_marks).
+    void add_fix(const char *code, SourceLocation key, SourceLocation begin, SourceLocation last,
+                 const std::string &text) {
+        if (key.isMacroID() || begin.isMacroID() || last.isMacroID()) return;
+        if (fix_source(begin, last).empty() || sm_.getFileID(key) != sm_.getFileID(begin)) return;
+        SourceLocation after = Lexer::getLocForEndOfToken(last, 0, sm_, context_.getLangOpts());
+        std::string escaped;
+        for (char ch : text) {
+            if (ch == '%') escaped += "%25";
+            else if (ch == ';') escaped += "%3B";
+            else if (ch == '\n') escaped += "%0A";
+            else if (ch == '\r') escaped += "%0D";
+            else escaped += ch;
+        }
+        std::string &out = fix_marks_[sm_.getFileID(key)];
+        out += std::string(code) + ":" + std::to_string(sm_.getSpellingLineNumber(key)) + ":" +
+               std::to_string(sm_.getSpellingColumnNumber(key)) + ":" +
+               std::to_string(sm_.getSpellingLineNumber(begin)) + ":" +
+               std::to_string(sm_.getSpellingColumnNumber(begin)) + ":" +
+               std::to_string(sm_.getSpellingLineNumber(after)) + ":" +
+               std::to_string(sm_.getSpellingColumnNumber(after)) + ":" + escaped + ";";
+    }
+
+    // Whether `expr` can be the left operand of != without parentheses: a
+    // primary, postfix or unary expression or a cast.
+    static bool tight_operand(const Expr *expr) {
+        return isa<DeclRefExpr>(expr) || isa<MemberExpr>(expr) || isa<ArraySubscriptExpr>(expr) ||
+               isa<IntegerLiteral>(expr) || isa<CharacterLiteral>(expr) || isa<UnaryOperator>(expr) ||
+               isa<CStyleCastExpr>(expr) || isa<CXXNamedCastExpr>(expr) || isa<ParenExpr>(expr) ||
+               (isa<CallExpr>(expr) && !isa<CXXOperatorCallExpr>(expr));
+    }
+
+    // OC-0103: the comparison that makes `condition` Boolean: `p != nullptr`
+    // (NULL in C, when it is defined), `n != 0` (0U unsigned), `c != '\0'`.  For a
+    // negated condition (`negation` is the !) the whole `!x` becomes `x == ...`.
+    // Nothing for floating values (that would be an OC-0257 comparison), enums,
+    // classes and condition variables.
+    void note_condition_fix(const Expr *condition, const UnaryOperator *negation) {
+        const Expr *plain = condition->IgnoreParenImpCasts();
+        if (const auto *ref = dyn_cast<DeclRefExpr>(plain)) {
+            if (const auto *var = dyn_cast<VarDecl>(ref->getDecl())) {
+                if (ref->getLocation() == var->getLocation()) return;  // a condition variable
+            }
+        }
+        QualType type = plain->getType();
+        if (type.isNull() || type->isDependentType()) return;
+        const LangOptions &lang = context_.getLangOpts();
+        std::string zero;
+        if (type->isPointerType() || type->isMemberPointerType()) {
+            if (lang.CPlusPlus11) zero = "nullptr";
+            else if (context_.Idents.get("NULL").hasMacroDefinition()) zero = "NULL";
+        } else if (type->isEnumeralType() || type->isBooleanType()) {
+            return;
+        } else if (type->isCharType()) {
+            zero = "'\\0'";
+        } else if (type->isIntegerType()) {
+            zero = type->isUnsignedIntegerType() ? "0U" : "0";
+        }
+        if (zero.empty()) return;
+        std::string text = fix_source(plain->getBeginLoc(), plain->getEndLoc());
+        if (text.empty()) return;
+        if (!tight_operand(plain)) text = "(" + text + ")";
+        SourceLocation key = plain->getBeginLoc();
+        if (negation == nullptr) {
+            add_fix("non_boolean_condition", key, plain->getBeginLoc(), plain->getEndLoc(), text + " != " + zero);
+            return;
+        }
+        // `!x` -> `x == 0`; in parentheses unless its parent takes an equality
+        // without them (a condition, && or ||, parentheses)
+        bool bare = false;
+        DynTypedNodeList parents = context_.getParents(*negation);
+        if (parents.size() == 1) {
+            if (const auto *up = parents[0].get<Stmt>()) {
+                if (isa<ParenExpr>(up) || isa<IfStmt>(up) || isa<WhileStmt>(up) || isa<DoStmt>(up) || isa<ForStmt>(up)) bare = true;
+                if (const auto *logic = dyn_cast<BinaryOperator>(up)) bare = logic->isLogicalOp();
+                if (const auto *choice = dyn_cast<ConditionalOperator>(up)) bare = choice->getCond()->IgnoreParens() == negation;
+                if (const auto *cast = dyn_cast<ImplicitCastExpr>(up)) {
+                    DynTypedNodeList above = context_.getParents(*cast);
+                    if (above.size() == 1) {
+                        if (const auto *top = above[0].get<Stmt>()) {
+                            if (isa<IfStmt>(top) || isa<WhileStmt>(top) || isa<DoStmt>(top) || isa<ForStmt>(top)) bare = true;
+                            if (const auto *logic = dyn_cast<BinaryOperator>(top)) bare = logic->isLogicalOp();
+                        }
+                    }
+                }
+            }
+        }
+        std::string compared = text + " == " + zero;
+        if (!bare) compared = "(" + compared + ")";
+        add_fix("non_boolean_condition", key, negation->getBeginLoc(), negation->getSubExpr()->getEndLoc(), compared);
+    }
+
+    // Whether converting a pointer or reference from `from` to `to` drops a
+    // const or volatile of what it points to.
+    static bool drops_qualifiers(QualType from, QualType to) {
+        QualType source = from->isPointerType() ? from->getPointeeType() : from;
+        QualType target = (to->isPointerType() || to->isReferenceType()) ? to->getPointeeType() : to;
+        if (source.isNull() || target.isNull()) return false;
+        Qualifiers have = source.getQualifiers();
+        Qualifiers want = target.getQualifiers();
+        return (have.hasConst() && !want.hasConst()) || (have.hasVolatile() && !want.hasVolatile());
+    }
+
+    // OC-0254: the named cast that does what the C-style or functional cast
+    // `stmt` does: `(T)e` and `T(e)` -> `static_cast<T>(e)`, `const_cast`,
+    // `reinterpret_cast`.  Nothing when the cast needs two named casts (it drops
+    // a qualifier and converts), is dependent, or is not written in one file.
+    void note_cast_fix(const Stmt *stmt) {
+        const auto *cast = dyn_cast<ExplicitCastExpr>(stmt);
+        if (cast == nullptr || !(isa<CStyleCastExpr>(cast) || isa<CXXFunctionalCastExpr>(cast))) return;
+        if (cast->isTypeDependent() || cast->isValueDependent()) return;
+        const Expr *operand = cast->getSubExprAsWritten();
+        QualType to = cast->getTypeAsWritten();
+        QualType from = operand->getType();
+        if (operand->isGLValue() && !to->isReferenceType()) from = from.getUnqualifiedType();
+        const char *name = "static_cast";
+        switch (cast->getCastKind()) {
+        case CK_Dependent: return;
+        case CK_BitCast: {
+            bool void_side = (from->isPointerType() && from->getPointeeType()->isVoidType()) ||
+                             (to->isPointerType() && to->getPointeeType()->isVoidType());
+            bool function_side = from->isFunctionPointerType() || to->isFunctionPointerType();
+            if (!void_side || function_side) name = "reinterpret_cast";
+            if ((from->isPointerType() || to->isReferenceType()) && drops_qualifiers(from, to)) return;
+            break;
+        }
+        case CK_LValueBitCast: case CK_LValueToRValueBitCast: case CK_IntegralToPointer: case CK_PointerToIntegral:
+        case CK_ReinterpretMemberPointer:
+            name = "reinterpret_cast";
+            if ((from->isPointerType() || to->isReferenceType()) && drops_qualifiers(from, to)) return;
+            break;
+        case CK_NoOp:
+            if ((from->isPointerType() && to->isPointerType()) || to->isReferenceType()) {
+                if (drops_qualifiers(from, to)) name = "const_cast";
+            }
+            break;
+        default:
+            if ((from->isPointerType() && to->isPointerType()) && drops_qualifiers(from, to)) return;
+            break;
+        }
+        std::string type_text;
+        SourceLocation begin = cast->getBeginLoc();
+        SourceLocation last = cast->getEndLoc();
+        std::string operand_text;
+        if (const auto *cstyle = dyn_cast<CStyleCastExpr>(cast)) {
+            SourceLocation open = cstyle->getLParenLoc();
+            SourceLocation close = cstyle->getRParenLoc();
+            if (open.isMacroID() || close.isMacroID()) return;
+            std::string inside = fix_source(open, close);
+            if (inside.size() < 2) return;
+            type_text = inside.substr(1, inside.size() - 2);
+            const Expr *inner = operand;
+            if (const auto *paren = dyn_cast<ParenExpr>(inner)) inner = paren->getSubExpr();
+            operand_text = fix_source(inner->getBeginLoc(), inner->getEndLoc());
+        } else {
+            const auto *functional = llvm::cast<CXXFunctionalCastExpr>(cast);
+            if (functional->getLParenLoc().isInvalid() || functional->getRParenLoc().isInvalid()) return;
+            TypeSourceInfo *info = functional->getTypeInfoAsWritten();
+            if (info == nullptr) return;
+            SourceRange written = info->getTypeLoc().getSourceRange();
+            type_text = fix_source(written.getBegin(), written.getEnd());
+            std::string inside = fix_source(functional->getLParenLoc(), functional->getRParenLoc());
+            if (inside.size() < 2) return;
+            operand_text = inside.substr(1, inside.size() - 2);
+        }
+        size_t first = type_text.find_first_not_of(" \t");
+        size_t final = type_text.find_last_not_of(" \t");
+        if (first == std::string::npos || operand_text.empty()) return;
+        type_text = type_text.substr(first, final - first + 1);
+        if (type_text.find('\n') != std::string::npos) return;
+        const LangOptions &lang = context_.getLangOpts();
+        if (!lang.CPlusPlus11 && type_text.back() == '>') type_text += " ";
+        if (!lang.CPlusPlus11 && type_text.front() == ':') type_text = " " + type_text;
+        add_fix("c_style_cast", begin, begin, last, std::string(name) + "<" + type_text + ">(" + operand_text + ")");
     }
 
     void add_ast_mark(const char *code, SourceLocation loc) {
@@ -9962,12 +10159,13 @@ public:
         return false;
     }
 
-    void check_boolean(const Expr *condition, SourceLocation owner) {
+    void check_boolean(const Expr *condition, SourceLocation owner, const UnaryOperator *negation = nullptr) {
         (void)owner;
         if (condition == nullptr || boolean_value(condition)) return;
         SourceLocation at = used_at(condition->IgnoreParenImpCasts()->getBeginLoc());
         if (at.isInvalid() || !user_location(sm_, at)) return;
         add_ast_mark("non_boolean_condition", at);
+        note_condition_fix(condition, negation);
     }
 
     void note_batch73(const Stmt *stmt) {
@@ -9983,7 +10181,7 @@ public:
         } else if (const auto *choice = dyn_cast<ConditionalOperator>(stmt)) {
             check_boolean(choice->getCond(), choice->getQuestionLoc());
         } else if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
-            if (unary->getOpcode() == UO_LNot) check_boolean(unary->getSubExpr(), unary->getOperatorLoc());
+            if (unary->getOpcode() == UO_LNot) check_boolean(unary->getSubExpr(), unary->getOperatorLoc(), unary);
         } else if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
             if (binary->isLogicalOp()) {
                 check_boolean(binary->getLHS(), binary->getOperatorLoc());
@@ -16006,6 +16204,7 @@ public:
         }
         if (isa<NullStmt>(stmt)) rec.before = char_before(stmt->getBeginLoc());
         if (!rec.role.empty() && !isa<CompoundStmt>(stmt)) note_fix_end(stmt, rec);
+        if (context_.getLangOpts().CPlusPlus) note_cast_fix(stmt);
         rec.errno_write = errno_write(stmt);
         if (const auto *list = dyn_cast<InitListExpr>(stmt)) note_init_list(list, rec);
         if (const auto *call = dyn_cast<CallExpr>(stmt)) {
@@ -16920,6 +17119,7 @@ private:
     std::map<const Stmt *, std::string> pending_shape_;
     std::map<FileID, std::string> ast_marks_;
     std::map<FileID, std::string> macro_marks_;           // FileRec.macro_marks
+    std::map<FileID, std::string> fix_marks_;             // FileRec.fix_marks
     mutable std::map<unsigned, SourceLocation> macro_origin_;  // used_at: file location -> macro location
     std::set<std::pair<FileID, unsigned>> macro_place_seen_;
     std::map<unsigned, SourceLocation> decl_begins_;

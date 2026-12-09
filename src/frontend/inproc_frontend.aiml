@@ -75,6 +75,7 @@
       - set: [file.line_classes, { call: [oc_file_text, unit, index, ClangFileText.line_classes] }]
       - set: [file.lexical_marks, { call: [oc_file_text, unit, index, ClangFileText.lexical_marks] }]
       - set: [file.macro_marks, { call: [oc_file_text, unit, index, ClangFileText.macro_marks] }]
+      - set: [file.fix_marks, { call: [oc_file_text, unit, index, ClangFileText.fix_marks] }]
       - return: file
 
 - def:

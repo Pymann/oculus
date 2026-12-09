@@ -40,7 +40,10 @@
                               - decl: [column_text, string, { at: [parts, 2] }]
                               - set: [where.line, { call: [line_text.parse_i32] }]
                               - set: [where.column, { call: [column_text.parse_i32] }]
-                              - call: [out.push, { call: [pos_finding, unit, where, rule_id, message] }]
+                              - decl: [hit, Finding, { call: [pos_finding, unit, where, rule_id, message] }]
+                              # the frontend's fix for this mark, if any (src/fix)
+                              - call: [attach_fix, file.fix_marks, code, hit]
+                              - call: [out.push, hit]
                         - set: [pick, { "+": [pick, 1] }]
             - set: [idx, { "+": [idx, 1] }]
 

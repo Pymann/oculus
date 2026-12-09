@@ -1,5 +1,7 @@
 # Range fixes (doc/autofix.md, class B): rules whose fix needs where the reported
-# code ends.  The frontend gives the end (IrNode.end_line, end_column) only when
+# code ends.  OC-0103 and OC-0254 get their replacement text from the frontend
+# (IrFile.fix_marks: the comparison of a condition, the named cast); OC-0109
+# builds its braces here.  The frontend gives the end (IrNode.end_line, end_column) only when
 # begin and end are written in one file outside macros; the rule copies it into
 # the finding.
 #
@@ -20,7 +22,7 @@
     args: []
     return: list<i32>
     body:
-      - decl: [ids, list<i32>, [109]]
+      - decl: [ids, list<i32>, [103, 109, 254]]
       - return: ids
 
 # An insertion of `text` before (line, column) of the finding's file.
@@ -90,6 +92,57 @@
       - call: [out.push, { call: [insert_edit, hit, hit.end_line, hit.end_column, " }"] }]
       - return: out
 
+# The text of `rows` from (line, column) to (end_line, end_column), "" when the
+# range is not in the file.
+- def:
+    name: rows_text
+    args: [[rows, list<string>], [first, list<i32>], [last, list<i32>]]
+    return: string
+    body:
+      - decl: [line, i32, { at: [first, 0] }]
+      - decl: [column, i32, { at: [first, 1] }]
+      - decl: [stop_line, i32, { at: [last, 0] }]
+      - decl: [stop_column, i32, { at: [last, 1] }]
+      - if: { condition: { "||": [{ lt: [line, 1] }, { gt: [stop_line, rows.len] }, { lt: [stop_line, line] }] }, then: [{ return: "" }] }
+      - decl: [pieces, list<string>]
+      - decl: [row_no, i32, line]
+      - while:
+          condition: { lte: [row_no, stop_line] }
+          body:
+            - decl: [row, string, { at: [rows, { "-": [row_no, 1] }] }]
+            - decl: [from, i32, 0]
+            - if: { condition: { eq: [row_no, line] }, then: [{ set: [from, { "-": [column, 1] }] }] }
+            - decl: [upto, i32, row.len]
+            - if: { condition: { eq: [row_no, stop_line] }, then: [{ set: [upto, { "-": [stop_column, 1] }] }] }
+            - if: { condition: { "||": [{ gt: [upto, row.len] }, { lt: [upto, from] }] }, then: [{ return: "" }] }
+            - call: [pieces.push, { call: [row.substr, from, { "-": [upto, from] }] }]
+            - set: [row_no, { "+": [row_no, 1] }]
+      - return: { call: [pieces.join, "\n"] }
+
+# OC-0103, OC-0254: the rule's replacement (Finding.fix_text) of the range the
+# frontend gave.
+- def:
+    name: replacement_fix
+    args: [[hit, Finding], [rows, list<string>]]
+    return: list<FixEdit>
+    body:
+      - decl: [out, list<FixEdit>]
+      - if: { condition: { "||": [{ eq: [hit.fix_text.len, 0] }, { eq: [hit.fix_line, 0] }] }, then: [{ return: out }] }
+      - decl: [first, list<i32>, [hit.fix_line, hit.fix_column]]
+      - decl: [last, list<i32>, [hit.end_line, hit.end_column]]
+      - decl: [old, string, { call: [rows_text, rows, first, last] }]
+      - if: { condition: { eq: [old.len, 0] }, then: [{ return: out }] }
+      - decl: [edit, FixEdit]
+      - set: [edit.file_name, hit.file_name]
+      - set: [edit.line, hit.fix_line]
+      - set: [edit.column, hit.fix_column]
+      - set: [edit.end_line, hit.end_line]
+      - set: [edit.end_column, hit.end_column]
+      - set: [edit.old_text, old]
+      - set: [edit.new_text, hit.fix_text]
+      - call: [out.push, edit]
+      - return: out
+
 # The edits that fix `hit` from the lines of its file; [] when the rule has no
 # range fix or the finding has no end.
 - def:
@@ -100,4 +153,5 @@
       - decl: [none, list<FixEdit>]
       - if: { condition: { eq: [hit.end_line, 0] }, then: [{ return: none }] }
       - if: { condition: { eq: [hit.rule_id, 109] }, then: [{ return: { call: [brace_fix, hit, rows] } }] }
+      - if: { condition: { gt: [hit.fix_text.len, 0] }, then: [{ return: { call: [replacement_fix, hit, rows] } }] }
       - return: none

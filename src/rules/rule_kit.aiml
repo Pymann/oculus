@@ -84,6 +84,47 @@
       - set: [hit.message, message]
       - return: hit
 
+# The fix the frontend found for the mark `code` at the finding's place, from
+# IrFile.fix_marks ("code:line:col:begin_line:begin_col:end_line:end_col:text;"):
+# sets fix_line, fix_column, end_line, end_column and fix_text (src/fix).
+- def:
+    name: attach_fix
+    args: [[fixes, string], [code, string], [hit, ref<Finding>]]
+    return: void
+    body:
+      - if: { condition: { eq: [fixes.len, 0] }, then: [{ return: [] }] }
+      - decl: [key, string, ";${code}:${hit.line}:${hit.column}:"]
+      - decl: [entries, string, ";${fixes}"]
+      - decl: [found, i32, { call: [entries.index_of, key] }]
+      - if: { condition: { lt: [found, 0] }, then: [{ return: [] }] }
+      - decl: [rest, string, { call: [entries.substr, { "+": [found, key.len] }] }]
+      - decl: [stop, i32, { call: [rest.index_of, ";"] }]
+      - if: { condition: { lt: [stop, 0] }, then: [{ return: [] }] }
+      - decl: [entry, string, { call: [rest.substr, 0, stop] }]
+      - decl: [parts, list<string>, { call: [entry.split, ":"] }]
+      - if: { condition: { lt: [parts.len, 5] }, then: [{ return: [] }] }
+      - decl: [pieces, list<string>]
+      - decl: [idx, i32, 4]
+      - while:
+          condition: { lt: [idx, parts.len] }
+          body:
+            - call: [pieces.push, { at: [parts, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - decl: [text, string, { call: [pieces.join, ":"] }]
+      - set: [text, { call: [text.replace, "%3B", ";"] }]
+      - set: [text, { call: [text.replace, "%0A", "\n"] }]
+      - set: [text, { call: [text.replace, "%0D", "\r"] }]
+      - set: [text, { call: [text.replace, "%25", "%"] }]
+      - decl: [begin_line, string, { at: [parts, 0] }]
+      - decl: [begin_column, string, { at: [parts, 1] }]
+      - decl: [stop_line, string, { at: [parts, 2] }]
+      - decl: [stop_column, string, { at: [parts, 3] }]
+      - set: [hit.fix_line, { call: [begin_line.parse_i32] }]
+      - set: [hit.fix_column, { call: [begin_column.parse_i32] }]
+      - set: [hit.end_line, { call: [stop_line.parse_i32] }]
+      - set: [hit.end_column, { call: [stop_column.parse_i32] }]
+      - set: [hit.fix_text, text]
+
 # Written by the user in this place: not a system header, not implicit, not an
 # instantiation of a template.
 - def:

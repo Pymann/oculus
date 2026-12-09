@@ -286,6 +286,15 @@ for fe in inproc json; do
     expect "fix-braces-again/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c11 --fix --fix-rules 109 $FXT/brace_fixes.c > /dev/null 2>&1; exit 0"
     expect "fix-braces-second/$fe" 0 - diff "$FXD/brace_fixes.second.c" "$FXT/brace_fixes.c"
     expect "fix-braces-none-left/$fe" 1 - sh -c "\"$OCULUS\" --frontend $fe --std c11 --single-rule 109 $FXT/brace_fixes.c 2>/dev/null | grep -q OC-0109"
+    # OC-0254 and OC-0103: the frontend picks the named cast and the comparison.
+    cp "$FXD/casts_conditions.cpp" "$FXT/casts_conditions.cpp"
+    cp "$FXD/conditions.c" "$FXT/conditions.c"
+    expect "fix-casts/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c++17 --fix --fix-rules 103,254 $FXT/casts_conditions.cpp > /dev/null 2>&1; exit 0"
+    expect "fix-casts-result/$fe" 0 - diff "$FXD/casts_conditions.fixed.cpp" "$FXT/casts_conditions.cpp"
+    expect "fix-casts-compile/$fe" 0 - "$("${LLVM_CONFIG:-llvm-config}" --bindir)/clang++" -std=c++17 -fsyntax-only "$FXT/casts_conditions.cpp"
+    expect "fix-conditions-c/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c11 --fix --fix-rules 103 $FXT/conditions.c > /dev/null 2>&1; exit 0"
+    expect "fix-conditions-c-result/$fe" 0 - diff "$FXD/conditions.fixed.c" "$FXT/conditions.c"
+    expect "fix-conditions-c-compile/$fe" 0 - "$("${LLVM_CONFIG:-llvm-config}" --bindir)/clang" -std=c11 -fsyntax-only "$FXT/conditions.c"
     rm -rf "$FXT"
 
     if tests/run_catalog.sh "$OCULUS" $fe; then :; else fails=$((fails + 1)); fi
