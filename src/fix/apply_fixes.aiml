@@ -1,0 +1,342 @@
+# `--fix` and `--fix-dry-run` (doc/autofix.md): the edits of the fixable findings
+# of a run, checked against the files and against each other, applied to the
+# files or shown as a unified diff.
+#
+# A finding is fixed only as a whole: all its edits or none.  It is left for a
+# later run when one of its edits touches an edit already taken (two fixes at the
+# same place; the next run reports and fixes it on the changed text) or when the
+# text at an edit is not the text the edit expects.  Findings in a macro body
+# (reported at a use) and suppressed findings are never fixed.
+
+- import: "src/report/finding.aiml"
+- import: "src/fix/fix_model.aiml"
+- import: "src/fix/token_fixes.aiml"
+
+# The rules whose fixes `--fix` applies when `--fix-rules` does not name others.
+- def:
+    name: default_fix_rules
+    args: []
+    return: list<i32>
+    body:
+      - return: { call: [token_fix_rules] }
+
+# "44, 109" -> [44, 109]; "all" or "" -> the default rules.  An id without a fix
+# goes to `problem`.
+- def:
+    name: parse_fix_rules
+    args: [[text, string], [problem, list<string>]]
+    return: list<i32>
+    body:
+      - decl: [known, list<i32>, { call: [default_fix_rules] }]
+      - if: { condition: { "||": [{ eq: [text.len, 0] }, { eq: [{ call: [regex.match, "\\s*all\\s*", text] }, 1] }] }, then: [{ return: known }] }
+      - decl: [out, list<i32>]
+      - decl: [parts, list<string>, { call: [text.split, ","] }]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, parts.len] }
+          body:
+            - decl: [raw, string, { at: [parts, idx] }]
+            - decl: [part, string, { call: [raw.trim] }]
+            - set: [part, { call: [regex.replace, "^(?:OC-)?0*", part, ""] }]
+            - decl: [rid, i32, { call: [part.parse_i32] }]
+            - if:
+                condition: { "||": [{ eq: [{ call: [regex.match, "[0-9]+", part] }, 0] }, { eq: [{ call: [known.contains, rid] }, false] }] }
+                then:
+                  - call: [problem.push, "--fix-rules: '${{ at: [parts, idx] }}' is not a rule with an automatic fix (${{ call: [fix_rule_names, known] }})"]
+                else:
+                  - call: [out.push, rid]
+            - set: [idx, { "+": [idx, 1] }]
+      - return: out
+
+# [24, 43] -> "OC-0024, OC-0043"
+- def:
+    name: fix_rule_names
+    args: [[ids, list<i32>]]
+    return: string
+    body:
+      - decl: [names, list<string>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, ids.len] }
+          body:
+            - call: [names.push, { call: [format_rule_id, { at: [ids, idx] }] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - return: { call: [names.join, ", "] }
+
+# A file to edit: its content, lines and line offsets, no edits yet.  A file
+# that cannot be read has no rows; no edit fits it.
+- def:
+    name: load_file_edits
+    args: [[file_name, string]]
+    return: FileEdits
+    body:
+      - decl: [plan, FileEdits]
+      - set: [plan.file_name, file_name]
+      - decl: [where, path, { call: [path.from_string, file_name] }]
+      - if: { condition: { eq: [{ call: [io.is_file, where] }, false] }, then: [{ return: plan }] }
+      - set: [plan.content, { call: [io.read_file, where] }]
+      - set: [plan.rows, { call: [plan.content.split, "\n"] }]
+      - decl: [offset, i32, 0]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, plan.rows.len] }
+          body:
+            - call: [plan.row_starts.push, offset]
+            - decl: [row, string, { at: [plan.rows, idx] }]
+            - set: [offset, { "+": [offset, { "+": [row.len, 1] }] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - return: plan
+
+# The byte offset of (line, column) in the file, -1 outside of it.
+- def:
+    name: offset_of
+    args: [[plan, ref<FileEdits>], [line, i32], [column, i32]]
+    return: i32
+    body:
+      - if: { condition: { "||": [{ lt: [line, 1] }, { gt: [line, plan.rows.len] }, { lt: [column, 1] }] }, then: [{ return: -1 }] }
+      - decl: [row, string, { at: [plan.rows, { "-": [line, 1] }] }]
+      - if: { condition: { gt: [column, { "+": [row.len, 1] }] }, then: [{ return: -1 }] }
+      - return: { "+": [{ at: [plan.row_starts, { "-": [line, 1] }] }, { "-": [column, 1] }] }
+
+# 0: the range is free; 1: this very edit was taken already (the same finding
+# from another unit); 2: it touches an edit taken before.
+- def:
+    name: edit_state
+    args: [[plan, ref<FileEdits>], [start, i32], [stop, i32], [text, string]]
+    return: i32
+    body:
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, plan.starts.len] }
+          body:
+            - decl: [other_start, i32, { at: [plan.starts, idx] }]
+            - decl: [other_stop, i32, { at: [plan.ends, idx] }]
+            - if:
+                condition: { "&&": [{ eq: [other_start, start] }, { eq: [other_stop, stop] }, { eq: [{ at: [plan.texts, idx] }, text] }] }
+                then: [{ return: 1 }]
+            - if: { condition: { "&&": [{ lte: [start, other_stop] }, { lte: [other_start, stop] }] }, then: [{ return: 2 }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - return: 0
+
+# Takes the edits of one finding into `plan`: 1 taken, 0 left for a later run
+# (touches another edit, or the text is not the expected one).
+- def:
+    name: take_edits
+    args: [[plan, ref<FileEdits>], [edits, list<FixEdit>]]
+    return: i32
+    body:
+      - decl: [starts, list<i32>]
+      - decl: [stops, list<i32>]
+      - decl: [states, list<i32>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, edits.len] }
+          body:
+            - decl: [edit, FixEdit, { at: [edits, idx] }]
+            - if: { condition: { neq: [edit.file_name, plan.file_name] }, then: [{ return: 0 }] }
+            - decl: [start, i32, { call: [offset_of, plan, edit.line, edit.column] }]
+            - decl: [stop, i32, { call: [offset_of, plan, edit.end_line, edit.end_column] }]
+            - if: { condition: { "||": [{ lt: [start, 0] }, { lt: [stop, start] }] }, then: [{ return: 0 }] }
+            - if: { condition: { neq: [{ call: [plan.content.substr, start, { "-": [stop, start] }] }, edit.old_text] }, then: [{ return: 0 }] }
+            - decl: [state, i32, { call: [edit_state, plan, start, stop, edit.new_text] }]
+            - if: { condition: { eq: [state, 2] }, then: [{ return: 0 }] }
+            - call: [starts.push, start]
+            - call: [stops.push, stop]
+            - call: [states.push, state]
+            - set: [idx, { "+": [idx, 1] }]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, edits.len] }
+          body:
+            - if:
+                condition: { eq: [{ at: [states, idx] }, 0] }
+                then:
+                  - decl: [edit, FixEdit, { at: [edits, idx] }]
+                  - call: [plan.starts.push, { at: [starts, idx] }]
+                  - call: [plan.ends.push, { at: [stops, idx] }]
+                  - call: [plan.texts.push, edit.new_text]
+                  - call: [plan.first_lines.push, edit.line]
+                  - call: [plan.last_lines.push, edit.end_line]
+            - set: [idx, { "+": [idx, 1] }]
+      - return: 1
+
+# The indexes of the plan's edits in the order of their start offsets (accepted
+# edits never touch, so their starts differ).
+- def:
+    name: edit_order
+    args: [[plan, ref<FileEdits>]]
+    return: list<i32>
+    body:
+      - decl: [sorted, list<i32>]
+      - call: [sorted.extend, plan.starts]
+      - call: [sorted.sort]
+      - decl: [order, list<i32>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, sorted.len] }
+          body:
+            - call: [order.push, { call: [plan.starts.index_of, { at: [sorted, idx] }] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - return: order
+
+# The text from offset `begin` to `stop` with the edits `order[first..last]`
+# applied (they lie inside it).
+- def:
+    name: edited_span
+    args: [[plan, ref<FileEdits>], [order, list<i32>], [first, i32], [last, i32], [span, list<i32>]]
+    return: string
+    body:
+      - decl: [pieces, list<string>]
+      - decl: [cursor, i32, { at: [span, 0] }]
+      - decl: [idx, i32, first]
+      - while:
+          condition: { lte: [idx, last] }
+          body:
+            - decl: [eid, i32, { at: [order, idx] }]
+            - decl: [start, i32, { at: [plan.starts, eid] }]
+            - call: [pieces.push, { call: [plan.content.substr, cursor, { "-": [start, cursor] }] }]
+            - call: [pieces.push, { at: [plan.texts, eid] }]
+            - set: [cursor, { at: [plan.ends, eid] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - call: [pieces.push, { call: [plan.content.substr, cursor, { "-": [{ at: [span, 1] }, cursor] }] }]
+      - return: { call: [pieces.join, ""] }
+
+# The file's content with all its edits.
+- def:
+    name: fixed_content
+    args: [[plan, ref<FileEdits>]]
+    return: string
+    body:
+      - decl: [order, list<i32>, { call: [edit_order, plan] }]
+      - decl: [span, list<i32>, [0, plan.content.len]]
+      - return: { call: [edited_span, plan, order, 0, { "-": [order.len, 1] }, span] }
+
+# The file's edits as unified diff hunks without context: edits on the same
+# lines form one hunk.
+- def:
+    name: file_diff
+    args: [[plan, ref<FileEdits>]]
+    return: string
+    body:
+      - decl: [order, list<i32>, { call: [edit_order, plan] }]
+      - decl: [out, list<string>, ["--- ${plan.file_name}\n+++ ${plan.file_name}\n"]]
+      - decl: [delta, i32, 0]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, order.len] }
+          body:
+            - decl: [first, i32, idx]
+            - decl: [top, i32, { at: [plan.first_lines, { at: [order, idx] }] }]
+            - decl: [bottom, i32, { at: [plan.last_lines, { at: [order, idx] }] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - while:
+                condition: { "&&": [{ lt: [idx, order.len] }, { lte: [{ at: [plan.first_lines, { at: [order, { call: [min_index, idx, order.len] }] }] }, bottom] }] }
+                body:
+                  - decl: [next_last, i32, { at: [plan.last_lines, { at: [order, idx] }] }]
+                  - if: { condition: { gt: [next_last, bottom] }, then: [{ set: [bottom, next_last] }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - decl: [begin, i32, { at: [plan.row_starts, { "-": [top, 1] }] }]
+            - decl: [last_row, string, { at: [plan.rows, { "-": [bottom, 1] }] }]
+            - decl: [stop, i32, { "+": [{ at: [plan.row_starts, { "-": [bottom, 1] }] }, last_row.len] }]
+            - decl: [span, list<i32>, [begin, stop]]
+            - decl: [block, string, { call: [edited_span, plan, order, first, { "-": [idx, 1] }, span] }]
+            - decl: [fresh, list<string>, { call: [block.split, "\n"] }]
+            - decl: [old_count, i32, { "+": [{ "-": [bottom, top] }, 1] }]
+            - decl: [new_top, i32, { "+": [top, delta] }]
+            - call: [out.push, "@@ -${top},${old_count} +${new_top},${fresh.len} @@\n"]
+            - decl: [row, i32, top]
+            - while:
+                condition: { lte: [row, bottom] }
+                body:
+                  - decl: [old_row, string, { at: [plan.rows, { "-": [row, 1] }] }]
+                  - call: [out.push, "-${old_row}\n"]
+                  - set: [row, { "+": [row, 1] }]
+            - decl: [fid, i32, 0]
+            - while:
+                condition: { lt: [fid, fresh.len] }
+                body:
+                  - decl: [new_row, string, { at: [fresh, fid] }]
+                  - call: [out.push, "+${new_row}\n"]
+                  - set: [fid, { "+": [fid, 1] }]
+            - set: [delta, { "+": [delta, { "-": [fresh.len, old_count] }] }]
+      - return: { call: [out.join, ""] }
+
+# `idx` itself when it is a valid index below `count`, else 0 (keeps the hunk
+# loop's look-ahead in range: its condition is evaluated as a whole).
+- def:
+    name: min_index
+    args: [[idx, i32], [count, i32]]
+    return: i32
+    body:
+      - if: { condition: { lt: [idx, count] }, then: [{ return: idx }] }
+      - return: 0
+
+# Plans the fixes of `findings` for the rules in `rules`: which findings are
+# fixed, the new contents and the diff.  Nothing is written.
+- def:
+    name: plan_fixes
+    args: [[findings, list<Finding>], [rules, list<i32>]]
+    return: FixResult
+    body:
+      - decl: [result, FixResult]
+      - decl: [index, map<string:i32>]
+      - decl: [plans, list<FileEdits>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, findings.len] }
+          body:
+            - decl: [hit, Finding, { at: [findings, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - decl: [wanted, bool, { call: [rules.contains, hit.rule_id] }]
+            - if: { condition: { "||": [{ gt: [hit.macro.len, 0] }, { gt: [hit.justification.len, 0] }, { eq: [hit.file_name.len, 0] }] }, then: [{ set: [wanted, false] }] }
+            - decl: [taken, i32, -1]
+            - if:
+                condition: wanted
+                then:
+                  - if:
+                      condition: { eq: [{ call: [index.has, hit.file_name] }, 0] }
+                      then:
+                        - call: [index.set, hit.file_name, plans.len]
+                        - call: [plans.push, { call: [load_file_edits, hit.file_name] }]
+                  - decl: [plan, ref<FileEdits>, { at: [plans, { call: [index.get, hit.file_name, 0] }] }]
+                  - decl: [edits, list<FixEdit>]
+                  - if:
+                      condition: { "&&": [{ gte: [hit.line, 1] }, { lte: [hit.line, plan.rows.len] }] }
+                      then:
+                        - set: [edits, { call: [token_fix, hit, { at: [plan.rows, { "-": [hit.line, 1] }] }] }]
+                  - if: { condition: { gt: [edits.len, 0] }, then: [{ set: [taken, { call: [take_edits, plan, edits] }] }] }
+            - if: { condition: { eq: [taken, 1] }, then: [{ call: [result.fixed.push, hit] }], else: [{ call: [result.left.push, hit] }] }
+            - if: { condition: { eq: [taken, 0] }, then: [{ set: [result.deferred, { "+": [result.deferred, 1] }] }] }
+      - decl: [diffs, list<string>]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, plans.len] }
+          body:
+            - decl: [plan, ref<FileEdits>, { at: [plans, idx] }]
+            - if:
+                condition: { gt: [plan.starts.len, 0] }
+                then:
+                  - call: [result.files.push, plan.file_name]
+                  - call: [result.contents.push, { call: [fixed_content, plan] }]
+                  - call: [diffs.push, { call: [file_diff, plan] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - set: [result.diff, { call: [diffs.join, ""] }]
+      - return: result
+
+# Writes the new contents of the planned files; a file that cannot be written
+# goes to `result.problems`.
+- def:
+    name: write_fixes
+    args: [[result, ref<FixResult>]]
+    return: void
+    body:
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, result.files.len] }
+          body:
+            - decl: [name, string, { at: [result.files, idx] }]
+            - if:
+                condition: { neq: [{ call: [io.write_file, { call: [path.from_string, name] }, { at: [result.contents, idx] }] }, 0] }
+                then:
+                  - call: [result.problems.push, "cannot write ${name}"]
+            - set: [idx, { "+": [idx, 1] }]

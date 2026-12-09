@@ -49,7 +49,8 @@ to be defined; do not treat anything below as a spec.
   that wires the parts; `src/config` CLI and `oculus.json`; `src/scan` compilation
   database, planner, scanner; `src/frontend` the `Frontend` interface (only a stub
   so far); `src/ir` the own IR; `src/metrics` metric providers; `src/rules` the
-  `Rule` interface, registry and rules; `src/report` findings and output formats.
+  `Rule` interface, registry and rules; `src/report` findings and output formats;
+  `src/fix` automatic fixes (`--fix`, doc/autofix.md).
 - Imports are written relative to the repository root.
 
 ## Build and CI

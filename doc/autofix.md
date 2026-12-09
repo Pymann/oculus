@@ -1,0 +1,154 @@
+# Automatic fixes and formatting (draft, not final)
+
+Which OC rules Oculus can fix by itself, how a fix is built and applied, and how a
+formatter fits in. Part 1 (token fixes, `--fix`, `--fix-dry-run`) is implemented in
+`src/fix/`; the rest is the plan.
+
+## 1. What "safe" means
+
+A fix is applied by `--fix` without asking only when it
+
+1. keeps the meaning of the program: the same types, the same overload chosen, the
+   same values; in practice the compiler emits the same machine code;
+2. depends only on code Clang has seen. Code in `#if` branches that are switched off
+   (other platforms, `__EMSCRIPTEN__`, debug builds) is invisible to the scan. A fix
+   whose correctness depends on how a name is used elsewhere (`const`, `static`,
+   removing an "unused" entity) can break exactly those branches, so it is not safe
+   when the function or file has skipped code (`IrNode.has_skipped_code`, the
+   skipped-name check of OC-0260/OC-0058);
+3. is local: one finding, one place, no change in another file or translation unit;
+4. can be checked: every edit carries the text it expects (`old_text`); when the
+   file no longer holds it there, the edit is not applied.
+
+Fixes that change behaviour (even for the better) or need a decision (a name, a
+type, an error path) are not automatic. Oculus may later offer them as
+suggestions (SARIF `fixes`, an IDE quick fix), never in `--fix`.
+
+## 2. Classification of the rules
+
+Counts are the findings of one large C++ code base (85,000 findings) to show
+where a fix pays off. Classes:
+
+- **A, token fix**: rewrite one token at the finding's place; needs only the
+  finding's position and the line's text. Implemented.
+- **B, range fix**: needs the extent of a statement, expression or declaration
+  (the IR has begin positions only; section 4 adds end positions). Safe by
+  construction.
+- **C, range fix with conditions**: safe only when the conditions listed hold;
+  `--fix` applies them only when the rule can check those conditions itself.
+- **D, not automatic**: a design change or a decision is needed.
+
+### A: token fixes (implemented)
+
+| Rule | Fix | Why it is safe |
+|---|---|---|
+| OC-0044 no_lowercase_l_suffix (2,265) | `100l` -> `100L`, `1.5f` -> `1.5F` | the suffix's case does not matter to the language |
+| OC-0043 unsigned_literal_suffix (167) | `0xFFFFFFFF` -> `0xFFFFFFFFU` | only hexadecimal, octal and binary literals: a literal that already has an unsigned type gets the same type with U. A decimal literal is left alone (with U it can get a smaller type) |
+| OC-0337 nullptr_only (1,593) | `NULL`, `0` -> `nullptr` | the rule fires only where the constant is converted to a pointer; `nullptr` converts to the same null pointer and cannot pick an integer overload the old code did not pick. A user macro (`NIL`) or `(void*)0` is left alone |
+| OC-0195 explicit_function_address (1,242) | `on_error` -> `&on_error` | a function designator decays to the same pointer; not applied after `::`, `.`, `->` or when `&` is written already |
+| OC-0024 no_digraphs | `<%` -> `{`, `<:` -> `[`, `%:` -> `#` ... | digraphs and their tokens are the same token |
+
+### B: range fixes (next)
+
+| Rule | Fix | Needs |
+|---|---|---|
+| OC-0109 braced_bodies (9,550) | `if (c) x;` -> `if (c) { x; }` | end of the body statement including its `;`; begin and end in the same file, not in a macro |
+| OC-0254 no_c_style_cast (7,522) | `(T)e` -> `static_cast<T>(e)` / `const_cast` / `reinterpret_cast` | the cast kind Clang chose (a C-style cast that was a static_cast becomes one, and so on; a cast that combines several named casts is left alone); ranges of type and operand |
+| OC-0103 boolean_condition (7,964) | `if (p)` -> `if (p != nullptr)`, `if (n)` -> `if (n != 0)` | the condition's range and type (pointer, integer, floating); parentheses when the condition is not a primary expression |
+| OC-0126 use_return_value (3,010) | `f();` -> `static_cast<void>(f());` (C: `(void)f();`) | the call's range. Mechanical, but it hides a possibly missing error check: offered as class C, opt-in with `--fix-rules 126` |
+| OC-0282 marked_override | `void run();` -> `void run() override;` | the end of the declarator before `;`, `= 0` or the body |
+| OC-0258 null_statement_alone | `a = 1;;` -> `a = 1;` | only after `;` or `}`; after `)` the `;` may be a loop's body |
+| OC-0114 switch_has_default, OC-0110 final_else | add `default: break;`, `else { }` | safe but adds code someone has to read; opt-in |
+
+### C: with conditions
+
+| Rule | Fix | Condition |
+|---|---|---|
+| OC-0260 const_if_unmodified (8,953) | `int n = f();` -> `const int n = f();` | the function has no skipped `#if` code that writes the name (already checked by the rule) and the declaration declares one variable |
+| OC-0058 pointer_to_const_if_possible | `char *s` -> `const char *s` | as OC-0260; for parameters also every declaration of the function in the project (phase 2) |
+| OC-0352 initialize_all_variables (2,631) | `int n;` -> `int n = 0;` / `T t{};` | only scalars and aggregates; it changes a read of an indeterminate value into a read of 0, which is the intended behaviour but not "the same program": opt-in |
+| OC-0346 single_declarator (562) | `int a, *b;` -> `int a; int *b;` | the declaration specifiers can be repeated (no tag definition, no attribute on the group) |
+| OC-0053 static_on_internal_decls | add `static` to the redeclaration | the declaration's begin |
+| OC-0262 global_namespace_contents (2,497) | wrap file-local entities into an unnamed namespace | only `static` functions and objects of a source file |
+
+### D: not automatic
+
+OC-0108 single_exit, OC-0248 sized_numeric_types (the right fixed-size type is a
+decision), OC-0133 pointer arithmetic, OC-0078/0080/0081 pointer casts, OC-0331,
+OC-0349 unscoped enums (changes every use), OC-0161 reserved names (renames across
+files), OC-0328 long_long_suffix (on LP64 `L` -> `LL` changes the type from long
+to long long), OC-0042 octal literals (the value has to be rewritten, decimal or
+hex is a choice), OC-0023 trigraphs (meaning depends on the language mode), all
+metric rules, all flow, thread, library and resource rules.
+
+## 3. How a fix runs
+
+```
+scan -> findings -> fold macro uses -> suppressions -> [fix] -> baseline -> report
+```
+
+- `src/fix/token_fixes.aiml`: class A, `token_fix(finding, line)` gives the edits.
+- `src/fix/apply_fixes.aiml`: `plan_fixes(findings, rules)` collects the edits of
+  the findings of the chosen rules; `write_fixes` writes the files.
+- A finding is fixed as a whole (all its edits or none). Findings in a user macro
+  body (reported at a use) and suppressed findings (`oculus-ignore`) are not fixed.
+- The same edit from several units (a header) is applied once.
+- An edit that overlaps or touches an edit taken before is left for the next run:
+  the order of two insertions at one place cannot be decided safely, and after
+  the first fix the second rule reports again on the changed text. `--fix` says
+  how many are left; running it again fixes them.
+- Edits are applied from the files' current content; an edit whose `old_text` is
+  not found at its place is skipped.
+
+Command line:
+
+```
+oculus -p build --fix                 apply the fixes, report what is left
+oculus -p build --fix-dry-run         print the fixes as a unified diff (no context
+                                      lines); exit 1 when there is something to fix
+oculus -p build --fix --fix-rules 44,337   only these rules' fixes
+```
+
+The report of a `--fix` run lists the findings that were not fixed; the exit code
+counts them. The diff applies with `patch -p0` or `git apply --unidiff-zero`.
+
+## 4. Next: end positions in the IR (class B and C)
+
+`IrNode` has a begin position only. The frontends add, for statements,
+expressions and declarations that a fixing rule needs:
+
+- `end`: the position after the last token (`Lexer::getLocForEndOfToken`), and
+  for a statement that ends with `;` the position after the `;`;
+- `range_in_file`: begin and end lie in the same file and neither in a macro;
+  rules fix only such nodes.
+
+The rule that reports the finding builds its edits (it has the node, the types and
+the cast kind) and puts them into `Finding.edits`; `plan_fixes` takes rule edits
+and token fixes alike. The unit cache keeps the edits with the findings.
+
+## 5. Formatter
+
+A formatter is a separate command, `oculus format`, not part of `--fix`: it
+changes white space only, and it must be possible to run it on files that do not
+compile.
+
+Recommended: Clang's libFormat (Apache 2.0 with LLVM exception, no GPL), linked
+into the shim that already holds LLVM statically, behind our own interface
+(`oc_format(text, style, file name) -> text`), so that an own formatter can replace
+it later without changing the command:
+
+```
+oculus format [-i] [--check] [--style FILE] FILES...
+    -i        rewrite the files
+    --check   exit 1 and one finding per file that is not formatted
+              (file:line:col: OC-xxxx: the file is not formatted)
+```
+
+The style is a `format` section of `oculus.json` (our own keys, mapped to
+libFormat options), with `.clang-format` as fallback so existing projects keep
+their style. `--fix` runs the formatter on the changed lines afterwards when
+`format.after_fix` is set, so that inserted braces follow the project style.
+
+An own formatter in AIML on Oculus' lexer is possible but needs a full layout
+engine (line breaking with penalties, alignment, comment reflow) to come close to
+clang-format; that is weeks of work with no gain for the user at first.

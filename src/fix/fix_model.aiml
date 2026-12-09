@@ -1,0 +1,53 @@
+# The models of automatic fixes (doc/autofix.md).  A fix is a list of text edits;
+# each edit replaces the characters from (line, column) up to (end_line,
+# end_column), exclusive, by `new_text`.  Lines and columns count from 1, columns
+# in bytes, as Clang counts them.  `old_text` is the text the edit expects there:
+# an edit whose place no longer holds it is not applied.
+
+- import: "src/report/finding.aiml"
+
+- model:
+    name: FixEdit
+    fields:
+      - [file_name, string, ""]
+      - [line, i32, 0]
+      - [column, i32, 0]
+      - [end_line, i32, 0]
+      - [end_column, i32, 0]
+      - [old_text, string, ""]
+      - [new_text, string, ""]
+
+# What `--fix` and `--fix-dry-run` did with the findings of a run.
+- model:
+    name: FixResult
+    fields:
+      # the findings whose edits are applied, and every other finding
+      - [fixed, list<Finding>]
+      - [left, list<Finding>]
+      # fixable findings left for a later run: their edits touch an edit taken
+      # before, or the text at their place is not what the edit expects
+      - [deferred, i32, 0]
+      # the files changed, in the order of their first edit
+      - [files, list<string>]
+      # their new content, one entry per file
+      - [contents, list<string>]
+      # the changes as a unified diff without context lines
+      - [diff, string, ""]
+      # files that could not be written
+      - [problems, list<string>]
+
+# One file's accepted edits as byte offsets into its content.
+- model:
+    name: FileEdits
+    fields:
+      - [file_name, string, ""]
+      - [content, string, ""]
+      # the content split at "\n", and the offset at which each line starts
+      - [rows, list<string>]
+      - [row_starts, list<i32>]
+      # per accepted edit: start and end offset, new text, first and last line
+      - [starts, list<i32>]
+      - [ends, list<i32>]
+      - [texts, list<string>]
+      - [first_lines, list<i32>]
+      - [last_lines, list<i32>]

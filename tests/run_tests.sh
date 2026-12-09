@@ -33,6 +33,15 @@ expect() {
     echo "PASS $name"
 }
 
+# --fix-rules 24 changes only the digraphs: the diff has pair[2] and no nullptr.
+fix_rules_filter() {
+    local diff
+    diff="$("$OCULUS" --frontend "$1" --std c++17 --fix-dry-run --fix-rules 24 "$2" 2>/dev/null)"
+    echo "$diff" | grep -qF 'int pair[2] = {1, 2};' || return 1
+    if echo "$diff" | grep -qF nullptr; then return 1; fi
+    return 0
+}
+
 FIX=tests/e2e/fixture
 FB=tests/e2e/fallback
 expect version 0 - "$OCULUS" --version
@@ -247,6 +256,23 @@ for fe in inproc json; do
     "$OCULUS" $CA --cache $CT/c >/dev/null 2>&1; "$OCULUS" $CA --format html 2>/dev/null | sed "s/Analysis time [^<]*//" > $CT/plain.html
     expect "cache-html/$fe" 0 - sh -c "\"$OCULUS\" $CA --cache $CT/c --format html 2>$CT/err | sed 's/Analysis time [^<]*//' > $CT/r.html; grep -q '2 unit(s) unchanged' $CT/err && grep -q 'id=\"metrics\"' $CT/r.html && cmp -s $CT/r.html $CT/plain.html"
     rm -rf "$CT"
+
+    # Automatic fixes (doc/autofix.md, tests/e2e/fixes): the dry run's diff and
+    # --fix give the expected file, which still compiles and has nothing left to fix.
+    FXD=tests/e2e/fixes
+    FXT="$(mktemp -d)"
+    cp "$FXD/token_fixes.cpp" "$FXT/token_fixes.cpp"
+    expect "fix-dry-run/$fe" 1 - sh -c "\"$OCULUS\" --frontend $fe --std c++17 --fix-dry-run $FXT/token_fixes.cpp 2>/dev/null > $FXT/fix.diff"
+    expect "fix-diff-applies/$fe" 0 - sh -c "patch -s -o $FXT/patched.cpp $FXT/token_fixes.cpp < $FXT/fix.diff && diff $FXD/token_fixes.fixed.cpp $FXT/patched.cpp"
+    expect "fix-unchanged-by-dry-run/$fe" 0 - cmp "$FXD/token_fixes.cpp" "$FXT/token_fixes.cpp"
+    expect "fix/$fe" 1 - sh -c "\"$OCULUS\" --frontend $fe --std c++17 --fix $FXT/token_fixes.cpp > /dev/null 2>&1"
+    expect "fix-result/$fe" 0 - diff "$FXD/token_fixes.fixed.cpp" "$FXT/token_fixes.cpp"
+    expect "fix-nothing-left/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c++17 --fix-dry-run $FXT/token_fixes.cpp 2>/dev/null"
+    expect "fix-compiles/$fe" 0 - "$("${LLVM_CONFIG:-llvm-config}" --bindir)/clang++" -std=c++17 -fsyntax-only "$FXT/token_fixes.cpp"
+    expect "fix-rules-filter/$fe" 0 - fix_rules_filter "$fe" "$FXD/token_fixes.cpp"
+    expect "fix-rules-unknown/$fe" 2 - sh -c "\"$OCULUS\" --frontend $fe --fix --fix-rules 108 $FXD/token_fixes.cpp 2>/dev/null"
+    expect "fix-and-dry-run/$fe" 2 - sh -c "\"$OCULUS\" --frontend $fe --fix --fix-dry-run $FXD/token_fixes.cpp 2>/dev/null"
+    rm -rf "$FXT"
 
     if tests/run_catalog.sh "$OCULUS" $fe; then :; else fails=$((fails + 1)); fi
 done

@@ -266,6 +266,9 @@ oculus [-p BUILD_DIR] [PATHS ...]
     --cache DIR          incremental: unchanged units come from the unit cache in DIR
     --compliance FILE    per rule of the guideline in FILE: compliant, deviations, violated, not checked
     --custom-rules, --no-custom-rules   the custom rules on or off (over custom_rules.enabled)
+    --fix                apply the automatic fixes to the files (doc/autofix.md)
+    --fix-dry-run        print the automatic fixes as a unified diff instead of the report
+    --fix-rules LIST     only the fixes of these rules (44,337 or OC-0044,...)
 
 oculus split-db -p BUILD_DIR -o OUT_DIR
 

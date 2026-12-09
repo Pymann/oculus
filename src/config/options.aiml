@@ -52,6 +52,12 @@
       # --compliance FILE: the compliance overview of the guideline in FILE
       - [compliance, string, ""]
       - [source_root, string, ""]
+      # --fix: apply the automatic fixes to the files; --fix-dry-run: print them as
+      # a unified diff instead of the report; --fix-rules 44,109: only these rules'
+      # fixes (src/fix, doc/autofix.md)
+      - [fix, bool, false]
+      - [fix_dry_run, bool, false]
+      - [fix_rules, string, ""]
       # `oculus trend --last N`: only the last N runs (0: all)
       - [last, i32, 0]
       - [version, bool, false]
@@ -129,3 +135,7 @@
       - [cache, string, ""]
       # --compliance FILE or "compliance" of oculus.json ("" none)
       - [compliance, string, ""]
+      # --fix, --fix-dry-run and the rules whose fixes they apply
+      - [fix, bool, false]
+      - [fix_dry_run, bool, false]
+      - [fix_rules, list<i32>]

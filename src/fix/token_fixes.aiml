@@ -1,0 +1,166 @@
+# Token fixes (doc/autofix.md, class A): rules whose finding stands at one token
+# that can be rewritten from the text of its line alone, without the IR.  Each
+# fixer checks that the text at the finding's place is the token the rule
+# reported; when it is not (a macro, a changed file, an unexpected spelling) it
+# gives no edit and the finding stays.
+#
+#   OC-0024 digraphs            <% %> <: :> %: %:%:  ->  { } [ ] # ##
+#   OC-0043 unsigned suffix     0xFFFFFFFF  ->  0xFFFFFFFFU   (hex, octal, binary only)
+#   OC-0044 upper-case suffix   100l, 1.5f  ->  100L, 1.5F
+#   OC-0195 function address    on_error    ->  &on_error
+#   OC-0337 nullptr             NULL, 0     ->  nullptr      (C++)
+
+- import: "src/report/finding.aiml"
+- import: "src/fix/fix_model.aiml"
+
+# The rules that have a token fix.
+- def:
+    name: token_fix_rules
+    args: []
+    return: list<i32>
+    body:
+      - decl: [ids, list<i32>, [24, 43, 44, 195, 337]]
+      - return: ids
+
+# An edit on the finding's line: `old` at byte offset `start` (from 0) becomes `fresh`.
+- def:
+    name: line_edit
+    args: [[hit, Finding], [start, i32], [old, string], [fresh, string]]
+    return: FixEdit
+    body:
+      - decl: [edit, FixEdit]
+      - set: [edit.file_name, hit.file_name]
+      - set: [edit.line, hit.line]
+      - set: [edit.column, { "+": [start, 1] }]
+      - set: [edit.end_line, hit.line]
+      - set: [edit.end_column, { "+": [{ "+": [start, old.len] }, 1] }]
+      - set: [edit.old_text, old]
+      - set: [edit.new_text, fresh]
+      - return: edit
+
+# The preprocessing number at the start of `rest` ("" if none): digits, letters,
+# `_`, `.`, `'` and a sign after an exponent letter.
+- def:
+    name: pp_number
+    args: [[rest, string]]
+    return: string
+    body:
+      - decl: [parts, list<string>, { call: [regex.find, "^\\.?[0-9](?:[eEpP][+-]|[0-9A-Za-z_.'])*", rest] }]
+      - if: { condition: { eq: [parts.len, 0] }, then: [{ return: "" }] }
+      - return: { at: [parts, 0] }
+
+# Whether the number is a floating literal: a hexadecimal one with a binary
+# exponent, a decimal one with a point or an exponent.
+- def:
+    name: floating_number
+    args: [[num, string]]
+    return: bool
+    body:
+      - if: { condition: { eq: [{ call: [regex.search, "^0[xX]", num] }, 0] }, then: [{ return: { gte: [{ call: [regex.search, "[pP]", num] }, 0] } }] }
+      - return: { gte: [{ call: [regex.search, "[.eE]", num] }, 0] }
+
+# OC-0044: the suffix of the literal at `start` in upper case.  User-defined
+# literals (`_` in the token) and suffixes with digits (f16) are left alone.
+- def:
+    name: upper_suffix_fix
+    args: [[hit, Finding], [row, string], [start, i32]]
+    return: list<FixEdit>
+    body:
+      - decl: [out, list<FixEdit>]
+      - decl: [num, string, { call: [pp_number, { call: [row.substr, start] }] }]
+      - if: { condition: { "||": [{ eq: [num.len, 0] }, { gte: [{ call: [regex.search, "_", num] }, 0] }] }, then: [{ return: out }] }
+      - decl: [pattern, string, "[uUlLzZ]+$"]
+      - if: { condition: { call: [floating_number, num] }, then: [{ set: [pattern, "[fFlL]$"] }] }
+      - decl: [parts, list<string>, { call: [regex.find, pattern, num] }]
+      - if: { condition: { eq: [parts.len, 0] }, then: [{ return: out }] }
+      - decl: [suffix, string, { at: [parts, 0] }]
+      - decl: [upper, string, { call: [suffix.upper] }]
+      - if: { condition: { eq: [suffix, upper] }, then: [{ return: out }] }
+      - call: [out.push, { call: [line_edit, hit, { "-": [{ "+": [start, num.len] }, suffix.len] }, suffix, upper] }]
+      - return: out
+
+# OC-0043: U after the digits of a hexadecimal, octal or binary literal.  A
+# decimal literal is left alone: with U it may get another type.
+- def:
+    name: unsigned_suffix_fix
+    args: [[hit, Finding], [row, string], [start, i32]]
+    return: list<FixEdit>
+    body:
+      - decl: [out, list<FixEdit>]
+      - decl: [num, string, { call: [pp_number, { call: [row.substr, start] }] }]
+      - if: { condition: { eq: [{ call: [regex.match, "(?:0[xX][0-9a-fA-F']+|0[bB][01']+|0[0-7']+)[lLzZ]*", num] }, 0] }, then: [{ return: out }] }
+      - decl: [parts, list<string>, { call: [regex.find, "^(?:0[xX][0-9a-fA-F']+|0[bB][01']+|0[0-7']+)", num] }]
+      - decl: [digits, string, { at: [parts, 0] }]
+      - call: [out.push, { call: [line_edit, hit, { "+": [start, digits.len] }, "", "U"] }]
+      - return: out
+
+# OC-0024: the digraph at `start` (two adjacent ones for `<::>`) as plain tokens.
+- def:
+    name: digraph_fix
+    args: [[hit, Finding], [row, string], [start, i32]]
+    return: list<FixEdit>
+    body:
+      - decl: [out, list<FixEdit>]
+      - decl: [rest, string, { call: [row.substr, start] }]
+      - if:
+          condition: { call: [rest.starts_with, "%:%:"] }
+          then:
+            - call: [out.push, { call: [line_edit, hit, start, "%:%:", "##"] }]
+            - return: out
+      - if:
+          condition: { call: [rest.starts_with, "<::>"] }
+          then:
+            - call: [out.push, { call: [line_edit, hit, start, "<::>", "[]"] }]
+            - return: out
+      - decl: [plain, map<string:string>, { "<%": "{", "%>": "}", "<:": "[", ":>": "]", "%:": "#" }]
+      - decl: [two, string, { call: [rest.substr, 0, 2] }]
+      - if: { condition: { eq: [{ call: [plain.has, two] }, 0] }, then: [{ return: out }] }
+      - call: [out.push, { call: [line_edit, hit, start, two, { call: [plain.get, two, ""] }] }]
+      - return: out
+
+# OC-0337: NULL or a literal 0 at `start` becomes nullptr.  Anything else at the
+# place (a user macro such as NIL, `(void*)0`) is left alone.
+- def:
+    name: nullptr_fix
+    args: [[hit, Finding], [row, string], [start, i32]]
+    return: list<FixEdit>
+    body:
+      - decl: [out, list<FixEdit>]
+      - decl: [prev, string, ""]
+      - if: { condition: { gt: [start, 0] }, then: [{ set: [prev, { call: [row.substr, { "-": [start, 1] }, 1] }] }] }
+      - if: { condition: { eq: [{ call: [regex.match, "[A-Za-z0-9_.']", prev] }, 1] }, then: [{ return: out }] }
+      - decl: [parts, list<string>, { call: [regex.find, "^(NULL|0[xX]?0*[uUlL]*)(?:[^A-Za-z0-9_.']|$)", { call: [row.substr, start] }] }]
+      - if: { condition: { eq: [parts.len, 0] }, then: [{ return: out }] }
+      - call: [out.push, { call: [line_edit, hit, start, { at: [parts, 1] }, "nullptr"] }]
+      - return: out
+
+# OC-0195: & before the function name at `start`.  Only when the name starts
+# there (not after `::`, `.` or `->`) and no & is written already.
+- def:
+    name: function_address_fix
+    args: [[hit, Finding], [row, string], [start, i32]]
+    return: list<FixEdit>
+    body:
+      - decl: [out, list<FixEdit>]
+      - if: { condition: { eq: [{ call: [regex.search, "^(?:[A-Za-z_]|::)", { call: [row.substr, start] }] }, -1] }, then: [{ return: out }] }
+      - decl: [lead, string, { call: [regex.replace, "\\s+$", { call: [row.substr, 0, start] }, ""] }]
+      - if: { condition: { gte: [{ call: [regex.search, "[A-Za-z0-9_:.>&]$", lead] }, 0] }, then: [{ return: out }] }
+      - call: [out.push, { call: [line_edit, hit, start, "", "&"] }]
+      - return: out
+
+# The edits that fix `hit` from `row`, the text of its line; [] when the rule has
+# no token fix or the text is not what the rule reported.
+- def:
+    name: token_fix
+    args: [[hit, Finding], [row, string]]
+    return: list<FixEdit>
+    body:
+      - decl: [none, list<FixEdit>]
+      - decl: [start, i32, { "-": [hit.column, 1] }]
+      - if: { condition: { "||": [{ lt: [start, 0] }, { gte: [start, row.len] }] }, then: [{ return: none }] }
+      - if: { condition: { eq: [hit.rule_id, 44] }, then: [{ return: { call: [upper_suffix_fix, hit, row, start] } }] }
+      - if: { condition: { eq: [hit.rule_id, 43] }, then: [{ return: { call: [unsigned_suffix_fix, hit, row, start] } }] }
+      - if: { condition: { eq: [hit.rule_id, 24] }, then: [{ return: { call: [digraph_fix, hit, row, start] } }] }
+      - if: { condition: { eq: [hit.rule_id, 337] }, then: [{ return: { call: [nullptr_fix, hit, row, start] } }] }
+      - if: { condition: { eq: [hit.rule_id, 195] }, then: [{ return: { call: [function_address_fix, hit, row, start] } }] }
+      - return: none

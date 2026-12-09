@@ -18,13 +18,14 @@
 - import: "src/report/suppressions.aiml"
 - import: "src/report/trend_render.aiml"
 - import: "src/report/compliance.aiml"
+- import: "src/fix/apply_fixes.aiml"
 
 - def:
     name: usage_text
     args: []
     return: string
     body:
-      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv|sarif|html]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\n              [-k|--keep-going]   (project rules also when units had compile errors)\n              [--no-macro-uses]   (a violation in a macro body once at the macro, not at each use)\n              [--count-macro-uses]   (the finding at the macro says how often the macro is used)\n              [--custom-rules|--no-custom-rules]   (switch the custom rules of oculus.json, such as its naming rules, on or off)\n              [--loc]   (lines per file and language, function sizes and their statistics, no findings)\n              [-o|--output FILE]   (the report to FILE instead of stdout)\n              [--baseline FILE|REVISION]   (report only new findings: text and csv list them, json, sarif and html mark new, unchanged and fixed)\n              [--save-baseline FILE]   (also write the JSON report with fingerprints, a baseline for later runs)\n              [--store DIR [--store-branch NAME] [--tag NAME] [--no-record]]   (keep the run as a commit of the bare git repository DIR; compared with its tag baseline, else the run before)\n              [--source-root DIR]   (fingerprint paths relative to DIR, default .)\n              [--cache DIR]   (incremental: a unit whose command, files and settings are unchanged is taken from DIR)\n              [--compliance FILE]   (per rule of the guideline in FILE: compliant, with deviations, violated or not checked; html and json)\n       oculus split-db -p BUILD_DIR -o OUT_DIR   (one compilation database per program of a CMake/Ninja build)\n       oculus trend [--store DIR] [--store-branch NAME] [--last N] [--format text|json|csv|html] [-o FILE]   (findings and metrics over the runs of a store)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings (with a baseline: new findings), 2 error\n"
+      - return: "usage: oculus [-p BUILD_DIR] [PATHS ...] [--config FILE] [--format text|json|csv|sarif|html]\n              [--threshold info|warn|error] [--jobs N] [--single-rule ID]\n              [-I DIR] [-D NAME[=VALUE]] [--std STD]   (only for PATHS without -p)\n              [--frontend inproc|json]   (Clang in this process, or one worker process per unit)\n              [-k|--keep-going]   (project rules also when units had compile errors)\n              [--no-macro-uses]   (a violation in a macro body once at the macro, not at each use)\n              [--count-macro-uses]   (the finding at the macro says how often the macro is used)\n              [--custom-rules|--no-custom-rules]   (switch the custom rules of oculus.json, such as its naming rules, on or off)\n              [--loc]   (lines per file and language, function sizes and their statistics, no findings)\n              [-o|--output FILE]   (the report to FILE instead of stdout)\n              [--baseline FILE|REVISION]   (report only new findings: text and csv list them, json, sarif and html mark new, unchanged and fixed)\n              [--save-baseline FILE]   (also write the JSON report with fingerprints, a baseline for later runs)\n              [--store DIR [--store-branch NAME] [--tag NAME] [--no-record]]   (keep the run as a commit of the bare git repository DIR; compared with its tag baseline, else the run before)\n              [--source-root DIR]   (fingerprint paths relative to DIR, default .)\n              [--cache DIR]   (incremental: a unit whose command, files and settings are unchanged is taken from DIR)\n              [--compliance FILE]   (per rule of the guideline in FILE: compliant, with deviations, violated or not checked; html and json)\n              [--fix | --fix-dry-run] [--fix-rules ID,...]   (apply the automatic fixes to the files, or print them as a diff; doc/autofix.md)\n       oculus split-db -p BUILD_DIR -o OUT_DIR   (one compilation database per program of a CMake/Ninja build)\n       oculus trend [--store DIR] [--store-branch NAME] [--last N] [--format text|json|csv|html] [-o FILE]   (findings and metrics over the runs of a store)\nFindings: file:line:col: RULE-ID: message\nExit code: 0 no findings, 1 findings (with a baseline: new findings), 2 error\n"
 
 # The translation units of this scan: the compilation database, else the paths.
 - def:
@@ -243,6 +244,34 @@
       - decl: [every, list<Finding>]
       - decl: [kept_part, list<Finding>, split.kept]
       - decl: [suppressed_part, list<Finding>, split.suppressed]
+      # --fix, --fix-dry-run (src/fix/apply_fixes.aiml): the fixed findings leave
+      # the report; the dry run prints the diff instead of the report
+      - if:
+          condition: { "||": [opts.fix, opts.fix_dry_run] }
+          then:
+            - decl: [repair, FixResult, { call: [plan_fixes, kept_part, opts.fix_rules] }]
+            - decl: [verb, string, "fixable"]
+            - if:
+                condition: opts.fix
+                then:
+                  - call: [write_fixes, repair]
+                  - set: [verb, "fixed"]
+                  - if:
+                      condition: { gt: [repair.problems.len, 0] }
+                      then:
+                        - decl: [fix_why, string, { call: [repair.problems.join, "\noculus: error: "] }]
+                        - call: [io.write, io.stderr, "oculus: error: ${fix_why}\n"]
+                        - return: 2
+            - decl: [later, string, ""]
+            - if: { condition: { gt: [repair.deferred, 0] }, then: [{ set: [later, "; ${repair.deferred} more after the next run (their edits touch another fix or the text changed)"] }] }
+            - call: [io.write, io.stderr, "oculus: note: ${repair.fixed.len} finding(s) ${verb} in ${repair.files.len} file(s) (${{ call: [fix_rule_names, opts.fix_rules] }})${later}\n"]
+            - if:
+                condition: opts.fix_dry_run
+                then:
+                  - if: { condition: { eq: [{ call: [emit_report, repair.diff, opts.output] }, false] }, then: [{ return: 2 }] }
+                  - if: { condition: { gt: [repair.files.len, 0] }, then: [{ return: 1 }] }
+                  - return: 0
+            - set: [kept_part, repair.left]
       - call: [every.extend, kept_part]
       - call: [every.extend, suppressed_part]
       # the baseline (a file or the run store) and what changed against it

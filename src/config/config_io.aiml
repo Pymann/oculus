@@ -2,6 +2,7 @@
 
 - import: "src/config/options.aiml"
 - import: "src/report/finding.aiml"
+- import: "src/fix/apply_fixes.aiml"
 
 - class:
     name: ConfigIO
@@ -84,6 +85,12 @@
             - set: [opts.save_baseline, cli.save_baseline]
             - set: [opts.tag, cli.tag]
             - set: [opts.no_record, cli.no_record]
+            # automatic fixes (src/fix/apply_fixes.aiml)
+            - set: [opts.fix, cli.fix]
+            - set: [opts.fix_dry_run, cli.fix_dry_run]
+            - set: [opts.fix_rules, { call: [parse_fix_rules, cli.fix_rules, problems] }]
+            - if: { condition: { "&&": [cli.fix, cli.fix_dry_run] }, then: [{ call: [problems.push, "--fix and --fix-dry-run exclude each other"] }] }
+            - if: { condition: { "&&": [opts.loc, { "||": [cli.fix, cli.fix_dry_run] }] }, then: [{ call: [problems.push, "--loc writes metrics only; --fix and --fix-dry-run need a scan for findings"] }] }
             - call: [<.check_history, opts, problems]
             - set: [opts.paths, cli.positional]
             - set: [opts.fallback, project.fallback]

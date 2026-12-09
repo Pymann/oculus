@@ -1,0 +1,113 @@
+# Token fixes and the fix plan (src/fix): edits from a line's text, conflicts,
+# duplicates, the new content and the diff.
+
+- import: "src/fix/apply_fixes.aiml"
+
+- def:
+    name: expect_text
+    args: [[what, string], [got, string], [want, string]]
+    return: i32
+    body:
+      - if: { condition: { eq: [got, want] }, then: [{ return: 0 }] }
+      - call: [io.write, io.stderr, "FAIL ${what}: got [${got}] want [${want}]\n"]
+      - return: 1
+
+- def:
+    name: finding_at
+    args: [[rule_id, i32], [line, i32], [column, i32]]
+    return: Finding
+    body:
+      - decl: [hit, Finding]
+      - set: [hit.file_name, "/tmp/oculus_test_fixes.cpp"]
+      - set: [hit.rule_id, rule_id]
+      - set: [hit.line, line]
+      - set: [hit.column, column]
+      - return: hit
+
+# The line `row` with the token fix of the rule at `column` applied, or "none".
+- def:
+    name: fixed_line
+    args: [[rule_id, i32], [row, string], [column, i32]]
+    return: string
+    body:
+      - decl: [edits, list<FixEdit>, { call: [token_fix, { call: [finding_at, rule_id, 1, column] }, row] }]
+      - if: { condition: { eq: [edits.len, 0] }, then: [{ return: "none" }] }
+      - decl: [edit, FixEdit, { at: [edits, 0] }]
+      - decl: [head, string, { call: [row.substr, 0, { "-": [edit.column, 1] }] }]
+      - decl: [tail, string, { call: [row.substr, { "-": [edit.end_column, 1] }] }]
+      - return: "${head}${edit.new_text}${tail}"
+
+- def:
+    name: main
+    args: []
+    return: i32
+    body:
+      - decl: [fails, i32, 0]
+      # OC-0044 upper-case suffixes
+      - set: [fails, { "+": [fails, { call: [expect_text, "44 long", { call: [fixed_line, 44, "x = 100l;", 5] }, "x = 100L;"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "44 ull", { call: [fixed_line, 44, "x = 7ull + y;", 5] }, "x = 7ULL + y;"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "44 float", { call: [fixed_line, 44, "f = 1.5f;", 5] }, "f = 1.5F;"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "44 exp", { call: [fixed_line, 44, "f = 1e-5f;", 5] }, "f = 1e-5F;"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "44 hex digit f", { call: [fixed_line, 44, "m = 0xffu;", 5] }, "m = 0xffU;"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "44 udl", { call: [fixed_line, 44, "d = 10_km;", 5] }, "none"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "44 upper", { call: [fixed_line, 44, "x = 100L;", 5] }, "none"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "44 not a number", { call: [fixed_line, 44, "x = LIMIT;", 5] }, "none"] }] }]
+      # OC-0043 U on hexadecimal, octal and binary literals only
+      - set: [fails, { "+": [fails, { call: [expect_text, "43 hex", { call: [fixed_line, 43, "m = 0xFFFFFFFF;", 5] }, "m = 0xFFFFFFFFU;"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "43 hex long", { call: [fixed_line, 43, "m = 0x80000000L;", 5] }, "m = 0x80000000UL;"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "43 decimal", { call: [fixed_line, 43, "m = 3000000000;", 5] }, "none"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "43 has u", { call: [fixed_line, 43, "m = 0xFFu;", 5] }, "none"] }] }]
+      # OC-0024 digraphs
+      - set: [fails, { "+": [fails, { call: [expect_text, "24 brace", { call: [fixed_line, 24, "int f() <% return 0; %>", 9] }, "int f() { return 0; %>"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "24 pair", { call: [fixed_line, 24, "int a<::>;", 6] }, "int a[];"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "24 paste", { call: [fixed_line, 24, "a %:%: b", 3] }, "a ## b"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "24 other", { call: [fixed_line, 24, "a < b", 3] }, "none"] }] }]
+      # OC-0337 nullptr
+      - set: [fails, { "+": [fails, { call: [expect_text, "337 NULL", { call: [fixed_line, 337, "p = NULL;", 5] }, "p = nullptr;"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "337 zero", { call: [fixed_line, 337, "return 0;", 8] }, "return nullptr;"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "337 end", { call: [fixed_line, 337, "f(p, 0)", 6] }, "f(p, nullptr)"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "337 macro", { call: [fixed_line, 337, "p = NIL;", 5] }, "none"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "337 number", { call: [fixed_line, 337, "p = 0.5;", 5] }, "none"] }] }]
+      # OC-0195 function address
+      - set: [fails, { "+": [fails, { call: [expect_text, "195 plain", { call: [fixed_line, 195, "fn = on_error;", 6] }, "fn = &on_error;"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "195 qualified", { call: [fixed_line, 195, "fn = ns::on_error;", 6] }, "fn = &ns::on_error;"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "195 after ::", { call: [fixed_line, 195, "fn = ns::on_error;", 10] }, "none"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "195 has &", { call: [fixed_line, 195, "fn = & on_error;", 8] }, "none"] }] }]
+      # rule list
+      - decl: [said, list<string>]
+      - decl: [picked, list<i32>, { call: [parse_fix_rules, "OC-0044, 337", said] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "parse rules", "${picked.len} ${said.len}", "2 0"] }] }]
+      - decl: [bad, list<i32>, { call: [parse_fix_rules, "44,108", said] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "parse unknown", "${bad.len} ${said.len}", "1 1"] }] }]
+      # the plan on a file: two fixes on one line, a duplicate finding, a conflict,
+      # a finding with a changed text, a macro finding, a rule not chosen
+      - decl: [name, string, "/tmp/oculus_test_fixes.cpp"]
+      - call: [io.write_file, { call: [path.from_string, name] }, "long a = 1l + 2l;\nint *p = NULL;\nint b = 3;\nlong c = 4l;\n"]
+      - decl: [found, list<Finding>]
+      - call: [found.push, { call: [finding_at, 44, 1, 10] }]
+      - call: [found.push, { call: [finding_at, 44, 1, 15] }]
+      - call: [found.push, { call: [finding_at, 44, 1, 15] }]
+      - call: [found.push, { call: [finding_at, 337, 2, 10] }]
+      - call: [found.push, { call: [finding_at, 44, 3, 9] }]
+      - decl: [in_macro, Finding, { call: [finding_at, 44, 4, 10] }]
+      - set: [in_macro.macro, "WIDE"]
+      - call: [found.push, in_macro]
+      - call: [found.push, { call: [finding_at, 108, 4, 1] }]
+      - decl: [rules, list<i32>, [44, 337]]
+      - decl: [plan, FixResult, { call: [plan_fixes, found, rules] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "plan counts", "${plan.fixed.len} ${plan.left.len} ${plan.deferred} ${plan.files.len}", "4 3 0 1"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "plan content", { at: [plan.contents, 0] }, "long a = 1L + 2L;\nint *p = nullptr;\nint b = 3;\nlong c = 4l;\n"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "plan diff", plan.diff, "--- ${name}\n+++ ${name}\n@@ -1,1 +1,1 @@\n-long a = 1l + 2l;\n+long a = 1L + 2L;\n@@ -2,1 +2,1 @@\n-int *p = NULL;\n+int *p = nullptr;\n"] }] }]
+      # a second fix at the same place is left for the next run
+      - decl: [twice, list<Finding>]
+      - call: [twice.push, { call: [finding_at, 44, 1, 10] }]
+      - call: [twice.push, { call: [finding_at, 43, 1, 10] }]
+      - call: [io.write_file, { call: [path.from_string, name] }, "long a = 01l;\n"]
+      - decl: [both, list<i32>, [43, 44]]
+      - decl: [second, FixResult, { call: [plan_fixes, twice, both] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "conflict", "${second.fixed.len} ${second.deferred}", "1 1"] }] }]
+      - set: [fails, { "+": [fails, { call: [expect_text, "conflict content", { at: [second.contents, 0] }, "long a = 01L;\n"] }] }]
+      - call: [write_fixes, second]
+      - set: [fails, { "+": [fails, { call: [expect_text, "written", { call: [io.read_file, { call: [path.from_string, name] }] }, "long a = 01L;\n"] }] }]
+      - if: { condition: { gt: [fails, 0] }, then: [{ return: 1 }] }
+      - return: 0
