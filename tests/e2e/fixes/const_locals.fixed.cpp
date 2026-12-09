@@ -9,7 +9,7 @@ int consume(const int *data, std::size_t size)
     const unsigned long wide = 7UL;
     const auto guess = base + 1;
     const int *const first = data;
-    int (*const call)(int) = twice;
+    int (*const call)(int) = &twice;
     const Text label = "x";
     const std::size_t half = size / 2U;
     int left = 1, right = 2;

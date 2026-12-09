@@ -8,11 +8,11 @@ using Handler = int (*)(int);
 
 long sizes(int *where)
 {
-    long big = 100L;                 // OC-0044
-    float half = 0.5F;               // OC-0044
-    unsigned int mask = 0xFFFFFFFFU;  // OC-0043
-    int *none = nullptr;                // OC-0337
-    Handler fun = &twice;             // OC-0195
+    const long big = 100L;                 // OC-0044
+    const float half = 0.5F;               // OC-0044
+    const unsigned int mask = 0xFFFFFFFFU;  // OC-0043
+    int *const none = nullptr;                // OC-0337
+    const Handler fun = &twice;             // OC-0195
     int pair[2] = {1, 2};          // OC-0024
     if (where == nullptr) {                // OC-0337
         return big;
