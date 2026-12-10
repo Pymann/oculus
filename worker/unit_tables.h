@@ -12667,6 +12667,8 @@ public:
             if (const auto *call = dyn_cast<CallExpr>(user)) {
                 const FunctionDecl *callee = call->getDirectCallee();
                 if (callee == nullptr || !sm_.isInSystemHeader(sm_.getSpellingLoc(callee->getLocation()))) return false;
+                // a C++ library function (std::make_unique<Owner>(f)) may hand it to an owner
+                if (callee->isInStdNamespace()) return false;
                 if (library_callee(call, {"realloc", "reallocarray", "setvbuf", "setbuf", "putenv", "tss_set", "pthread_setspecific", "thrd_create", "pthread_create", "freopen", "atexit"}) != nullptr) return false;
                 bool argument = false;
                 for (const Expr *arg : call->arguments()) argument = argument || arg->IgnoreParenCasts() == cast<Expr>(below)->IgnoreParenCasts() || arg == below;
@@ -12801,14 +12803,23 @@ public:
             NullSet state;
             if (!exits[block->getBlockID()].has_value() || !entry_state(block, state)) continue;
             run_block(block, state, true);
-            // falling off the end of the body
+            // falling off the end of the body; a branch to the end on which
+            // the pointer is null (`if (p != NULL) { ... free(p); }`) holds nothing
             bool to_exit = false;
-            for (const CFGBlock::AdjacentBlock &succ : block->succs()) to_exit = to_exit || succ.getReachableBlock() == &cfg->getExit();
+            unsigned index = 0;
+            for (const CFGBlock::AdjacentBlock &succ : block->succs()) {
+                if (succ.getReachableBlock() == &cfg->getExit()) {
+                    NullSet null_here;
+                    null_edge(block, index, null_here, tracked);
+                    for (const VarDecl *var : state) to_exit = to_exit || null_here.count(var) == 0;
+                }
+                ++index;
+            }
             bool returns = false;
             for (const CFGElement &element : *block) {
                 if (std::optional<CFGStmt> item = element.getAs<CFGStmt>()) returns = returns || ends_flow(item->getStmt());
             }
-            if (to_exit && !returns && !state.empty()) {
+            if (to_exit && !returns) {
                 const auto *body = dyn_cast<CompoundStmt>(fn->getBody());
                 SourceLocation place = body != nullptr ? sm_.getExpansionLoc(body->getRBracLoc()) : SourceLocation();
                 if (place.isValid() && user_location(sm_, place) && marked.count(place) == 0) {

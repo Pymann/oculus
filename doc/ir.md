@@ -1339,7 +1339,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   result does not fit the type, OC-0444).
   Batch 108 mark: `unreleased_resource` (a return or the end of a function that
   every path reaches while a local pointer still holds memory or a stream obtained
-  in the function; pointers that escape are not followed, OC-0172).
+  in the function; pointers that escape, also to a C++ library function such as
+  std::make_unique, are not followed; an edge to the end on which the pointer is
+  null holds nothing, OC-0172).
   Batch 109 mark: `hardcoded_secret` (a string literal initialising, assigned
   to, compared with or passed as an object, member or parameter whose name says
   it holds a secret, or a literal with a PEM private key header, OC-0455).
