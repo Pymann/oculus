@@ -91,6 +91,7 @@
           then:
             - call: [out.push, "    skipped: \"${func.skipped}\""]
             - return: null
+      - if: { condition: { gt: [func.return_dropped.len, 0] }, then: [{ call: [out.push, "    # the returned value is not read: ${func.return_dropped}"] }] }
       - call: [suite_section, func.params, 0, "params", out]
       - call: [suite_section, func.params, 1, "globals", out]
       - if:

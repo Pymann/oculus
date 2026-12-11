@@ -67,6 +67,8 @@
       - [return_kind, i32, 0]
       - [return_width, i32, 32]
       - [return_enum_table, string, ""]
+      # why the returned value is not observed (the call is made, the value dropped)
+      - [return_dropped, string, ""]
       - [params, list<TestAxis>]
       - [groups, list<TestParam>]
       - [outputs, list<TestOutput>]

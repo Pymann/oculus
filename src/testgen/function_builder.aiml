@@ -18,6 +18,8 @@
           # The IR of the unit, for the builder and the function scope.  Element
           # by element: the AIML runtime drops (or corrupts) a list of more than
           # 65536 elements when it copies the list or a struct that holds it.
+          # Clang spells a type of an unnamed namespace "(anonymous namespace)::T";
+          # the harness includes the source, so the plain name T is written.
           - def:
               name: take_info
               args: [[unit, IrUnit]]
@@ -43,15 +45,19 @@
                 - while:
                     condition: { lt: [type_ix, unit.info.types.len] }
                     body:
-                      - call: [<.info.types.push, { at: [unit.info.types, type_ix] }]
-                      - call: [<.fscope.info.types.push, { at: [unit.info.types, type_ix] }]
+                      - decl: [one_type, IrType, { at: [unit.info.types, type_ix] }]
+                      - if: { condition: { gte: [{ call: [one_type.name.index_of, "(anonymous namespace)::"] }, 0] }, then: [{ set: [one_type.name, { call: [regex.replace, "\\(anonymous namespace\\)::", one_type.name, ""] }] }] }
+                      - call: [<.info.types.push, one_type]
+                      - call: [<.fscope.info.types.push, one_type]
                       - set: [type_ix, { "+": [type_ix, 1] }]
                 - decl: [decl_ix, i32, 0]
                 - while:
                     condition: { lt: [decl_ix, unit.info.decls.len] }
                     body:
-                      - call: [<.info.decls.push, { at: [unit.info.decls, decl_ix] }]
-                      - call: [<.fscope.info.decls.push, { at: [unit.info.decls, decl_ix] }]
+                      - decl: [one_decl, IrDecl, { at: [unit.info.decls, decl_ix] }]
+                      - if: { condition: { gte: [{ call: [one_decl.type_key.index_of, "(anonymous namespace)::"] }, 0] }, then: [{ set: [one_decl.type_key, { call: [regex.replace, "\\(anonymous namespace\\)::", one_decl.type_key, ""] }] }] }
+                      - call: [<.info.decls.push, one_decl]
+                      - call: [<.fscope.info.decls.push, one_decl]
                       - set: [decl_ix, { "+": [decl_ix, 1] }]
                 - decl: [node_ix, i32, 0]
                 - while:
@@ -149,6 +155,14 @@
                     else:
                       - decl: [why, string, { call: [<.std_returns, func] }]
                       - if: { condition: { eq: [{ call: [regex.search, "^-$", why] }, 0] }, then: [{ set: [why, { call: [<.return_outputs, func, rec] }] }] }
+                      # a value testgen cannot read is still a call worth making
+                      # (coverage, crashes, exits): the value is dropped
+                      - if:
+                          condition: { "&&": [{ gt: [why.len, 0] }, { gt: [func.return_type.len, 0] }, { eq: [func.outputs.len, 0] }, { lt: [{ call: [regex.search, "\\((lambda|unnamed|anonymous) ", func.return_type] }, 0] }] }
+                          then:
+                            - set: [func.return_kind, AxisKind.nothing]
+                            - set: [func.return_dropped, why]
+                            - set: [why, ""]
                       - if:
                           condition: { gt: [why.len, 0] }
                           then:
