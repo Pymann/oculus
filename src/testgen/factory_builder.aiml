@@ -69,6 +69,14 @@
               body:
                 - decl: [out, list<i32>]
                 - if: { condition: { lt: [class_uid, 0] }, then: [{ return: out }] }
+                - decl: [known, i32, { call: [<.factory_memo.get, "${class_uid}", 0] }]
+                - if:
+                    condition: { gt: [known, 0] }
+                    then:
+                      - if: { condition: { eq: [known, 1] }, then: [{ return: out }] }
+                      - call: [out.push, { "-": [known, 2] }]
+                      - call: [out.push, { "-": [{ call: [<.release_memo.get, "${class_uid}", 0] }, 1] }]
+                      - return: out
                 - decl: [factory, i32, -1]
                 - decl: [release, i32, -1]
                 - decl: [idx, i32, 0]
@@ -77,7 +85,8 @@
                     body:
                       - decl: [rec, ref<IrDecl>, { at: [<.info.decls, idx] }]
                       - set: [idx, { "+": [idx, 1] }]
-                      - decl: [plain, bool, { "&&": [rec.is_definition, { eq: [{ call: [regex.search, "^Function$", rec.kind] }, 0] }] }]
+                      - decl: [plain, bool, false]
+                      - if: { condition: rec.is_definition, then: [{ set: [plain, { eq: [{ call: [regex.search, "^Function$", rec.kind] }, 0] }] }] }
                       - if:
                           condition: { "&&": [plain, { lt: [factory, 0] }, { gte: [{ call: [regex.search, "(_new|_create|_make|_alloc|_open)$|^(new|create|make|alloc)_", rec.name] }, 0] }] }
                           then:
@@ -90,6 +99,8 @@
                           condition: { "&&": [plain, { lt: [release, 0] }, rec.returns_void, { gte: [{ call: [regex.search, "(_free|_drop|_destroy|_release|_delete|_close)$", rec.name] }, 0] }] }
                           then:
                             - if: { condition: { eq: [{ call: [<.first_param_record, rec.uid] }, class_uid] }, then: [{ set: [release, rec.uid] }] }
+                - call: [<.factory_memo.set, "${class_uid}", { "+": [factory, 2] }]
+                - call: [<.release_memo.set, "${class_uid}", { "+": [release, 1] }]
                 - if: { condition: { lt: [factory, 0] }, then: [{ return: out }] }
                 - call: [out.push, factory]
                 - call: [out.push, release]

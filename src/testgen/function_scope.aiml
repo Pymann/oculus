@@ -14,6 +14,22 @@
       - [info, RuleInformation, null, { access: public }]
       # the indices of the nodes of the function
       - [scope, list<i32>, null, { access: public }]
+      # the comparisons (==, <, ...) and case labels among them
+      - [compares, list<i32>, null, { access: public }]
+      # per comparison: its first two children (-1 none) and how many it has
+      - [compare_left, list<i32>, null, { access: public }]
+      - [compare_right, list<i32>, null, { access: public }]
+      - [compare_kids, list<i32>, null, { access: public }]
+      # the tree of the scope: first child and next sibling of a node (uid + 1,
+      # 0 none)
+      # the first and last node of each function (function uid -> node + 1)
+      - [span_first, map<string:i32>, null, { access: public }]
+      # the function the scope was collected for (-2 none yet)
+      - [scope_of, i32, -2, { access: public }]
+      - [spans_ready, bool, false, { access: public }]
+      - [span_last, map<string:i32>, null, { access: public }]
+      - [first_child, map<string:i32>, null, { access: public }]
+      - [next_sibling, map<string:i32>, null, { access: public }]
     methods:
       # Declaration `target` is tested as a pointer somewhere in the function: a
       # use of it directly under ==, !=, !, &&, ||, or as the condition of an if,
@@ -29,7 +45,7 @@
                 body:
                   - decl: [at_idx, i32, { at: [<.scope, idx] }]
                   - set: [idx, { "+": [idx, 1] }]
-                  - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, at_idx] }]
                   - if:
                       condition: { "&&": [{ eq: [{ call: [regex.search, "^DeclRefExpr$", one.kind] }, 0] }, { eq: [one.ref_uid, target] }] }
                       then:
@@ -45,9 +61,9 @@
             - while:
                 condition: { gte: [cur, 0] }
                 body:
-                  - decl: [one, IrNode, { at: [<.info.nodes, cur] }]
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, cur] }]
                   - if: { condition: { lt: [one.parent_uid, 0] }, then: [{ return: false }] }
-                  - decl: [outer, IrNode, { at: [<.info.nodes, one.parent_uid] }]
+                  - decl: [outer, ref<IrNode>, { at: [<.info.nodes, one.parent_uid] }]
                   # C++: `p == nullptr` on a smart pointer, `!p` through operator bool
                   - if: { condition: { eq: [{ call: [regex.search, "^CXXOperatorCallExpr$", outer.kind] }, 0] }, then: [{ return: { call: [<.compares, one.parent_uid] } }] }
                   - decl: [wrapper, bool, { eq: [{ call: [regex.search, "^(ImplicitCastExpr|ParenExpr|CStyleCastExpr|CXXMemberCallExpr|MaterializeTemporaryExpr|CXXBindTemporaryExpr)$", outer.kind] }, 0] }]
@@ -80,7 +96,7 @@
                 body:
                   - decl: [at_idx, i32, { at: [<.scope, idx] }]
                   - set: [idx, { "+": [idx, 1] }]
-                  - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, at_idx] }]
                   # C++: `name == "heat"` on a std::string
                   - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^CXXOperatorCallExpr$", one.kind] }, 0] }, { call: [<.compares, at_idx] }] }, then: [{ call: [<.call_literals, at_idx, par_uid, out] }] }
                   - if: { condition: { eq: [{ call: [regex.search, "^CXXMemberCallExpr$", one.kind] }, 0] }, then: [{ call: [<.call_literals, at_idx, par_uid, out] }] }
@@ -111,27 +127,116 @@
                   - if: { condition: { eq: [{ call: [<.names_decl, plain] }, par_uid] }, then: [{ set: [uses, true] }] }
                   # a method called on the parameter: `table.find("speed")`
                   - if: { condition: { call: [<.member_of, plain, par_uid] }, then: [{ set: [uses, true] }] }
-                  - decl: [arg, IrNode, { at: [<.info.nodes, { call: [<.single_below, plain] }] }]
+                  - decl: [arg, ref<IrNode>, { at: [<.info.nodes, { call: [<.single_below, plain] }] }]
                   - if:
                       condition: { "&&": [{ eq: [{ call: [regex.search, "^StringLiteral$", arg.kind] }, 0] }, { gt: [arg.spelling.len, 0] }] }
                       then:
                         - call: [found.push, arg.spelling]
             - if: { condition: uses, then: [{ call: [out.extend, found] }] }
 
+      # Where the nodes of each function lie, once per unit.
+      - def:
+          name: index_functions
+          args: []
+          return: void
+          body:
+            - decl: [firsts, map<string:i32>]
+            - decl: [lasts, map<string:i32>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.info.nodes.len] }
+                body:
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [key, string, "${one.function_uid}"]
+                  - if: { condition: { eq: [{ call: [firsts.get, key, 0] }, 0] }, then: [{ call: [firsts.set, key, idx] }] }
+                  - call: [lasts.set, key, idx]
+            - set: [<.span_first, firsts]
+            - set: [<.span_last, lasts]
+            - set: [<.spans_ready, true]
+
+      # The nodes of function `fn_uid`, its comparisons and its tree.  A
+      # function of more than 20000 nodes (generated registration code) is
+      # left without a scope: its parameters get no branch values.
       - def:
           name: collect_scope
           args: [[fn_uid, i32]]
           return: void
           body:
+            - if: { condition: { eq: [fn_uid, <.scope_of] }, then: [{ return: null }] }
+            - set: [<.scope_of, fn_uid]
             - decl: [found, list<i32>]
+            - decl: [tests, list<i32>]
             - decl: [idx, i32, 0]
+            - decl: [stop, i32, <.info.nodes.len]
+            - if:
+                condition: <.spans_ready
+                then:
+                  - set: [idx, { "-": [{ call: [<.span_first.get, "${fn_uid}", 1] }, 1] }]
+                  - set: [stop, { call: [<.span_last.get, "${fn_uid}", 0] }]
+                  - if: { condition: { gt: [{ "-": [stop, idx] }, 20000] }, then: [{ set: [stop, idx] }] }
             - while:
-                condition: { lt: [idx, <.info.nodes.len] }
+                condition: { lt: [idx, stop] }
                 body:
-                  - decl: [one, IrNode, { at: [<.info.nodes, idx] }]
-                  - if: { condition: { eq: [one.function_uid, fn_uid] }, then: [{ call: [found.push, idx] }] }
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, idx] }]
+                  - if:
+                      condition: { eq: [one.function_uid, fn_uid] }
+                      then:
+                        - call: [found.push, idx]
+                        - decl: [compares, bool, { "&&": [{ eq: [{ call: [regex.search, "^BinaryOperator$", one.kind] }, 0] }, { eq: [{ call: [regex.search, "^(<|<=|>|>=|==|!=)$", one.detail] }, 0] }] }]
+                        - if: { condition: { "||": [compares, { eq: [{ call: [regex.search, "^CaseStmt$", one.kind] }, 0] }] }, then: [{ call: [tests.push, idx] }] }
                   - set: [idx, { "+": [idx, 1] }]
             - set: [<.scope, found]
+            - set: [<.compares, tests]
+            # the operands of each comparison, in one pass over the scope
+            - decl: [slot, map<string:i32>]
+            - decl: [lefts, list<i32>]
+            - decl: [rights, list<i32>]
+            - decl: [kids, list<i32>]
+            - decl: [tix, i32, 0]
+            - while:
+                condition: { lt: [tix, tests.len] }
+                body:
+                  - call: [slot.set, "${{ at: [tests, tix] }}", { "+": [tix, 1] }]
+                  - call: [lefts.push, -1]
+                  - call: [rights.push, -1]
+                  - call: [kids.push, 0]
+                  - set: [tix, { "+": [tix, 1] }]
+            # and the tree: children in source order
+            - decl: [firsts, map<string:i32>]
+            - decl: [nexts, map<string:i32>]
+            - decl: [lasts, map<string:i32>]
+            - set: [idx, 0]
+            - while:
+                condition: { lt: [idx, found.len] }
+                body:
+                  - decl: [kid, i32, { at: [found, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [node, ref<IrNode>, { at: [<.info.nodes, kid] }]
+                  - decl: [key, string, "${node.parent_uid}"]
+                  - decl: [pos, i32, { call: [slot.get, key, 0] }]
+                  - if:
+                      condition: { gt: [pos, 0] }
+                      then:
+                        - decl: [cix, i32, { "-": [pos, 1] }]
+                        - decl: [many, i32, { at: [kids, cix] }]
+                        - if: { condition: { eq: [many, 0] }, then: [{ idx: [lefts, cix, kid] }] }
+                        - if: { condition: { eq: [many, 1] }, then: [{ idx: [rights, cix, kid] }] }
+                        - idx: [kids, cix, { "+": [many, 1] }]
+                  - decl: [last, i32, { call: [lasts.get, key, 0] }]
+                  - if:
+                      condition: { eq: [last, 0] }
+                      then:
+                        - call: [firsts.set, key, { "+": [kid, 1] }]
+                      else:
+                        - decl: [prev, i32, { "-": [last, 1] }]
+                        - call: [nexts.set, "${prev}", { "+": [kid, 1] }]
+                  - call: [lasts.set, key, { "+": [kid, 1] }]
+            - set: [<.first_child, firsts]
+            - set: [<.next_sibling, nexts]
+            - set: [<.compare_left, lefts]
+            - set: [<.compare_right, rights]
+            - set: [<.compare_kids, kids]
 
       # The children of node `uid`, in source order.
       - def:
@@ -140,14 +245,13 @@
           return: list<i32>
           body:
             - decl: [out, list<i32>]
-            - decl: [idx, i32, 0]
+            - decl: [cur, i32, { call: [<.first_child.get, "${uid}", 0] }]
             - while:
-                condition: { lt: [idx, <.scope.len] }
+                condition: { gt: [cur, 0] }
                 body:
-                  - decl: [at_idx, i32, { at: [<.scope, idx] }]
-                  - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
-                  - if: { condition: { eq: [one.parent_uid, uid] }, then: [{ call: [out.push, at_idx] }] }
-                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [here, i32, { "-": [cur, 1] }]
+                  - call: [out.push, here]
+                  - set: [cur, { call: [<.next_sibling.get, "${here}", 0] }]
             - return: out
 
       # The node under parentheses and casts.
@@ -160,7 +264,7 @@
             - while:
                 condition: { gte: [cur, 0] }
                 body:
-                  - decl: [one, IrNode, { at: [<.info.nodes, cur] }]
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, cur] }]
                   - decl: [wrapper, bool, { eq: [{ call: [regex.search, "^(ParenExpr|ImplicitCastExpr|CStyleCastExpr|ConstantExpr)$", one.kind] }, 0] }]
                   - if: { condition: { eq: [wrapper, false] }, then: [{ return: cur }] }
                   - decl: [kids, list<i32>, { call: [<.children_of, cur] }]
@@ -175,7 +279,7 @@
           return: i32
           body:
             - decl: [plain, i32, { call: [<.strip, uid] }]
-            - decl: [one, IrNode, { at: [<.info.nodes, plain] }]
+            - decl: [one, ref<IrNode>, { at: [<.info.nodes, plain] }]
             - if: { condition: { eq: [{ call: [regex.search, "^(DeclRefExpr|MemberExpr)$", one.kind] }, 0] }, then: [{ return: one.ref_uid }] }
             - return: -1
 
@@ -188,7 +292,7 @@
           body:
             - decl: [out, TestConstant]
             - decl: [plain, i32, { call: [<.strip, uid] }]
-            - decl: [one, IrNode, { at: [<.info.nodes, plain] }]
+            - decl: [one, ref<IrNode>, { at: [<.info.nodes, plain] }]
             - if:
                 condition: { "&&": [{ eq: [{ call: [regex.search, "^(IntegerLiteral|CharacterLiteral)$", one.kind] }, 0] }, { gt: [one.detail.len, 0] }] }
                 then:
@@ -239,21 +343,21 @@
           body:
             - decl: [idx, i32, 0]
             - while:
-                condition: { lt: [idx, <.scope.len] }
+                condition: { lt: [idx, <.compares.len] }
                 body:
-                  - decl: [at_idx, i32, { at: [<.scope, idx] }]
+                  - decl: [at_idx, i32, { at: [<.compares, idx] }]
+                  - decl: [cix, i32, idx]
                   - set: [idx, { "+": [idx, 1] }]
-                  - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, at_idx] }]
                   - decl: [compares, bool, { "&&": [{ eq: [{ call: [regex.search, "^BinaryOperator$", one.kind] }, 0] }, { eq: [{ call: [regex.search, "^(<|<=|>|>=|==|!=)$", one.detail] }, 0] }] }]
                   - if:
                       condition: compares
                       then:
-                        - decl: [kids, list<i32>, { call: [<.children_of, at_idx] }]
                         - if:
-                            condition: { eq: [kids.len, 2] }
+                            condition: { eq: [{ at: [<.compare_kids, cix] }, 2] }
                             then:
-                              - decl: [left, i32, { at: [kids, 0] }]
-                              - decl: [right, i32, { at: [kids, 1] }]
+                              - decl: [left, i32, { at: [<.compare_left, cix] }]
+                              - decl: [right, i32, { at: [<.compare_right, cix] }]
                               - if: { condition: { eq: [{ call: [<.names_decl, left] }, target] }, then: [{ call: [<.take_constant, right, ints, texts] }] }
                               - if: { condition: { eq: [{ call: [<.names_decl, right] }, target] }, then: [{ call: [<.take_constant, left, ints, texts] }] }
                   - if:
@@ -322,9 +426,9 @@
           return: i32
           body:
             - if: { condition: { lt: [body_uid, 0] }, then: [{ return: -1 }] }
-            - decl: [body, IrNode, { at: [<.info.nodes, body_uid] }]
+            - decl: [body, ref<IrNode>, { at: [<.info.nodes, body_uid] }]
             - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^CompoundStmt$", body.kind] }, 0] }, { lt: [body.parent_uid, 0] }] }, then: [{ return: -1 }] }
-            - decl: [switch_node, IrNode, { at: [<.info.nodes, body.parent_uid] }]
+            - decl: [switch_node, ref<IrNode>, { at: [<.info.nodes, body.parent_uid] }]
             - if: { condition: { neq: [{ call: [regex.search, "^SwitchStmt$", switch_node.kind] }, 0] }, then: [{ return: -1 }] }
             - decl: [kids, list<i32>, { call: [<.children_of, body.parent_uid] }]
             - if: { condition: { eq: [kids.len, 0] }, then: [{ return: -1 }] }
@@ -362,7 +466,7 @@
           return: i32
           body:
             - if: { condition: { eq: [<.scope.len, 0] }, then: [{ return: -1 }] }
-            - decl: [first, IrNode, { at: [<.info.nodes, { at: [<.scope, 0] }] }]
+            - decl: [first, ref<IrNode>, { at: [<.info.nodes, { at: [<.scope, 0] }] }]
             - return: first.function_uid
 
       # The types of the exceptions the function throws (`throw T(..)`), each once,
@@ -379,7 +483,7 @@
                 body:
                   - decl: [at_idx, i32, { at: [<.scope, idx] }]
                   - set: [idx, { "+": [idx, 1] }]
-                  - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, at_idx] }]
                   - if:
                       condition: { eq: [{ call: [regex.search, "^CXXThrowExpr$", one.kind] }, 0] }
                       then:
@@ -387,7 +491,7 @@
                         - if:
                             condition: { gt: [kids.len, 0] }
                             then:
-                              - decl: [thrown, IrNode, { at: [<.info.nodes, { at: [kids, 0] }] }]
+                              - decl: [thrown, ref<IrNode>, { at: [<.info.nodes, { at: [kids, 0] }] }]
                               - decl: [canon_uid, i32, { call: [shape_canonical, <.info, thrown.type_uid] }]
                               - if:
                                   condition: { gte: [canon_uid, 0] }
@@ -403,7 +507,7 @@
           args: [[call_uid, i32]]
           return: bool
           body:
-            - decl: [one, IrNode, { at: [<.info.nodes, call_uid] }]
+            - decl: [one, ref<IrNode>, { at: [<.info.nodes, call_uid] }]
             - decl: [callee_uid, i32, one.ref_uid]
             - if:
                 condition: { lt: [callee_uid, 0] }
@@ -439,7 +543,7 @@
                 body:
                   - set: [depth, { "+": [depth, 1] }]
                   - decl: [kids, list<i32>, { call: [<.children_of, cur] }]
-                  - decl: [here, IrNode, { at: [<.info.nodes, cur] }]
+                  - decl: [here, ref<IrNode>, { at: [<.info.nodes, cur] }]
                   # a std::string made from a literal: the literal, then default arguments
                   - decl: [constructs, bool, { "&&": [{ gt: [kids.len, 1] }, { eq: [{ call: [regex.search, "^CXXConstructExpr$", here.kind] }, 0] }] }]
                   - if: { condition: { "&&": [{ neq: [kids.len, 1] }, { eq: [constructs, false] }] }, then: [{ return: cur }] }
@@ -452,7 +556,7 @@
           args: [[uid, i32], [par_uid, i32]]
           return: bool
           body:
-            - decl: [one, IrNode, { at: [<.info.nodes, uid] }]
+            - decl: [one, ref<IrNode>, { at: [<.info.nodes, uid] }]
             - if: { condition: { neq: [{ call: [regex.search, "^MemberExpr$", one.kind] }, 0] }, then: [{ return: false }] }
             - decl: [kids, list<i32>, { call: [<.children_of, uid] }]
             - if: { condition: { neq: [kids.len, 1] }, then: [{ return: false }] }

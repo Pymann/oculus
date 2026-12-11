@@ -19,6 +19,9 @@
       - [info, RuleInformation, null, { access: public }]
       - [settings, TestgenSettings, null, { access: public }]
       - [model, TestUnit, null, { access: public }]
+      # factory_pair per struct: the factory + 2 (1: none) and the release + 1
+      - [factory_memo, map<string:i32>, null, { access: public }]
+      - [release_memo, map<string:i32>, null, { access: public }]
       # the nodes of the function being built and the questions about them
       - [fscope, FunctionScope, null]
       # record_leaves: the function's name and the leaves and member paths found
@@ -416,7 +419,7 @@
             - while:
                 condition: { lt: [idx, <.fscope.scope.len] }
                 body:
-                  - decl: [one, IrNode, { at: [<.info.nodes, { at: [<.fscope.scope, idx] }] }]
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, { at: [<.fscope.scope, idx] }] }]
                   - set: [idx, { "+": [idx, 1] }]
                   - if:
                       condition: { "&&": [{ eq: [{ call: [regex.search, "^DeclRefExpr$", one.kind] }, 0] }, { call: [info_has_decl, <.info, one.ref_uid] }, { eq: [{ call: [axis_has_index, seen, one.ref_uid] }, false] }] }
@@ -623,7 +626,7 @@
           args: [[func, ref<TestFunction>], [at_idx, i32], [nearby, list<i64>]]
           return: void
           body:
-            - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
+            - decl: [one, ref<IrNode>, { at: [<.info.nodes, at_idx] }]
             - if: { condition: { neq: [{ call: [regex.search, "^(CallExpr|CXXMemberCallExpr)$", one.kind] }, 0] }, then: [{ return: null }] }
             # a member call names its method in the MemberExpr under it
             - decl: [callee_uid, i32, one.ref_uid]
@@ -662,7 +665,7 @@
                   - decl: [rec, ref<IrDecl>, { at: [<.info.decls, idx] }]
                   - set: [idx, { "+": [idx, 1] }]
                   - if:
-                      condition: { "&&": [{ eq: [{ call: [regex.search, "^(Function|CXXMethod)$", rec.kind] }, 0] }, rec.is_definition, { eq: [rec.name, callee.name] }] }
+                      condition: { "&&": [{ eq: [rec.name, callee.name] }, rec.is_definition, { eq: [{ call: [regex.search, "^(Function|CXXMethod)$", rec.kind] }, 0] }] }
                       then:
                         # C: one function per name; C++: the same qualified name and type
                         - if: { condition: { eq: [<.model.cplusplus, false] }, then: [{ return: true }] }

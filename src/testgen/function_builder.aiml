@@ -74,6 +74,7 @@
               return: TestUnit
               body:
                 - call: [<.take_info, unit]
+                - call: [<.fscope.index_functions]
                 - set: [<.model.cplusplus, { eq: [{ call: [regex.search, "^c\\+\\+", <.info.language] }, 0] }]
                 - set: [<.model.source, unit.file_name]
                 - set: [<.model.max_cases, <.settings.max_cases]
