@@ -38,6 +38,7 @@ Per unit `<stem>.c` it writes:
 | `<stem>.yaml` | the suite: parameter matrices, later the expectation tensors |
 | `<stem>_harness.c` | adapters per function, stubs, enum tables; includes the unit (`<stem>_harness.cpp` for a C++ unit); `-DOC_SKIP_<function>` leaves the adapter of one function out of the build (the test binary then says so and keeps its suite entry as it is) |
 | `oc_testrt.c`, `oc_testrt.h` | fixed runtime (copied from `out/lib/testgen/`) |
+| `oc_memrt.c` | the memory mode (section 5.2), linked only when wanted |
 
 When `<stem>.yaml` exists already, the `expect:` block of every function whose
 axes are unchanged is kept; functions whose axes changed lose it and are named
@@ -64,7 +65,8 @@ c++ -std=c++17 -I. -I<source dir> meter_harness.cpp oc_testrt.o -o meter_test
 Runtime options: `--suite FILE` (required), `--record`, `--result FILE`
 (JSON: per function its axes with their values, the totals, and per cell its
 index, state, returned and expected value, stub call counts and problem),
-`--no-fork` (run cells in-process, for debuggers), `--quiet`.
+`--no-fork` (run cells in-process, for debuggers), `--quiet`, `--memory` and
+`--fail-alloc N` (section 5.2).
 
 ### 2.1 Report
 
@@ -110,8 +112,13 @@ the build hook `worker/llvm_hook.aiml`), tests in `tests/testgen/`.
 ## 4. What the generator derives
 
 Only functions **defined in the main file** of the unit are considered. A
-function is skipped (with a reason on stderr) if a parameter or the return type
-is not supported (section 9).
+function is skipped (with a reason on stderr) if a parameter is not supported
+(section 9), or a lambda's call operator (reached only through its caller). A
+return type testgen cannot read does not skip the function: it is still called
+(coverage, crashes, exits) and the value dropped; the suite says so in a comment
+(`# the returned value is not read: ...`). A type of an unnamed namespace,
+spelled `(anonymous namespace)::T` by Clang, is written `T`: the harness
+includes the source.
 
 ### 4.1 Axes per parameter
 
@@ -419,6 +426,53 @@ a return where an exit was. The result counts `exited` and `timed_out` per
 function. A crashing cell writes its coverage counters from the signal handler
 (`__llvm_profile_write_file` or `__gcov_dump`), so the lines it ran before the
 crash count.
+
+### 5.2 Memory mode
+
+`oc_memrt.c` is a fixed part of the runtime like `oc_testrt.c`: written once,
+copied next to every harness, the same for every unit. A test binary linked
+with it has a memory mode that `--memory` switches on (without the switch every
+call goes straight to the C library; without the file `--memory` is refused):
+
+```
+cc -std=c99 -I. -I<source dir> -o heap_test heap_harness.c oc_testrt.c oc_memrt.c -ldl -rdynamic
+./heap_test --suite heap.yaml --memory --result res.json
+./heap_test --suite heap.yaml --fail-alloc 1 --result oom.json
+```
+
+It replaces `malloc`, `calloc`, `realloc` and `free` (operator new and delete
+use them) for the code under test. Each block gets a guard zone of 32 bytes
+before and after, new memory is filled with 0xCD, and a table keeps its size,
+state and the place that allocated it; a freed block stays filled with 0xDD in
+a quarantine of 2048 blocks before it really goes back. `memcpy`, `memmove`,
+`memset` and `strcpy` are checked against the block they write into. Per cell:
+
+| Finding | How | Effect |
+|---|---|---|
+| overflow | a guard zone changed (at free, at the end of the cell), or a checked copy writes past the end of its block | `memory: ...`, fails the run |
+| double free | free or realloc of a block in the quarantine | `memory: double free ...`, fails the run (the free is not passed on, so there is no crash) |
+| bad free | free of a pointer inside a block | `memory: ...`, fails the run |
+| write after free | a quarantined block no longer all 0xDD at the end of the cell | `memory: write after free ...`, fails the run |
+| leak | a block allocated during the call (between the adapter's `oc_mem_call(1)` and `oc_mem_call(0)`) still live at the end of the cell | `leak: N block(s), B bytes not freed (the first allocated at ...)`, counted, does not fail |
+
+Findings go into the `failures` of the result (problem `memory: ...` or
+`leak: ...`) and to stderr (`MEMORY f(args): ...`, `LEAK f(args): ...`); each
+function's JSON gets `memory_errors`, `leaking_cells` and `leaked_bytes`, the
+summary line `memory: E cells with errors, L cells leaked B bytes`. The place is
+the first frame outside the runtime and the C and C++ libraries:
+`heap_keep+0x19` (`box_leak(int)+0x19` for C++) when the binary is linked with
+`-rdynamic`, else `heap_test+0x2786` for `addr2line -f -e heap_test 0x2786`.
+A block the function returns and the harness keeps counts as a leak, so does a
+cache the code fills on first use.
+
+`--fail-alloc N` (implies `--memory`) makes the Nth allocation of each call
+return null (operator new then throws `std::bad_alloc`): a function that checks
+the result returns its error value (a failed cell against the recorded suite),
+one that does not crashes. glibc only (`__libc_malloc`); aligned allocations
+(`posix_memalign`, aligned new) and memory the C library allocates for itself
+(`strdup`, `fopen`) are not checked. A copy the compiler inlines (small constant
+sizes, `_FORTIFY_SOURCE`) is not checked either; the guard zones still catch it
+at free.
 
 ## 6. Oracles
 

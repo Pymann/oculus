@@ -146,6 +146,10 @@ long long oc_stub_enter(oc_stub *stub);
 /* The same for a stub returning floating point. */
 double oc_stub_enter_real(oc_stub *stub);
 
+/* Called by the adapter right before (1) and after (0) the call under test:
+ * the memory mode (oc_memrt.c, --memory) counts what the call allocates. */
+void oc_mem_call(int in_call);
+
 /* A double as the bits kept in a long long, and back. */
 long long oc_bits(double value);
 double oc_real(long long bits);

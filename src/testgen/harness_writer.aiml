@@ -529,7 +529,8 @@
       - return: "    out->values[${oix}] = ${value};"
 
 # The call statement(s): the result in oc_ret; a function that throws inside
-# try, the caught type's number in oc_thrown.
+# try, the caught type's number in oc_thrown.  oc_mem_call marks the call for
+# the memory mode (what it allocates, the allocation that --fail-alloc fails).
 - def:
     name: harness_call
     args: [[func, TestFunction], [call_args, string], [out, list<string>]]
@@ -543,14 +544,18 @@
             - if:
                 condition: { eq: [func.throws.len, 0] }
                 then:
+                  - call: [out.push, "    oc_mem_call(1);"]
                   - call: [out.push, "    ${func.return_type} oc_ret = ${call};"]
+                  - call: [out.push, "    oc_mem_call(0);"]
                   - return: null
             - call: [out.push, "    ${func.return_type} oc_ret{};"]
             - set: [stmt, "oc_ret = ${call};"]
+      - call: [out.push, "    oc_mem_call(1);"]
       - if:
           condition: { eq: [func.throws.len, 0] }
           then:
             - call: [out.push, "    ${stmt}"]
+            - call: [out.push, "    oc_mem_call(0);"]
             - return: null
       - call: [out.push, "    int oc_thrown = 0;"]
       - call: [out.push, "    try {"]
@@ -566,6 +571,7 @@
       - decl: [other, i32, { "+": [func.throws.len, 1] }]
       - call: [out.push, "        oc_thrown = ${other};"]
       - call: [out.push, "    }"]
+      - call: [out.push, "    oc_mem_call(0);"]
 
 - def:
     name: harness_adapter

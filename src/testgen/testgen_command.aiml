@@ -8,6 +8,7 @@
 #   OUT_DIR/<stem>.yaml          the parameter matrix of each function
 #   OUT_DIR/<stem>_harness.c     stubs and adapters for the test binary (.cpp for C++)
 #   OUT_DIR/oc_testrt.[ch]       the fixed test runtime
+#   OUT_DIR/oc_memrt.c           the memory mode (--memory), linked when wanted
 #
 # An existing suite keeps the `expect` block of every function whose axes did not
 # change; the expectation of a function with changed axes is dropped and named.
@@ -260,11 +261,11 @@
       - decl: [target, path, { call: [path.from_string, out_dir] }]
       - if: { condition: { eq: [{ call: [io.is_dir, target] }, false] }, then: [{ call: [io.mkdir_all, target] }] }
       - decl: [runtime_dir, string, { call: [testgen_runtime_dir] }]
-      - decl: [copied, bool, { "&&": [{ call: [testgen_copy, runtime_dir, out_dir, "oc_testrt.c"] }, { call: [testgen_copy, runtime_dir, out_dir, "oc_testrt.h"] }] }]
+      - decl: [copied, bool, { "&&": [{ call: [testgen_copy, runtime_dir, out_dir, "oc_testrt.c"] }, { call: [testgen_copy, runtime_dir, out_dir, "oc_testrt.h"] }, { call: [testgen_copy, runtime_dir, out_dir, "oc_memrt.c"] }] }]
       - if:
           condition: { eq: [copied, false] }
           then:
-            - call: [io.write, io.stderr, "oculus: testgen: the test runtime (oc_testrt.c, oc_testrt.h) is not in ${runtime_dir}\n"]
+            - call: [io.write, io.stderr, "oculus: testgen: the test runtime (oc_testrt.c, oc_testrt.h, oc_memrt.c) is not in ${runtime_dir}\n"]
             - return: 2
       - decl: [frontend, ptr<ClangFrontend>, { new: ClangFrontend }]
       - set: [frontend.use_json, { eq: [{ call: [regex.search, "^json$", cli.frontend] }, 0] }]

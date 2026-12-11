@@ -2,6 +2,7 @@
  * the test binary:
  *
  *   <binary> --suite FILE [--record] [--result FILE] [--no-fork] [--quiet]
+ *            [--memory] [--fail-alloc N]
  *
  * It reads the YAML suite, expands each function's parameter matrix into cells
  * (combine: each | pairwise | full), runs every cell through the harness'
@@ -11,6 +12,11 @@
  * `returns_in`; floating point exactly or within `tolerance`.
  * --record writes the observed outputs into the suite instead, as the tensors of
  * every function whose oracle is not `specified`.
+ *
+ * --memory (the binary linked with oc_memrt.c) checks each cell's heap: an
+ * overflow, a double or bad free, a write after free fail the run; blocks the
+ * call leaves allocated are counted as leaks.  --fail-alloc N lets the Nth
+ * allocation of each call fail.
  *
  * Exit code: 0 every checked cell passed, 1 a cell failed, crashed or timed
  * out, 2 error.  A cell whose function calls exit() is not a crash: the exit
@@ -1272,7 +1278,39 @@ typedef struct {
     char texts[OC_MAX_OUTPUTS][OC_MAX_TEXT_OUT];
     long calls[OC_MAX_STUBS];
     long long args[OC_MAX_STUBS][OC_MAX_CALLS][OC_MAX_STUB_ARGS];
+    int mem_errors;  /* --memory: overflows, bad frees, writes after free */
+    int mem_leaks;   /* --memory: blocks of the call not freed */
+    long long mem_leaked;
+    char mem_text[200];
 } oc_observed;
+
+/* The memory mode (oc_memrt.c): weak, so a binary without it still links. */
+extern void oc_mem_start(int fail_at) __attribute__((weak));
+extern void oc_mem_mark(int in_call) __attribute__((weak));
+extern void oc_mem_stop(int *errors, int *leaks, long long *leaked, char *text, size_t size) __attribute__((weak));
+static int oc_memory;
+static int oc_fail_alloc;
+
+void oc_mem_call(int in_call)
+{
+    if (oc_memory && oc_mem_mark != NULL) {
+        oc_mem_mark(in_call);
+    }
+}
+
+static void oc_mem_begin(void)
+{
+    if (oc_memory) {
+        oc_mem_start(oc_fail_alloc);
+    }
+}
+
+static void oc_mem_end(oc_observed *seen)
+{
+    if (oc_memory) {
+        oc_mem_stop(&seen->mem_errors, &seen->mem_leaks, &seen->mem_leaked, seen->mem_text, sizeof(seen->mem_text));
+    }
+}
 
 void oc_out_text(oc_out *out, int idx, const char *text)
 {
@@ -1374,7 +1412,9 @@ static void oc_run_cell(const oc_function *fn, const oc_arg *args, int use_fork,
             oc_catch_crashes();
             alarm(5);
             memset(&mine, 0, sizeof(mine));
+            oc_mem_begin();
             fn->run(args, &out);
+            oc_mem_end(&mine);
             oc_take(fn, &out, stubs, &mine);
             if (write(pipe_fd[1], &mine, sizeof(mine)) != (ssize_t)sizeof(mine)) {
                 exit(3);
@@ -1402,7 +1442,9 @@ static void oc_run_cell(const oc_function *fn, const oc_arg *args, int use_fork,
         }
         return;
     }
+    oc_mem_begin();
     fn->run(args, &out);
+    oc_mem_end(seen);
     oc_take(fn, &out, stubs, seen);
 }
 
@@ -1601,6 +1643,9 @@ typedef struct {
     int exited;
     int timed_out;
     int dropped;
+    int mem_bad;       /* --memory: cells with a heap error */
+    int mem_leaking;   /* --memory: cells whose call leaked */
+    long long mem_leaked;
 } oc_run;
 
 /* A stub by name: "function.name" first (a function pointer parameter), then
@@ -2364,6 +2409,47 @@ static void oc_record(const char *file, const oc_doc *doc, const oc_node *functi
 /* ----------------------------------------------------------------- main */
 
 /* The entry of one function in the result JSON. */
+/* --memory: a cell's heap findings, as failures ("memory: ..." fails the
+ * run, "leak: ..." does not). */
+static void oc_memory_cell(oc_run *run, int at, oc_text *failures, int quiet)
+{
+    const int *cell = run->cells.index + at * run->rank;
+    const oc_observed *seen = &run->seen[at];
+    oc_text args = { NULL, 0, 0 };
+    char why[240];
+    int idx;
+    if (seen->mem_errors == 0 && seen->mem_leaks == 0) {
+        return;
+    }
+    if (seen->mem_errors > 0) {
+        run->mem_bad++;
+        snprintf(why, sizeof(why), "memory: %s%s", seen->mem_text, seen->mem_errors > 1 ? " (and more)" : "");
+    } else {
+        snprintf(why, sizeof(why), "leak: %s", seen->mem_text);
+    }
+    if (seen->mem_leaks > 0) {
+        run->mem_leaking++;
+        run->mem_leaked += seen->mem_leaked;
+    }
+    oc_cell_args_text(run, cell, &args);
+    if (!quiet) {
+        fprintf(stderr, "%s %s(%s): %s\n", seen->mem_errors > 0 ? "MEMORY" : "LEAK", run->name, args.data != NULL ? args.data : "", why);
+    }
+    if (failures->len > 0) {
+        oc_put(failures, ",");
+    }
+    oc_put(failures, "\n        { \"at\": [");
+    for (idx = 0; idx < run->rank; idx++) {
+        oc_put(failures, "%s%d", idx > 0 ? ", " : "", cell[idx]);
+    }
+    oc_put(failures, "], \"args\": ");
+    oc_json_string(failures, args.data != NULL ? args.data : "");
+    oc_put(failures, ", \"problem\": ");
+    oc_json_string(failures, why);
+    oc_put(failures, " }");
+    free(args.data);
+}
+
 static void oc_function_json(const oc_run *run, const char *cells_json, const char *failures, oc_text *json)
 {
     const oc_node *spec = run->spec;
@@ -2384,7 +2470,11 @@ static void oc_function_json(const oc_run *run, const char *cells_json, const ch
         oc_put(json, "%s", idx > 0 ? ", " : "");
         oc_json_string(json, run->fn->outputs[idx].name);
     }
-    oc_put(json, "],\n      \"calls\": [");
+    if (oc_memory) {
+        oc_put(json, "],\n      \"memory_errors\": %d, \"leaking_cells\": %d, \"leaked_bytes\": %lld,\n      \"calls\": [", run->mem_bad, run->mem_leaking, run->mem_leaked);
+    } else {
+        oc_put(json, "],\n      \"calls\": [");
+    }
     for (idx = 0; idx < run->call_count; idx++) {
         oc_put(json, "%s", idx > 0 ? ", " : "");
         oc_json_string(json, run->call_names[idx]);
@@ -2425,13 +2515,22 @@ int main(int argc, char **argv)
             use_fork = 0;
         } else if (strcmp(argv[idx], "--quiet") == 0) {
             quiet = 1;
+        } else if (strcmp(argv[idx], "--memory") == 0) {
+            oc_memory = 1;
+        } else if (strcmp(argv[idx], "--fail-alloc") == 0 && idx + 1 < argc) {
+            oc_memory = 1;
+            oc_fail_alloc = atoi(argv[++idx]);
         } else {
-            fprintf(stderr, "usage: %s --suite FILE [--record] [--result FILE] [--no-fork] [--quiet]\n", argv[0]);
+            fprintf(stderr, "usage: %s --suite FILE [--record] [--result FILE] [--no-fork] [--quiet] [--memory] [--fail-alloc N]\n", argv[0]);
             return 2;
         }
     }
     if (suite == NULL) {
-        fprintf(stderr, "usage: %s --suite FILE [--record] [--result FILE] [--no-fork] [--quiet]\n", argv[0]);
+        fprintf(stderr, "usage: %s --suite FILE [--record] [--result FILE] [--no-fork] [--quiet] [--memory] [--fail-alloc N]\n", argv[0]);
+        return 2;
+    }
+    if (oc_memory && (oc_mem_start == NULL || oc_mem_stop == NULL)) {
+        fprintf(stderr, "%s: --memory needs the binary linked with oc_memrt.c\n", argv[0]);
         return 2;
     }
     doc = oc_read_doc(suite);
@@ -2501,7 +2600,10 @@ int main(int argc, char **argv)
                 oc_cell_json(run, cell, oc_no_result(seen) ? oc_lost_state(seen) : 4, NULL, NULL, &cells_json);
             }
         }
-        if (run->failed > 0 || run->crashed > 0 || run->timed_out > 0) {
+        for (cell = 0; oc_memory && cell < run->cells.count; cell++) {
+            oc_memory_cell(run, cell, &failures, quiet);
+        }
+        if (run->failed > 0 || run->crashed > 0 || run->timed_out > 0 || run->mem_bad > 0) {
             bad = 1;
         }
         combine_text = oc_get(spec, "combine") != NULL ? oc_get(spec, "combine")->text : "each";
@@ -2513,6 +2615,9 @@ int main(int argc, char **argv)
             }
             if (run->exited > 0 || run->timed_out > 0) {
                 printf(" (%d exited, %d timed out)", run->exited, run->timed_out);
+            }
+            if (oc_memory) {
+                printf("; memory: %d cells with errors, %d cells leaked %lld bytes", run->mem_bad, run->mem_leaking, run->mem_leaked);
             }
             printf("\n");
         }

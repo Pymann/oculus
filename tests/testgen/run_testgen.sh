@@ -270,5 +270,31 @@ grep -q 'return Registry::instance();' "$WORK/store/store_harness.cpp" || fail "
 grep -q '"crashed": [1-9]' "$WORK/store/result.json" && fail "store: crashed cells"
 grep -q '"name": "Registry::count"' "$WORK/store/result.json" || fail "store: Registry::count was not tested"
 
+# 12. The memory mode: linked with oc_memrt.c, --memory finds the overflow, the
+# double free and the leak of heap.c; --fail-alloc 1 lets the first allocation
+# of each call fail: heap_checked returns -1, heap_unchecked crashes.
+SAMPLE_MEM="$HERE/sample_memory"
+"$OCULUS" testgen --std c99 -I "$SAMPLE_MEM" -o "$WORK/mem" "$SAMPLE_MEM/heap.c" 2>/dev/null || fail "heap: generate: exit $?"
+[ -f "$WORK/mem/oc_memrt.c" ] || fail "heap: oc_memrt.c was not copied"
+grep -q '    oc_mem_call(1);' "$WORK/mem/heap_harness.c" || fail "heap: the call is not marked for the memory mode"
+"$CC" -std=c99 -Wall -Wextra -Werror -I"$WORK/mem" -I"$SAMPLE_MEM" \
+    "$WORK/mem/heap_harness.c" "$WORK/mem/oc_testrt.c" -o "$WORK/mem/heap_plain" || fail "heap: build without the memory mode"
+(cd "$WORK/mem" && ./heap_plain --suite heap.yaml --memory --quiet 2>/dev/null)
+[ $? -eq 2 ] || fail "heap: --memory without oc_memrt.c is not refused"
+"$CC" -std=c99 -Wall -Wextra -Werror -I"$WORK/mem" -I"$SAMPLE_MEM" \
+    "$WORK/mem/heap_harness.c" "$WORK/mem/oc_testrt.c" "$WORK/mem/oc_memrt.c" -o "$WORK/mem/heap_test" -ldl -rdynamic || fail "heap: build"
+(cd "$WORK/mem" && ./heap_test --suite heap.yaml --record --memory --quiet)
+[ $? -eq 1 ] || fail "heap: record --memory did not fail"
+(cd "$WORK/mem" && ./heap_test --suite heap.yaml --memory --result result.json --quiet)
+[ $? -eq 1 ] || fail "heap: check --memory did not fail"
+grep -q '"crashed": [1-9]' "$WORK/mem/result.json" && fail "heap: crashed cells in the memory mode"
+grep -q '"memory: double free (a block of 8 bytes allocated at heap_twice+' "$WORK/mem/result.json" || fail "heap: the double free is not named"
+grep -q '"memory: memset of 12 bytes at offset 0: overflow (a block of 8 bytes' "$WORK/mem/result.json" || fail "heap: the overflow is not named"
+grep -q '"leak: 1 block(s), 16 bytes not freed (the first allocated at heap_keep+' "$WORK/mem/result.json" || fail "heap: the leak is not named"
+grep -A40 '"name": "heap_sum"' "$WORK/mem/result.json" | grep -m1 '"memory_errors"' | grep -q '"memory_errors": 0, "leaking_cells": 0' || fail "heap: heap_sum is not clean"
+(cd "$WORK/mem" && ./heap_test --suite heap.yaml --fail-alloc 1 --result failing.json --quiet 2>/dev/null)
+grep -A1 '"name": "heap_checked"' "$WORK/mem/failing.json" | grep -q '"failed": [1-9][0-9]*, "crashed": 0' || fail "heap: heap_checked did not return -1 on a failed allocation"
+grep -A1 '"name": "heap_unchecked"' "$WORK/mem/failing.json" | grep -q '"crashed": [1-9]' || fail "heap: heap_unchecked did not crash on a failed allocation"
+
 [ "$fails" -eq 0 ] && echo "testgen: all checks passed"
 exit $((fails > 0))
