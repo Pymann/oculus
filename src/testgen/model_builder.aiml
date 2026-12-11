@@ -25,6 +25,9 @@
       - [walk_fn, string, ""]
       - [walk_leaves, list<TestAxis>, null]
       - [walk_paths, list<string>, null]
+      # the unit's file name: with testgen.instantiate the main file is a wrapper
+      # that includes it
+      - [unit_name, string, "", { access: public }]
     methods:
       - def:
           name: in_main_file
@@ -33,7 +36,8 @@
           body:
             - if: { condition: { "||": [{ lt: [file_uid, 0] }, { gte: [file_uid, <.info.files.len] }] }, then: [{ return: false }] }
             - decl: [file, IrFile, { at: [<.info.files, file_uid] }]
-            - return: file.is_main
+            - if: { condition: file.is_main, then: [{ return: true }] }
+            - return: { "&&": [{ gt: [<.unit_name.len, 0] }, { eq: [{ call: [regex.replace, "^.*/", file.path, ""] }, <.unit_name] }] }
 
       # The return type as written: the part of the function's type key before
       # its parameter list ("unsigned char (const unsigned char *, unsigned int)").

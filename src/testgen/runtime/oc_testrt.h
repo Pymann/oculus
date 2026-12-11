@@ -87,10 +87,15 @@ typedef struct {
 } oc_output;
 
 /* What the adapter observed: one value per output.  OC_FLOAT outputs hold the
- * bits of a double (oc_bits). */
+ * bits of a double (oc_bits); OC_STRING outputs their text (oc_out_text, at
+ * most OC_MAX_TEXT_OUT - 1 bytes). */
+#define OC_MAX_TEXT_OUT 128
 typedef struct {
     long long values[OC_MAX_OUTPUTS];
+    char texts[OC_MAX_OUTPUTS][OC_MAX_TEXT_OUT];
 } oc_out;
+
+void oc_out_text(oc_out *out, int idx, const char *text);
 
 typedef void (*oc_adapter)(const oc_arg *arg, oc_out *out);
 

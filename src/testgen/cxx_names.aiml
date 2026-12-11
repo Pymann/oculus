@@ -7,7 +7,9 @@
 - import: "src/ir/ir.aiml"
 
 # "meter::Gauge::read": the names of the enclosing namespaces and classes
-# (anonymous namespaces left out) and the declaration's own name.
+# (anonymous namespaces left out) and the declaration's own name, with the
+# template arguments of specializations ("util::Box<int>::get",
+# "util::clamp_to<long>").
 - def:
     name: cxx_qualified
     args: [[info, RuleInformation], [decl_uid, i32]]
@@ -15,7 +17,7 @@
     body:
       - if: { condition: { eq: [{ call: [info_has_decl, info, decl_uid] }, false] }, then: [{ return: "" }] }
       - decl: [rec, IrDecl, { at: [info.decls, decl_uid] }]
-      - decl: [out, string, rec.name]
+      - decl: [out, string, "${rec.name}${rec.template_args}"]
       - decl: [outer, i32, rec.parent_uid]
       - decl: [depth, i32, 0]
       - while:
@@ -24,9 +26,9 @@
             - decl: [scope, IrDecl, { at: [info.decls, outer] }]
             - set: [depth, { "+": [depth, 1] }]
             - if:
-                condition: { "&&": [{ eq: [{ call: [regex.search, "^(Namespace|CXXRecord|Record)$", scope.kind] }, 0] }, { gt: [scope.name.len, 0] }] }
+                condition: { "&&": [{ eq: [{ call: [regex.search, "^(Namespace|CXXRecord|Record|ClassTemplateSpecialization)$", scope.kind] }, 0] }, { gt: [scope.name.len, 0] }] }
                 then:
-                  - set: [out, "${scope.name}::${out}"]
+                  - set: [out, "${scope.name}${scope.template_args}::${out}"]
             - set: [outer, scope.parent_uid]
       - return: out
 
@@ -197,3 +199,37 @@
                         - call: [keys.push, key]
                         - call: [out.push, pure.uid]
       - return: out
+
+# A standard library type the harness builds: 1 std::string, 2
+# std::string_view, 3 std::vector, else 0.  `name` is the canonical name.
+- def:
+    name: cxx_std_kind
+    args: [[name, string]]
+    return: i32
+    body:
+      - if: { condition: { eq: [{ call: [regex.search, "^std::(__cxx11::|__1::)?basic_string<char[,>]", name] }, 0] }, then: [{ return: 1 }] }
+      - if: { condition: { eq: [{ call: [regex.search, "^std::(__1::)?basic_string_view<char[,>]", name] }, 0] }, then: [{ return: 2 }] }
+      - if: { condition: { eq: [{ call: [regex.search, "^std::(__1::)?vector<", name] }, 0] }, then: [{ return: 3 }] }
+      - return: 0
+
+# The element type of a std::vector: "std::vector<int>" gives "int".
+- def:
+    name: cxx_vector_element
+    args: [[name, string]]
+    return: string
+    body:
+      - decl: [found, list<string>, { call: [regex.find, "^std::(__1::)?vector<([^,<>]+)", name] }]
+      - if: { condition: { lt: [found.len, 3] }, then: [{ return: "" }] }
+      - return: { call: [regex.replace, "\\s+$", { at: [found, 2] }, ""] }
+
+# A specialization of a function template, or a member of one of a class
+# template.
+- def:
+    name: cxx_instantiation
+    args: [[info, RuleInformation], [rec, IrDecl]]
+    return: bool
+    body:
+      - if: { condition: { gt: [rec.template_args.len, 0] }, then: [{ return: true }] }
+      - if: { condition: { eq: [{ call: [info_has_decl, info, rec.parent_uid] }, false] }, then: [{ return: false }] }
+      - decl: [outer, IrDecl, { at: [info.decls, rec.parent_uid] }]
+      - return: { eq: [{ call: [regex.search, "^ClassTemplateSpecialization$", outer.kind] }, 0] }

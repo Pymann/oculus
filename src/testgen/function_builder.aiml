@@ -48,11 +48,14 @@
               body:
                 - if: { condition: { neq: [{ call: [regex.search, "^(Function|CXXMethod)$", rec.kind] }, 0] }, then: [{ return: null }] }
                 - if: { condition: { "||": [{ eq: [rec.is_definition, false] }, rec.origin.in_system_header] }, then: [{ return: null }] }
-                # templates and their members come with stage 3; private methods are
-                # tested through the public ones
-                - if: { condition: { "||": [{ gt: [rec.template_state.len, 0] }, rec.in_instantiation, rec.template_specialization] }, then: [{ return: null }] }
+                # a template itself has no values to call it with; its instantiations
+                # in the unit (and those of testgen.instantiate) are functions of
+                # their own.  Private methods are tested through the public ones.
+                - if: { condition: { "||": [{ gt: [rec.template_state.len, 0] }, { gte: [{ call: [regex.search, "type-parameter-", rec.type_key] }, 0] }] }, then: [{ return: null }] }
                 - if: { condition: { "&&": [{ gt: [rec.access.len, 0] }, { neq: [{ call: [regex.search, "^public$", rec.access] }, 0] }] }, then: [{ return: null }] }
-                - if: { condition: { eq: [{ call: [<.in_main_file, rec.pos.expansion.file_uid] }, false] }, then: [{ return: null }] }
+                # the unit's own functions, and the template instantiations it makes
+                # (templates usually live in the project's headers)
+                - if: { condition: { "&&": [{ eq: [{ call: [<.in_main_file, rec.pos.expansion.file_uid] }, false] }, { eq: [{ call: [cxx_instantiation, <.info, rec] }, false] }] }, then: [{ return: null }] }
                 - if:
                     condition: rec.is_main
                     then:
@@ -84,7 +87,8 @@
                     then:
                       - set: [func.return_kind, AxisKind.nothing]
                     else:
-                      - decl: [why, string, { call: [<.return_outputs, func, rec] }]
+                      - decl: [why, string, { call: [<.std_returns, func] }]
+                      - if: { condition: { eq: [{ call: [regex.search, "^-$", why] }, 0] }, then: [{ set: [why, { call: [<.return_outputs, func, rec] }] }] }
                       - if:
                           condition: { gt: [why.len, 0] }
                           then:
@@ -144,6 +148,7 @@
                 - if: { condition: { eq: [par.name.len, 0] }, then: [{ return: "a parameter without a name" }] }
                 - if: { condition: { gte: [{ call: [regex.search, "Reference$", canon.kind] }, 0] }, then: [{ return: { call: [<.add_reference, func, par, group] } }] }
                 # struct by value: one leaf per field
+                - if: { condition: { "&&": [<.model.cplusplus, canon.is_record, { gt: [{ call: [cxx_std_kind, canon.name] }, 0] }] }, then: [{ return: { call: [<.add_std, func, par, group, canon.name] } }] }
                 - if:
                     condition: canon.is_record
                     then:

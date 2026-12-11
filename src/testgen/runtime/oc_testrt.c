@@ -1173,8 +1173,19 @@ double oc_stub_enter_real(oc_stub *stub)
 typedef struct {
     int crashed;     /* signal number, or -1: no result */
     long long values[OC_MAX_OUTPUTS];
+    char texts[OC_MAX_OUTPUTS][OC_MAX_TEXT_OUT];
     long calls[OC_MAX_STUBS];
 } oc_observed;
+
+void oc_out_text(oc_out *out, int idx, const char *text)
+{
+    if (idx < 0 || idx >= OC_MAX_OUTPUTS) {
+        return;
+    }
+    strncpy(out->texts[idx], text != NULL ? text : "", OC_MAX_TEXT_OUT - 1);
+    out->texts[idx][OC_MAX_TEXT_OUT - 1] = '\0';
+    out->values[idx] = text == NULL;
+}
 
 static int oc_stub_count(void)
 {
@@ -1190,6 +1201,7 @@ static void oc_take(const oc_function *fn, const oc_out *out, int stubs, oc_obse
     int idx;
     for (idx = 0; idx < fn->output_count && idx < OC_MAX_OUTPUTS; idx++) {
         seen->values[idx] = out->values[idx];
+        memcpy(seen->texts[idx], out->texts[idx], OC_MAX_TEXT_OUT);
     }
     for (idx = 0; idx < stubs && idx < OC_MAX_STUBS; idx++) {
         seen->calls[idx] = oc_stubs[idx]->calls;
@@ -1307,10 +1319,46 @@ static void oc_value_text(char *buf, size_t size, long long value, oc_kind kind,
     }
 }
 
+/* Output `idx` of a cell as the suite writes it: a string quoted, with escapes
+ * for the quote, the backslash and control characters. */
+static void oc_seen_text(char *buf, size_t size, const oc_observed *seen, int idx, const oc_output *one)
+{
+    const unsigned char *pos;
+    size_t used = 0;
+    if (one->kind != OC_STRING) {
+        oc_value_text(buf, size, seen->values[idx], one->kind, one->width, one->symbols);
+        return;
+    }
+    if (seen->values[idx]) {
+        snprintf(buf, size, "null");
+        return;
+    }
+    buf[used++] = '"';
+    for (pos = (const unsigned char *)seen->texts[idx]; *pos != '\0' && used + 6 < size; pos++) {
+        if (*pos == '"' || *pos == '\\') {
+            buf[used++] = '\\';
+            buf[used++] = (char)*pos;
+        } else if (*pos < 0x20) {
+            used += (size_t)snprintf(buf + used, size - used, "\\x%02x", *pos);
+        } else {
+            buf[used++] = (char)*pos;
+        }
+    }
+    buf[used++] = '"';
+    buf[used] = '\0';
+}
+
 /* An expected value of the suite against an observed output.  Floating point
  * compares exactly (nan equals nan), or within `tolerance` when it is > 0. */
-static int oc_matches(const oc_node *want, long long seen, const oc_output *out, double tolerance, const char *where)
+static int oc_matches(const oc_node *want, const oc_observed *seen_cell, int idx, const oc_output *out, double tolerance, const char *where)
 {
+    long long seen = seen_cell->values[idx];
+    if (out->kind == OC_STRING) {
+        if (want->type == Y_NULL || seen) {
+            return want->type == Y_NULL && seen;
+        }
+        return want->type == Y_SCALAR && strcmp(want->text, seen_cell->texts[idx]) == 0;
+    }
     if (out->kind == OC_FLOAT) {
         double expected = oc_real_scalar(want, out->width, where);
         double actual = oc_real(seen);
@@ -1593,10 +1641,10 @@ static void oc_cell_json(const oc_run *run, int at, int state, const oc_node *ex
     oc_put(out, "], \"state\": \"%s\", \"values\": [", oc_state_name[state]);
     for (idx = 0; idx < run->fn->output_count; idx++) {
         const oc_output *one = &run->fn->outputs[idx];
-        char got[64];
+        char got[OC_MAX_TEXT_OUT * 4 + 8];
         got[0] = '\0';
         if (!seen->crashed) {
-            oc_value_text(got, sizeof(got), seen->values[idx], one->kind, one->width, one->symbols);
+            oc_seen_text(got, sizeof(got), seen, idx, one);
         }
         oc_put(out, "%s", idx > 0 ? ", " : "");
         oc_json_string(out, got);
@@ -1664,11 +1712,11 @@ static void oc_check(oc_run *run, int at, const oc_node *expect, oc_text *failur
         for (idx = 0; idx < run->fn->output_count; idx++) {
             const oc_output *one = &run->fn->outputs[idx];
             const oc_node *want = oc_tensor_at(oc_output_tensor(expect, one), cell, run->rank);
-            char got[64];
-            oc_value_text(got, sizeof(got), seen->values[idx], one->kind, one->width, one->symbols);
+            char got[OC_MAX_TEXT_OUT * 4 + 8];
+            oc_seen_text(got, sizeof(got), seen, idx, one);
             if (want != NULL) {
                 checked = 1;
-                if (!oc_matches(want, seen->values[idx], one, run->tolerance, run->name)) {
+                if (!oc_matches(want, seen, idx, one, run->tolerance, run->name)) {
                     oc_put(&why, "%s%s %s, expected %s", bad ? "; " : "", one->name, got, want->text);
                     bad = 1;
                 }
@@ -1755,7 +1803,7 @@ static void oc_tensor_value(const oc_run *run, int at, oc_what what, char *buf, 
         snprintf(buf, size, "%ld", seen->calls[run->stub_of_call[what.index]]);
     } else {
         const oc_output *one = &run->fn->outputs[what.index];
-        oc_value_text(buf, size, seen->values[what.index], one->kind, one->width, one->symbols);
+        oc_seen_text(buf, size, seen, what.index, one);
     }
 }
 
@@ -1767,7 +1815,7 @@ static void oc_dense(const oc_run *run, oc_text *out, const char *pad, oc_what w
     int width = run->rank == 2 ? run->axes[1].count : run->cells.count;
     int rows = run->rank == 2 ? run->axes[0].count : 1;
     int row;
-    char value[64];
+    char value[OC_MAX_TEXT_OUT * 4 + 8];
     if (run->rank < 2) {
         int idx;
         oc_put(out, " [");
@@ -1793,7 +1841,7 @@ static void oc_dense(const oc_run *run, oc_text *out, const char *pad, oc_what w
 static void oc_sparse(const oc_run *run, oc_text *out, const char *pad, oc_what what)
 {
     int idx;
-    char value[64];
+    char value[OC_MAX_TEXT_OUT * 4 + 8];
     oc_put(out, "\n");
     for (idx = 0; idx < run->cells.count; idx++) {
         const int *cell = run->cells.index + idx * run->rank;

@@ -46,6 +46,7 @@
           condition: { eq: [axis.kind, AxisKind.buffer] }
           then:
             - decl: [top, string, axis.element_max]
+            - if: { condition: { eq: [axis.nullable, false] }, then: [{ return: "{ buffers: [[], [0], [1, 2, 3], [${top}, ${top}, ${top}]] }" }] }
             - return: "{ buffers: [null, [], [0], [1, 2, 3], [${top}, ${top}, ${top}]] }"
       - if: { condition: { eq: [axis.kind, AxisKind.text] }, then: [{ return: "{ strings: ${{ call: [suite_list, axis.texts] }} }" }] }
       - if: { condition: { eq: [axis.kind, AxisKind.pointer] }, then: [{ return: "{ pointer: ${{ call: [suite_list, axis.bounds] }} }" }] }

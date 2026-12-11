@@ -21,9 +21,14 @@
 #                   an output after the call
 #   fake            a reference or pointer to an abstract class (C++): an object
 #                   of a fake subclass of the harness (a pointer: a pointer leaf)
+#   std_text        a std::string or std::string_view (by value or reference):
+#                   one text leaf without null; through a reference to non-const
+#                   the text is an output after the call
+#   std_vector      a std::vector of integers: one buffer leaf without null;
+#                   through a reference to non-const its size is an output
 - enum:
     name: ParamShape
-    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake]
+    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake, std_text, std_vector]
 
 # `ctype` is the type of the local the adapter builds (the struct, the pointed-to
 # scalar), `fields` the member path of each field leaf (".mode", ".sub.a").

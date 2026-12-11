@@ -221,6 +221,7 @@ void write_document(llvm::raw_ostream &stream, const UnitResult &unit) {
                     put_text(out, "flow", decl.flow);
                     put_text(out, "access", decl.access);
                     put_text(out, "virtuality", decl.virtuality);
+                    put_text(out, "template_args", decl.template_args);
                     put_text(out, "shape", decl.shape);
                     put_pos(out, "default_arg_pos", decl.default_arg_pos);
                     put_pos(out, "type_pos", decl.type_pos);

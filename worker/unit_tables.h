@@ -240,6 +240,7 @@ struct DeclRec {
     std::string ref_qualifier;      // member functions: "", "&" or "&&"
     std::string access;             // class members: "public", "protected" or "private"
     std::string virtuality;         // member functions: "virtual" or "pure"
+    std::string template_args;      // template specializations: "<int, 4>"
     std::string returns_kind;       // functions: "reference" or "pointer" when the return type is one
     bool is_referenced = false;     // variables and parameters: named somewhere (Clang's isReferenced)
     bool maybe_unused = false;      // [[maybe_unused]] or __attribute__((unused))
@@ -868,6 +869,17 @@ public:
         }
         if (rec.external_linkage || rec.internal_linkage) fill_link_facts(decl, rec);
         rec.template_state = template_state(decl);
+        {
+            const TemplateArgumentList *args = nullptr;
+            if (const auto *fn = dyn_cast<FunctionDecl>(decl)) args = fn->getTemplateSpecializationArgs();
+            if (const auto *spec = dyn_cast<ClassTemplateSpecializationDecl>(decl)) args = &spec->getTemplateArgs();
+            if (args != nullptr) {
+                std::string text;
+                llvm::raw_string_ostream os(text);
+                printTemplateArgumentList(os, args->asArray(), context_.getPrintingPolicy());
+                rec.template_args = os.str();
+            }
+        }
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) rec.flow = flow_.function_flow(fn);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             rec.is_deleted = fn->isDeleted();

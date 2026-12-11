@@ -21,6 +21,10 @@
 #      class, exceptions as `throws`): the suite equals expected_meter.yaml, the
 #      C++ harness builds with -Werror, record and check pass without a crash, and
 #      a mutant of the clamp in meter::poll is caught.
+#   9. tests/testgen/sample_tpl (templates and std types, with the instantiations
+#      of its oculus.json): the suite equals expected_stats.yaml, the harness
+#      builds with -Werror, record and check pass, and a mutant of stats::label
+#      is caught.
 # Usage: tests/testgen/run_testgen.sh OCULUS   (exit 0 when all checks pass)
 set -u
 OCULUS="$(realpath "$1")"
@@ -140,6 +144,31 @@ build_cpp "$WORK/cpp_mutant_out" "$WORK/cpp_mutant" || fail "meter: build mutant
 [ $? -eq 1 ] || fail "meter: the mutant clamp 101 was not caught"
 "$OCULUS" testgen report -o "$WORK/cpp.html" "$WORK/cpp/result.json" || fail "meter: report: exit $?"
 [ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/cpp.html" "${TESTGEN_REPORT%.html}_meter.html"
+
+# 9. Templates and std types, instantiations from testgen.instantiate.
+SAMPLE_TPL="$HERE/sample_tpl"
+"$OCULUS" testgen --config "$SAMPLE_TPL/oculus.json" --std c++17 -I "$SAMPLE_TPL" -o "$WORK/tpl" "$SAMPLE_TPL/stats.cpp" 2>/dev/null || fail "stats: generate: exit $?"
+diff -u "$HERE/expected_stats.yaml" "$WORK/tpl/stats.yaml" || fail "stats: suite differs from expected_stats.yaml"
+grep -q '^  stats::Accumulator<double>::add:' "$WORK/tpl/stats.yaml" || fail "stats: the configured instantiation Accumulator<double> is missing"
+build_tpl() { # build_tpl OUT_DIR SOURCE_DIR
+    "$CC" -std=c99 -Wall -Wextra -Werror -c "$1/oc_testrt.c" -o "$1/oc_testrt.o" &&
+    "$CXX" -std=c++17 -Wall -Wextra -Werror -I"$1" -I"$2" "${cover[@]}" \
+        "$1/stats_harness.cpp" "$1/oc_testrt.o" -o "$1/stats_test"
+}
+build_tpl "$WORK/tpl" "$SAMPLE_TPL" || fail "stats: build"
+(cd "$WORK/tpl" && ./stats_test --suite stats.yaml --record --quiet) || fail "stats: record: exit $?"
+(cd "$WORK/tpl" && ./stats_test --suite stats.yaml --result result.json --quiet) || fail "stats: check: exit $?"
+grep -q '"crashed": [1-9]' "$WORK/tpl/result.json" && fail "stats: crashed cells"
+grep -q '"ampere"' "$WORK/tpl/stats.yaml" || fail "stats: the text output of stats::label was not recorded"
+mkdir -p "$WORK/tpl_mutant" "$WORK/tpl_mutant_out"
+cp "$SAMPLE_TPL"/*.hpp "$WORK/tpl_mutant/"
+sed 's/return "ampere";/return "amp";/' "$SAMPLE_TPL/stats.cpp" > "$WORK/tpl_mutant/stats.cpp"
+cp "$WORK/tpl/stats_harness.cpp" "$WORK/tpl/oc_testrt.c" "$WORK/tpl/oc_testrt.h" "$WORK/tpl/stats.yaml" "$WORK/tpl_mutant_out/"
+build_tpl "$WORK/tpl_mutant_out" "$WORK/tpl_mutant" || fail "stats: build mutant"
+(cd "$WORK/tpl_mutant_out" && ./stats_test --suite stats.yaml --quiet >/dev/null)
+[ $? -eq 1 ] || fail "stats: the mutant label \"amp\" was not caught"
+"$OCULUS" testgen report -o "$WORK/tpl.html" "$WORK/tpl/result.json" || fail "stats: report: exit $?"
+[ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/tpl.html" "${TESTGEN_REPORT%.html}_stats.html"
 
 [ "$fails" -eq 0 ] && echo "testgen: all checks passed"
 exit $((fails > 0))

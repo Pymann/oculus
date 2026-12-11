@@ -183,7 +183,21 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   Stubs are named the same way (`meter::hal::read_adc`).
 - **Which functions**: free functions and public methods defined in the main
   file. Constructors, destructors and private methods are tested through the
-  public ones. Templates come with stage 3.
+  public ones.
+- **Templates**: a template itself is not called; every instantiation the
+  unit makes is a function of its own (`stats::bound<int>`,
+  `stats::Accumulator<double>::add`), also when the template is defined in a
+  project header. More instantiations are listed in `testgen.instantiate`
+  (section 7): the generator then parses `OUT_DIR/<stem>_instances.cpp`, which
+  includes the unit and adds them.
+- **Standard library types**: `std::string` and `std::string_view` (by value
+  or reference) get a `strings` axis without null, plus the literals the
+  parameter is compared with by `==` or `!=`; through a reference to non-const
+  the text is an output. A `std::vector` of integers gets a `buffers` axis
+  without null; through a reference to non-const its `size()` is an output.
+  A returned `std::string` is the text output `returns`, a returned vector
+  `returns.size()`. Text outputs are written quoted and compared exactly (at
+  most 127 bytes).
 - **References**: no null value; `const T &` is passed like `T`; `T &` to a
   scalar or struct is also an output after the call.
 - **Methods**: the harness builds the object with the first public constructor
@@ -346,10 +360,14 @@ range; only a specified tensor does.
   "testgen": {
     "output": "testgen",
     "random_values": 20,
-    "max_cases": 64
+    "max_cases": 64,
+    "instantiate": ["template class stats::Accumulator<double>;"]
   }
 }
 ```
+
+`instantiate` (C++ only): explicit instantiations, as written in C++, to test
+besides the ones the unit makes (section 4.3).
 
 Everything else lives in the suite, which is the place to edit axes, combine
 mode, `calls`, properties and the oracle per function.
@@ -404,9 +422,20 @@ interface, a link seam stub, two exception types):
 - The harness compiles with `-Wall -Wextra -Werror` under clang++ and g++.
 - A mutant of the clamp in `meter::poll` (100 → 101) fails the check.
 
+Sample `tests/testgen/sample_tpl/stats.cpp` with its `oculus.json` (templates
+in the header, `std::string` and `std::vector` parameters and returns):
+
+- 13 functions with a matrix: `bound<int>` and `Accumulator<int>` from the
+  unit, `bound<double>` and `Accumulator<double>` from `testgen.instantiate`;
+  0 crashed.
+- A mutant of a returned text in `stats::label` fails the check.
+
 Not supported yet:
 
-- Templates and std types (`std::string`, `std::vector`, ...): stage 3.
+- Standard library types other than strings and vectors of integers
+  (`std::map`, `std::optional`, smart pointers, vectors of floats or structs);
+  template instantiations whose arguments the unit never names, unless listed
+  in `testgen.instantiate`.
 - C++: pure virtual methods inherited from a base class, classes whose only
   public constructors take types the generator cannot build, and coverage per
   function in the report (LLVM names C++ functions by their mangled names).

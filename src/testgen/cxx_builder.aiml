@@ -113,6 +113,7 @@
                 - decl: [writable, bool, { "&&": [{ neq: [{ call: [regex.search, "^const ", canon.name] }, 0] }, { lt: [{ call: [regex.search, "&&$", canon.name] }, 0] }] }]
                 - set: [group.ctype, referee]
                 - set: [group.writable, writable]
+                - if: { condition: { gt: [{ call: [cxx_std_kind, target.name] }, 0] }, then: [{ return: { call: [<.add_std, func, par, group, target.name] } }] }
                 - if:
                     condition: target.is_record
                     then:
@@ -200,3 +201,78 @@
                             - call: [fake.lines.push, "${head} { return ${forward}; }"]
                 - call: [<.model.fakes.push, fake]
                 - return: name
+
+          # A std::string, std::string_view or std::vector of integers: one leaf
+          # without null; through a reference to non-const the text (or the
+          # vector's size) is an output.
+          - def:
+              name: add_std
+              args: [[func, ref<TestFunction>], [par, IrDecl], [group, TestParam], [type_name, string]]
+              return: string
+              body:
+                - decl: [std_kind, i32, { call: [cxx_std_kind, type_name] }]
+                - set: [group.ctype, type_name]
+                - set: [group.count, 1]
+                - decl: [held, TestOutput]
+                - set: [held.name, par.name]
+                - set: [held.expr, "oc_p${func.groups.len}"]
+                - if:
+                    condition: { lt: [std_kind, 3] }
+                    then:
+                      - decl: [text_leaf, TestAxis, { call: [<.text_axis, par] }]
+                      - set: [text_leaf.nullable, false]
+                      - set: [group.shape, ParamShape.std_text]
+                      - set: [held.kind, AxisKind.text]
+                      - call: [func.params.push, text_leaf]
+                    else:
+                      - decl: [element, string, { call: [cxx_vector_element, type_name] }]
+                      - decl: [elem_uid, i32, { call: [<.type_named, element] }]
+                      - if: { condition: { lt: [elem_uid, 0] }, then: [{ return: "type ${type_name} is not supported yet" }] }
+                      - decl: [elem, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, elem_uid] }] }]
+                      - if: { condition: { "||": [{ eq: [elem.is_integer, false] }, elem.is_bool] }, then: [{ return: "type ${type_name} is not supported yet (only vectors of integers)" }] }
+                      - decl: [items, TestAxis]
+                      - set: [items.name, par.name]
+                      - set: [items.kind, AxisKind.buffer]
+                      - set: [items.width, elem.int_width]
+                      - set: [items.element_type, elem.name]
+                      - set: [items.nullable, false]
+                      - decl: [limits, list<string>, { call: [axis_limits, elem.int_signed, elem.int_width] }]
+                      - set: [items.element_max, { at: [limits, { "-": [limits.len, 1] }] }]
+                      - set: [group.shape, ParamShape.std_vector]
+                      - set: [held.name, "${par.name}.size()"]
+                      - set: [held.expr, "oc_p${func.groups.len}.size()"]
+                      - set: [held.kind, AxisKind.unsigned_int]
+                      - set: [held.width, 64]
+                      - call: [func.params.push, items]
+                - if: { condition: group.writable, then: [{ call: [func.outputs.push, held] }] }
+                - call: [func.groups.push, group]
+                - return: ""
+
+          # A std::string or std::vector return value: the output `returns` (the
+          # text) or `returns.size()`.  "-" for any other type.
+          - def:
+              name: std_returns
+              args: [[func, ref<TestFunction>]]
+              return: string
+              body:
+                - if: { condition: { eq: [<.model.cplusplus, false] }, then: [{ return: "-" }] }
+                - decl: [canon_uid, i32, { call: [shape_canonical, <.info, { call: [<.type_named, func.return_type] }] }]
+                - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: "-" }] }
+                - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+                - decl: [std_kind, i32, { call: [cxx_std_kind, canon.name] }]
+                - if: { condition: { eq: [std_kind, 0] }, then: [{ return: "-" }] }
+                - set: [func.return_kind, AxisKind.text]
+                - decl: [held, TestOutput]
+                - set: [held.name, "returns"]
+                - set: [held.kind, AxisKind.text]
+                - set: [held.expr, "oc_ret"]
+                - if:
+                    condition: { eq: [std_kind, 3] }
+                    then:
+                      - set: [func.return_kind, AxisKind.unsupported]
+                      - set: [held.name, "returns.size()"]
+                      - set: [held.kind, AxisKind.unsigned_int]
+                      - set: [held.width, 64]
+                      - set: [held.expr, "oc_ret.size()"]
+                - call: [func.outputs.push, held]
+                - return: ""

@@ -177,6 +177,8 @@
       - [access, string, ""]
       # member functions: "virtual" or "pure" (pure virtual), else ""
       - [virtuality, string, ""]
+      # function and class template specializations: the arguments, "<int, 4>"
+      - [template_args, string, ""]
       - [returns_kind, string, ""]
       - [is_referenced, bool, false]
       - [maybe_unused, bool, false]

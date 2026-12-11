@@ -36,6 +36,8 @@
       - [real_branches, list<string>]
       - [texts, list<string>]
       - [section, i32, 0]
+      # buffers and strings: null is one of the values (not for std types)
+      - [nullable, bool, true]
 
 # One function under test.  `return_kind`: an AxisKind, `nothing` for void.
 # `stubs` are the stubs whose return values are axes of this function, `calls`

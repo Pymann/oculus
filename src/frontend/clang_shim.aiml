@@ -116,6 +116,7 @@
       - flow
       - access
       - virtuality
+      - template_args
 
 - enum:
     name: ClangDeclNum

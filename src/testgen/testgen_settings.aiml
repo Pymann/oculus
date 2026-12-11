@@ -7,6 +7,9 @@
       - [output, string, "testgen"]
       - [random_values, i32, 20]
       - [max_cases, i32, 64]
+      # C++: explicit instantiations to test besides those the unit makes, as
+      # written in C++ ("template class util::Box<double>;")
+      - [instantiate, list<string>]
 
 # What an axis (or a return value) is: a signed or unsigned integer, a bool, an
 # enum, a buffer of integers, the length of a buffer, nothing (void), floating

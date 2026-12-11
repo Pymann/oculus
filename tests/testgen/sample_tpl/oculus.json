@@ -1,0 +1,8 @@
+{
+  "testgen": {
+    "instantiate": [
+      "template double stats::bound<double>(double, double, double);",
+      "template class stats::Accumulator<double>;"
+    ]
+  }
+}
