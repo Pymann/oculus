@@ -534,9 +534,11 @@ arguments, a singleton):
   `Arena`; `Registry::count` runs on `Registry::instance()`; 0 crashed.
 
 Run on the AIML compiler and runtime (`masterv2`, 102 units): crash-time
-coverage, fixtures (`CompilerContext`, `Logger`) and factories (`aiml_*_new`)
-raised e.g. `http_map` from 60 to 89 % of the lines and `binary_io_runtime`
-from 53 to 68 %, and removed the crashes of zeroed handles there.
+coverage, fixtures (`CompilerContext`, `Logger`), factories (`aiml_*_new`) and
+the large units (`builtin_registry.cpp`, 254000 IR nodes, in 75 s) raised the
+covered lines from 14496 to 31452; on the 91 files of the earlier run from
+24.8 to 31.1 % of the lines and from 67.7 to 78.3 % of the functions
+(`http_map` 60 to 89 %, `binary_io_runtime` 53 to 68 % of the lines).
 
 Not supported yet:
 

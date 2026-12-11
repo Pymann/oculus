@@ -265,6 +265,7 @@
                 - if:
                     condition: { eq: [{ call: [regex.search, "^Function", elem.kind] }, 0] }
                     then:
+                      - if: { condition: { gte: [{ call: [regex.search, "\\) *noexcept|\\.\\.\\.\\)", elem.name] }, 0] }, then: [{ return: "type ${written.name} is not supported yet (a noexcept or variadic function pointer)" }] }
                       - set: [group.shape, ParamShape.callback]
                       - set: [group.count, 1]
                       - set: [group.stub, { call: [<.ensure_callback, func, par, elem.name] }]
