@@ -33,6 +33,9 @@ db "$WORK/build" "$SAMPLE"
 diff -u "$HERE/expected_sensor.yaml" "$WORK/one/sensor.yaml" || fail "suite differs from expected_sensor.yaml"
 cmp -s "$WORK/one/sensor.yaml" "$WORK/two/sensor.yaml" || fail "suite not deterministic"
 cmp -s "$WORK/one/sensor_harness.c" "$WORK/two/sensor_harness.c" || fail "harness not deterministic"
+# A file list instead of a compilation database, as for the analysis.
+"$OCULUS" testgen --std c99 -I "$SAMPLE" -o "$WORK/list" "$SAMPLE/sensor.c" 2>/dev/null || fail "generate from a file list: exit $?"
+cmp -s "$WORK/one/sensor.yaml" "$WORK/list/sensor.yaml" || fail "the suite from a file list differs"
 
 cover=()
 if "$CC" --version 2>/dev/null | grep -q clang && command -v llvm-profdata >/dev/null; then

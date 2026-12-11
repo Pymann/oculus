@@ -20,11 +20,15 @@ runtime turn suite plus unit into one test binary. No test framework
 
 ```
 oculus testgen -p BUILD_DIR [-o OUT_DIR] [PATHS ...]
+oculus testgen [-I DIR] [-D NAME[=VALUE]] [--std STD] [-o OUT_DIR] FILES ...
 ```
 
 - `-p BUILD_DIR`: directory with `compile_commands.json`.
 - `-o OUT_DIR`: output directory, default `testgen` (config `testgen.output`).
 - `PATHS`: restrict to these sources (default: every unit of the database).
+- Without `-p`, the arguments are a file list as for the analysis: each file is
+  a unit, compiled with the `fallback` flags of `oculus.json` plus `-I`, `-D`
+  and `--std` of the command line (`oculus testgen --std c99 -I include src/a.c`).
 - `--frontend json` is honoured like for a scan.
 
 Per unit `<stem>.c` it writes:

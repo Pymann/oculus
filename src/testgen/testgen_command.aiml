@@ -1,4 +1,6 @@
-# `oculus testgen -p BUILD_DIR [-o OUT_DIR] [PATHS ...]` (doc/testgen.md): the
+# `oculus testgen -p BUILD_DIR [-o OUT_DIR] [PATHS ...]`, or with a file list as
+# for the analysis `oculus testgen [-I DIR] [-D NAME] [--std STD] FILES ...`
+# (doc/testgen.md): the
 # second backend on the same IR.  Each unit of the compilation database (or only
 # those whose file ends with one of PATHS) is parsed by the Clang frontend as for
 # the analysis; its test model gives
@@ -153,23 +155,46 @@
       - decl: [settings, TestgenSettings, project.testgen]
       - decl: [out_dir, string, settings.output]
       - if: { condition: { gt: [cli.output.len, 0] }, then: [{ set: [out_dir, cli.output] }] }
-      - if: { condition: { eq: [cli.build_dir.len, 0] }, then: [{ call: [problem.push, "usage: oculus testgen -p BUILD_DIR [-o OUT_DIR] [PATHS ...]"] }] }
+      - if: { condition: { "&&": [{ eq: [cli.build_dir.len, 0] }, { lt: [cli.positional.len, 2] }] }, then: [{ call: [problem.push, "usage: oculus testgen (-p BUILD_DIR [PATHS ...] | [-I DIR] [-D NAME[=VALUE]] [--std STD] FILES ...) [-o OUT_DIR]"] }] }
       - if:
           condition: { gt: [problem.len, 0] }
           then:
             - decl: [usage, string, { call: [problem.join, "\noculus: "] }]
             - call: [io.write, io.stderr, "oculus: ${usage}\n"]
             - return: 2
-      - decl: [cdb, CompileDb, { call: [load_compile_db, cli.build_dir] }]
-      - if: { condition: { gt: [cdb.problem.len, 0] }, then: [{ call: [problem.push, cdb.problem] }] }
+      - decl: [paths, list<string>, cli.positional]
+      - call: [paths.remove, 0]
+      - decl: [cdb, CompileDb]
+      - if:
+          condition: { gt: [cli.build_dir.len, 0] }
+          then:
+            - set: [cdb, { call: [load_compile_db, cli.build_dir] }]
+            - if: { condition: { gt: [cdb.problem.len, 0] }, then: [{ call: [problem.push, cdb.problem] }] }
+          else:
+            # a file list as for the analysis: the fallback flags of oculus.json
+            # plus -I, -D and --std of the command line (src/config/fallback.aiml)
+            - decl: [flags, FallbackFlags, project.fallback]
+            - decl: [cli_dirs, list<string>, cli.include_dirs]
+            - call: [flags.include_dirs.extend, cli_dirs]
+            - decl: [cli_defs, list<string>, cli.defines]
+            - call: [flags.defines.extend, cli_defs]
+            - if: { condition: { gt: [cli.standard.len, 0] }, then: [{ set: [flags.standard, cli.standard] }] }
+            - decl: [fid, i32, 0]
+            - while:
+                condition: { lt: [fid, paths.len] }
+                body:
+                  - decl: [one, string, { at: [paths, fid] }]
+                  - if: { condition: { eq: [{ call: [io.is_file, { call: [path.from_string, one] }] }, false] }, then: [{ call: [problem.push, "no such file: ${one}"] }] }
+                  - call: [cdb.commands.push, { call: [command_for_path, one, flags] }]
+                  - set: [fid, { "+": [fid, 1] }]
+            # every listed file is a unit to generate for
+            - set: [paths, []]
       - if:
           condition: { gt: [problem.len, 0] }
           then:
             - decl: [why, string, { call: [problem.join, "\noculus: "] }]
             - call: [io.write, io.stderr, "oculus: ${why}\n"]
             - return: 2
-      - decl: [paths, list<string>, cli.positional]
-      - call: [paths.remove, 0]
       - decl: [target, path, { call: [path.from_string, out_dir] }]
       - if: { condition: { eq: [{ call: [io.is_dir, target] }, false] }, then: [{ call: [io.mkdir_all, target] }] }
       - decl: [runtime_dir, string, { call: [testgen_runtime_dir] }]
