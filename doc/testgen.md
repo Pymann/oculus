@@ -608,6 +608,13 @@ the large units (`builtin_registry.cpp`, 254000 IR nodes, in 75 s) raised the
 covered lines from 14496 to 31452; on the 91 files of the earlier run from
 24.8 to 31.1 % of the lines and from 67.7 to 78.3 % of the functions
 (`http_map` 60 to 89 %, `binary_io_runtime` 53 to 68 % of the lines).
+The next run (types of anonymous namespaces, unreadable return values dropped,
+pimpl classes and bases with arguments stubbed) builds and runs all 102 units
+(the five that did not link before: 0 to 826 lines) and raises the covered
+lines from 31496 to 32822. The memory mode over all of them finds one heap
+overflow (`aiml_str_split_fill` grows a list of capacity 0 to 0 and writes the
+first element past the block) and leaks in three units, two of them blocks of
+library threads (PulseAudio, a dump thread).
 
 Not supported yet:
 
