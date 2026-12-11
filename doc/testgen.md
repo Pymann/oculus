@@ -177,6 +177,18 @@ the function compares the local holding the stub result with. A function
 pointer parameter gets a static stub in the harness (`oc_fp_<function>_<param>`)
 that is passed as the argument.
 
+So that the harness links, every other function the unit declares in the
+project (the main file, or a header below the compile command's directory or
+the unit's own) and nobody defines gets a plain stub too, without record or
+axis: a base class constructor, the methods behind a vtable, a function only an
+untested function calls. A zero object is returned (C++: an object in zeroed
+static memory, so no constructor is needed). Not stubbed: templates, deleted,
+defaulted and pure functions, friends, conversion operators, functions in an
+anonymous namespace, constructors of classes with const or reference members,
+and functions of libraries outside the project (they come from the library).
+Template instantiations are tested only from headers of the project, not from
+those of libraries.
+
 Every stub also **records its arguments** per call, for the first 8 calls of a
 cell and up to 6 arguments: integers, `bool`, enums and floating point by value
 (a reference to one too), pointers as `object` or `NULL`; structs and other

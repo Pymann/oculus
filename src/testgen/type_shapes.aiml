@@ -106,15 +106,25 @@
             - set: [idx, { "+": [idx, 1] }]
       - return: out
 
+# A function type with a space before its parameter list: Clang spells a
+# pointer or reference return "char *(int)", the generator reads "char * (int)".
+- def:
+    name: shape_spaced
+    args: [[type_text, string]]
+    return: string
+    body:
+      - return: { call: [regex.replace, "^([^(]*[*&])\\(", type_text, "$1 ("] }
+
 # The return type of a function type spelled "int (int, const char *)": "int".
 - def:
     name: shape_function_return
     args: [[type_text, string]]
     return: string
     body:
-      - decl: [cut, i32, { call: [type_text.index_of, " ("] }]
+      - decl: [spaced, string, { call: [shape_spaced, type_text] }]
+      - decl: [cut, i32, { call: [spaced.index_of, " ("] }]
       - if: { condition: { lte: [cut, 0] }, then: [{ return: "" }] }
-      - return: { call: [type_text.substr, 0, cut] }
+      - return: { call: [spaced.substr, 0, cut] }
 
 # The parameter types of a function type spelled "int (int, const char *)", split
 # at the commas outside parentheses; empty for "(void)" and "()".
@@ -124,9 +134,10 @@
     return: list<string>
     body:
       - decl: [out, list<string>]
-      - decl: [cut, i32, { call: [type_text.index_of, " ("] }]
+      - decl: [spaced, string, { call: [shape_spaced, type_text] }]
+      - decl: [cut, i32, { call: [spaced.index_of, " ("] }]
       - if: { condition: { lte: [cut, 0] }, then: [{ return: out }] }
-      - decl: [inner, string, { call: [type_text.substr, { "+": [cut, 2] }, { "-": [type_text.len, { "+": [cut, 3] }] }] }]
+      - decl: [inner, string, { call: [spaced.substr, { "+": [cut, 2] }, { "-": [spaced.len, { "+": [cut, 3] }] }] }]
       - if: { condition: { eq: [{ call: [regex.search, "^\\s*(void)?\\s*$", inner] }, 0] }, then: [{ return: out }] }
       - decl: [depth, i32, 0]
       - decl: [piece, string, ""]

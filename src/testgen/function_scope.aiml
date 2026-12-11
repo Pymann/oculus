@@ -342,10 +342,10 @@
             - while:
                 condition: { lt: [idx, <.info.decls.len] }
                 body:
-                  - decl: [var, IrDecl, { at: [<.info.decls, idx] }]
+                  - decl: [var, ref<IrDecl>, { at: [<.info.decls, idx] }]
                   - set: [idx, { "+": [idx, 1] }]
                   - if:
-                      condition: { "&&": [{ eq: [{ call: [regex.search, "^Var$", var.kind] }, 0] }, { eq: [var.parent_uid, fn_uid] }] }
+                      condition: { "&&": [{ eq: [var.parent_uid, fn_uid] }, { eq: [{ call: [regex.search, "^Var$", var.kind] }, 0] }] }
                       then:
                         - decl: [found, list<i64>, { call: [<.param_constants, var.uid] }]
                         - decl: [fid, i32, 0]

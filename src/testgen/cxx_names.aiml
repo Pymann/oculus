@@ -5,6 +5,7 @@
 # For C the qualified name is the plain name, so a C suite is unchanged.
 
 - import: "src/ir/ir.aiml"
+- import: "src/testgen/type_shapes.aiml"
 
 # "meter::Gauge::read": the names of the enclosing namespaces and classes
 # (anonymous namespaces left out) and the declaration's own name, with the
@@ -39,9 +40,10 @@
     args: [[type_key, string]]
     return: string
     body:
-      - decl: [cut, i32, { call: [type_key.index_of, " ("] }]
+      - decl: [spaced, string, { call: [shape_spaced, type_key] }]
+      - decl: [cut, i32, { call: [spaced.index_of, " ("] }]
       - if: { condition: { lt: [cut, 0] }, then: [{ return: "" }] }
-      - return: { call: [type_key.substr, { "+": [cut, 1] }, { "-": [type_key.len, { "+": [cut, 1] }] }] }
+      - return: { call: [spaced.substr, { "+": [cut, 1] }, { "-": [spaced.len, { "+": [cut, 1] }] }] }
 
 # A C identifier for a suite key: "meter::clamp(int, int, int)" gives
 # "meter_clamp_int_int_int".
@@ -64,10 +66,10 @@
       - while:
           condition: { lt: [idx, info.decls.len] }
           body:
-            - decl: [other, IrDecl, { at: [info.decls, idx] }]
+            - decl: [other, ref<IrDecl>, { at: [info.decls, idx] }]
             - set: [idx, { "+": [idx, 1] }]
             - if:
-                condition: { "&&": [{ eq: [{ call: [regex.search, "^(Function|CXXMethod)$", other.kind] }, 0] }, { eq: [other.name, rec.name] }, { neq: [other.type_key, rec.type_key] }] }
+                condition: { "&&": [{ eq: [other.name, rec.name] }, { neq: [other.type_key, rec.type_key] }, { eq: [{ call: [regex.search, "^(Function|CXXMethod)$", other.kind] }, 0] }] }
                 then:
                   - if: { condition: { eq: [{ call: [cxx_qualified, info, other.uid] }, qualified] }, then: [{ return: true }] }
       - return: false
@@ -84,7 +86,7 @@
       - while:
           condition: { lt: [idx, info.decls.len] }
           body:
-            - decl: [other, IrDecl, { at: [info.decls, idx] }]
+            - decl: [other, ref<IrDecl>, { at: [info.decls, idx] }]
             - set: [idx, { "+": [idx, 1] }]
             - if:
                 condition: { "&&": [{ eq: [other.link_name, rec.link_name] }, { eq: [{ call: [regex.search, "^static$", other.storage] }, 0] }] }
@@ -107,10 +109,10 @@
       - while:
           condition: { lt: [idx, info.decls.len] }
           body:
-            - decl: [ctor, IrDecl, { at: [info.decls, idx] }]
+            - decl: [ctor, ref<IrDecl>, { at: [info.decls, idx] }]
             - set: [idx, { "+": [idx, 1] }]
             - if:
-                condition: { "&&": [{ eq: [{ call: [regex.search, "^CXXConstructor$", ctor.kind] }, 0] }, { eq: [ctor.parent_uid, class_uid] }] }
+                condition: { "&&": [{ eq: [ctor.parent_uid, class_uid] }, { eq: [{ call: [regex.search, "^CXXConstructor$", ctor.kind] }, 0] }] }
                 then:
                   - set: [declared, true]
                   - decl: [usable, bool, { "&&": [{ eq: [{ call: [regex.search, "^public$", ctor.access] }, 0] }, { eq: [ctor.copy_or_move, false] }, { eq: [ctor.is_deleted, false] }] }]
@@ -136,9 +138,9 @@
       - while:
           condition: { lt: [idx, info.decls.len] }
           body:
-            - decl: [get, IrDecl, { at: [info.decls, idx] }]
+            - decl: [get, ref<IrDecl>, { at: [info.decls, idx] }]
             - set: [idx, { "+": [idx, 1] }]
-            - decl: [method, bool, { "&&": [{ eq: [{ call: [regex.search, "^CXXMethod$", get.kind] }, 0] }, { eq: [get.parent_uid, class_uid] }, { eq: [get.param_count, 0] }] }]
+            - decl: [method, bool, { "&&": [{ eq: [get.parent_uid, class_uid] }, { eq: [{ call: [regex.search, "^CXXMethod$", get.kind] }, 0] }, { eq: [get.param_count, 0] }] }]
             - if:
                 condition: { "&&": [method, { eq: [{ call: [regex.search, "^public$", get.access] }, 0] }, { gte: [{ call: [regex.search, "\\) const$", get.type_key] }, 0] }, { eq: [get.returns_void, false] }] }
                 then:
@@ -180,7 +182,7 @@
       - while:
           condition: { lt: [idx, info.decls.len] }
           body:
-            - decl: [pure, IrDecl, { at: [info.decls, idx] }]
+            - decl: [pure, ref<IrDecl>, { at: [info.decls, idx] }]
             - set: [idx, { "+": [idx, 1] }]
             - if:
                 condition: { "&&": [{ eq: [pure.parent_uid, class_uid] }, { eq: [{ call: [regex.search, "^pure$", pure.virtuality] }, 0] }] }

@@ -62,7 +62,7 @@
 # behind a pointer, or a zeroed struct.
 - def:
     name: harness_stub_return
-    args: [[stub, TestStub], [record, string], [out, list<string>]]
+    args: [[stub, TestStub], [record, string], [out, list<string>], [cplusplus, bool]]
     return: void
     body:
       - if:
@@ -83,6 +83,12 @@
             - call: [out.push, "    return (${stub.return_type})(void *)oc_mem;"]
             - return: null
       - if:
+          condition: { "&&": [cplusplus, { "||": [{ eq: [stub.return_kind, AxisKind.unsupported] }, { eq: [stub.return_kind, AxisKind.buffer] }, { eq: [stub.return_kind, AxisKind.text] }] }] }
+          then:
+            - call: [out.push, "    (void)oc_stub_enter(&${record});"]
+            - call: [harness_zero_object, stub.return_type, out]
+            - return: null
+      - if:
           condition: { "||": [{ eq: [stub.return_kind, AxisKind.unsupported] }, { eq: [stub.return_kind, AxisKind.buffer] }, { eq: [stub.return_kind, AxisKind.text] }] }
           then:
             - call: [out.push, "    ${stub.return_type} oc_zero;"]
@@ -91,6 +97,58 @@
             - call: [out.push, "    return oc_zero;"]
             - return: null
       - call: [out.push, "    return (${stub.return_type})oc_stub_enter(&${record});"]
+
+# C++: return an object of `type` (a value or a reference) that lives in zeroed
+# static memory, without a constructor: the type may have none that takes no
+# arguments.
+- def:
+    name: harness_zero_object
+    args: [[type, string], [out, list<string>]]
+    return: void
+    body:
+      - decl: [pointee, string, "std::remove_reference<${type}>::type"]
+      - call: [out.push, "    static long double oc_mem[512];"]
+      - if:
+          condition: { gte: [{ call: [regex.search, "[^&]&$", type] }, 0] }
+          then:
+            - call: [out.push, "    return *static_cast<${pointee} *>((void *)oc_mem);"]
+          else:
+            - call: [out.push, "    return std::move(*static_cast<${pointee} *>((void *)oc_mem));"]
+
+# A stub that is only there so the harness links: no record, the arguments
+# ignored, a zero result.
+- def:
+    name: harness_link_stub
+    args: [[stub, TestStub], [out, list<string>], [cplusplus, bool]]
+    return: void
+    body:
+      - call: [out.push, "${stub.return_type} ${stub.c_name}(${stub.signature})${stub.qualifier}"]
+      - call: [out.push, "{"]
+      - decl: [aid, i32, 0]
+      - while:
+          condition: { lt: [aid, stub.arg_names.len] }
+          body:
+            - call: [out.push, "    (void)${{ at: [stub.arg_names, aid] }};"]
+            - set: [aid, { "+": [aid, 1] }]
+      - decl: [scalar, bool, { "||": [{ eq: [stub.return_kind, AxisKind.signed_int] }, { eq: [stub.return_kind, AxisKind.unsigned_int] }, { eq: [stub.return_kind, AxisKind.boolean] }, { eq: [stub.return_kind, AxisKind.enumeration] }, { eq: [stub.return_kind, AxisKind.floating] }, { eq: [stub.return_kind, AxisKind.pointer] }] }]
+      - if:
+          condition: scalar
+          then:
+            - call: [out.push, "    return (${stub.return_type})0;"]
+          else:
+            - if:
+                condition: { neq: [stub.return_kind, AxisKind.nothing] }
+                then:
+                  - if:
+                      condition: cplusplus
+                      then:
+                        - call: [harness_zero_object, stub.return_type, out]
+                      else:
+                        - call: [out.push, "    ${stub.return_type} oc_zero;"]
+                        - call: [out.push, "    memset(&oc_zero, 0, sizeof(oc_zero));"]
+                        - call: [out.push, "    return oc_zero;"]
+      - call: [out.push, "}"]
+      - call: [out.push, ""]
 
 # The recorded arguments of a stub, two lines each: its row of the oc_output
 # table and the oc_stub_arg call of the stub's body.
@@ -138,46 +196,51 @@
           body:
             - decl: [stub, TestStub, { at: [model.stubs, idx] }]
             - set: [idx, { "+": [idx, 1] }]
-            - decl: [kind, string, { call: [harness_kind, stub.return_kind] }]
-            - if: { condition: { "||": [{ eq: [stub.return_kind, AxisKind.pointer] }, { eq: [stub.return_kind, AxisKind.unsupported] }, { eq: [stub.return_kind, AxisKind.buffer] }, { eq: [stub.return_kind, AxisKind.text] }] }, then: [{ set: [kind, "OC_VOID"] }] }
-            - decl: [record, string, "oc_stub_${idx}"]
-            - decl: [records, list<string>, { call: [harness_stub_args, stub, record] }]
-            - decl: [arg_table, string, "0"]
             - if:
-                condition: { gt: [records.len, 0] }
+                condition: stub.link_only
                 then:
-                  - set: [arg_table, "${record}_args"]
-                  - call: [out.push, "static const oc_output ${arg_table}[] = {"]
-                  - decl: [tid, i32, 0]
-                  - while:
-                      condition: { lt: [tid, records.len] }
-                      body:
-                        - call: [out.push, { at: [records, tid] }]
-                        - set: [tid, { "+": [tid, 2] }]
-                  - call: [out.push, "};"]
-            - decl: [arg_count, i32, { "/": [records.len, 2] }]
-            - call: [out.push, "static oc_stub ${record} = { \"${stub.name}\", ${kind}, ${stub.return_width}, 0, ${arg_count}, ${arg_table}, 0, 0 };"]
-            - decl: [head, string, "${stub.return_type} ${stub.c_name}(${stub.signature})${stub.qualifier}"]
-            - if: { condition: { lt: [stub.decl_uid, 0] }, then: [{ set: [head, "static ${head}"] }] }
-            - call: [out.push, head]
-            - call: [out.push, "{"]
-            - decl: [aid, i32, 0]
-            - while:
-                condition: { lt: [aid, stub.arg_names.len] }
-                body:
-                  - decl: [arg_name, string, { at: [stub.arg_names, aid] }]
-                  - call: [out.push, "    (void)${arg_name};"]
-                  - set: [aid, { "+": [aid, 1] }]
-            - set: [aid, 1]
-            - while:
-                condition: { lt: [aid, records.len] }
-                body:
-                  - call: [out.push, { at: [records, aid] }]
-                  - set: [aid, { "+": [aid, 2] }]
-            - call: [harness_stub_return, stub, record, out]
-            - call: [out.push, "}"]
-            - call: [out.push, ""]
-            - call: [refs.push, "&${record}"]
+                  - call: [harness_link_stub, stub, out, model.cplusplus]
+                else:
+                - decl: [kind, string, { call: [harness_kind, stub.return_kind] }]
+                - if: { condition: { "||": [{ eq: [stub.return_kind, AxisKind.pointer] }, { eq: [stub.return_kind, AxisKind.unsupported] }, { eq: [stub.return_kind, AxisKind.buffer] }, { eq: [stub.return_kind, AxisKind.text] }] }, then: [{ set: [kind, "OC_VOID"] }] }
+                - decl: [record, string, "oc_stub_${idx}"]
+                - decl: [records, list<string>, { call: [harness_stub_args, stub, record] }]
+                - decl: [arg_table, string, "0"]
+                - if:
+                    condition: { gt: [records.len, 0] }
+                    then:
+                      - set: [arg_table, "${record}_args"]
+                      - call: [out.push, "static const oc_output ${arg_table}[] = {"]
+                      - decl: [tid, i32, 0]
+                      - while:
+                          condition: { lt: [tid, records.len] }
+                          body:
+                            - call: [out.push, { at: [records, tid] }]
+                            - set: [tid, { "+": [tid, 2] }]
+                      - call: [out.push, "};"]
+                - decl: [arg_count, i32, { "/": [records.len, 2] }]
+                - call: [out.push, "static oc_stub ${record} = { \"${stub.name}\", ${kind}, ${stub.return_width}, 0, ${arg_count}, ${arg_table}, 0, 0 };"]
+                - decl: [head, string, "${stub.return_type} ${stub.c_name}(${stub.signature})${stub.qualifier}"]
+                - if: { condition: { lt: [stub.decl_uid, 0] }, then: [{ set: [head, "static ${head}"] }] }
+                - call: [out.push, head]
+                - call: [out.push, "{"]
+                - decl: [aid, i32, 0]
+                - while:
+                    condition: { lt: [aid, stub.arg_names.len] }
+                    body:
+                      - decl: [arg_name, string, { at: [stub.arg_names, aid] }]
+                      - call: [out.push, "    (void)${arg_name};"]
+                      - set: [aid, { "+": [aid, 1] }]
+                - set: [aid, 1]
+                - while:
+                    condition: { lt: [aid, records.len] }
+                    body:
+                      - call: [out.push, { at: [records, aid] }]
+                      - set: [aid, { "+": [aid, 2] }]
+                - call: [harness_stub_return, stub, record, out, model.cplusplus]
+                - call: [out.push, "}"]
+                - call: [out.push, ""]
+                - call: [refs.push, "&${record}"]
       - call: [refs.push, "0"]
       - decl: [joined, string, { call: [refs.join, ", "] }]
       - call: [out.push, "oc_stub *const oc_stubs[] = { ${joined} };"]
@@ -278,7 +341,10 @@
             - call: [decls.push, "    ${group.ctype} ${local};"]
             - if: { condition: { eq: [group.count, 0] }, then: [{ return: local }] }
             - return: "arg[${first}].value ? 0 : &${local}"
-      - decl: [leaf, TestAxis, { at: [func.params, first] }]
+      # a group without leaves (a struct whose fields are all set by the
+      # constructor or not readable) has no leaf of its own
+      - decl: [leaf, TestAxis]
+      - if: { condition: { "&&": [{ gte: [first, 0] }, { lt: [first, func.params.len] }] }, then: [{ set: [leaf, { at: [func.params, first] }] }] }
       - if:
           condition: { eq: [group.shape, ParamShape.std_text] }
           then:
@@ -532,7 +598,7 @@
       - call: [out.push, "/* Generated by oculus testgen from ${model.source_name} (doc/testgen.md): stubs and"]
       - call: [out.push, " * adapters for the test binary.  Do not edit; run oculus testgen again. */"]
       - call: [out.push, "#include <string.h>"]
-      - if: { condition: model.cplusplus, then: [{ call: [out.push, "#include <string>"] }] }
+      - if: { condition: model.cplusplus, then: [{ call: [out.push, "#include <string>"] }, { call: [out.push, "#include <type_traits>"] }, { call: [out.push, "#include <utility>"] }] }
       - call: [out.push, "#include \"oc_testrt.h\""]
       - if: { condition: model.has_main, then: [{ call: [out.push, "#define main oc_unit_main"] }] }
       - call: [out.push, "#include \"${include}\""]

@@ -28,7 +28,33 @@
       # the unit's file name: with testgen.instantiate the main file is a wrapper
       # that includes it
       - [unit_name, string, "", { access: public }]
+      # the project's directories (the compile command's directory, the unit's
+      # own): template instantiations are tested only from headers below them
+      - [roots, list<string>, { access: public }]
+      # type_named: the first type record of each name (+1, 0 none), built once
+      - [type_index, map<string:i32>]
+      - [type_indexed, i32, 0]
     methods:
+      - def:
+          name: in_project
+          args: [[file_uid, i32]]
+          return: bool
+          body:
+            - if: { condition: { "||": [{ lt: [file_uid, 0] }, { gte: [file_uid, <.info.files.len] }] }, then: [{ return: false }] }
+            - decl: [file, IrFile, { at: [<.info.files, file_uid] }]
+            - if: { condition: { eq: [{ call: [regex.search, "^system_header$", file.kind] }, 0] }, then: [{ return: false }] }
+            - if: { condition: { eq: [<.roots.len, 0] }, then: [{ return: true }] }
+            - decl: [full, string, { call: [io.realpath, file.path] }]
+            - if: { condition: { eq: [full.len, 0] }, then: [{ set: [full, file.path] }] }
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.roots.len] }
+                body:
+                  - decl: [root, string, { at: [<.roots, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - if: { condition: { "&&": [{ gt: [root.len, 0] }, { eq: [{ call: [full.index_of, "${root}/"] }, 0] }] }, then: [{ return: true }] }
+            - return: false
+
       - def:
           name: in_main_file
           args: [[file_uid, i32]]
@@ -46,9 +72,10 @@
           args: [[type_key, string]]
           return: string
           body:
-            - decl: [cut, i32, { call: [type_key.index_of, " ("] }]
+            - decl: [spaced, string, { call: [shape_spaced, type_key] }]
+            - decl: [cut, i32, { call: [spaced.index_of, " ("] }]
             - if: { condition: { lte: [cut, 0] }, then: [{ return: "" }] }
-            - return: { call: [type_key.substr, 0, cut] }
+            - return: { call: [spaced.substr, 0, cut] }
 
       # The first type record spelled `text`, -1 when there is none.
       - def:
@@ -56,13 +83,19 @@
           args: [[text, string]]
           return: i32
           body:
-            - decl: [idx, i32, 0]
-            - while:
-                condition: { lt: [idx, <.info.types.len] }
-                body:
-                  - decl: [one, IrType, { at: [<.info.types, idx] }]
-                  - if: { condition: { eq: [one.name, text] }, then: [{ return: idx }] }
-                  - set: [idx, { "+": [idx, 1] }]
+            - if:
+                condition: { neq: [<.type_indexed, <.info.types.len] }
+                then:
+                  - decl: [idx, i32, <.type_indexed]
+                  - while:
+                      condition: { lt: [idx, <.info.types.len] }
+                      body:
+                        - decl: [one, ref<IrType>, { at: [<.info.types, idx] }]
+                        - if: { condition: { eq: [{ call: [<.type_index.has, one.name] }, 0] }, then: [{ call: [<.type_index.set, one.name, { "+": [idx, 1] }] }] }
+                        - set: [idx, { "+": [idx, 1] }]
+                  - set: [<.type_indexed, <.info.types.len]
+            - decl: [found, i32, { call: [<.type_index.get, text, 0] }]
+            - if: { condition: { gt: [found, 0] }, then: [{ return: { "-": [found, 1] } }] }
             # "struct meter::Reading" in a C++ type key is the type "meter::Reading"
             - if: { condition: { gte: [{ call: [regex.search, "(^|[<, ])(struct|class|union|enum) ", text] }, 0] }, then: [{ return: { call: [<.type_named, { call: [regex.replace, "(^|[<, ])(struct|class|union|enum) ", text, "$1"] }] } }] }
             - return: -1
@@ -77,10 +110,17 @@
           body:
             - decl: [ret_uid, i32, { call: [<.type_named, func.return_type] }]
             - decl: [canon_uid, i32, { call: [shape_canonical, <.info, ret_uid] }]
-            - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: "return type ${func.return_type} is not known" }] }
-            - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+            # a pointer type the unit never spells itself ("void *"): still null or not
+            - decl: [bare_pointer, bool, { "&&": [{ lt: [canon_uid, 0] }, { gte: [{ call: [regex.search, "\\*$", func.return_type] }, 0] }] }]
+            - if: { condition: { "&&": [{ lt: [canon_uid, 0] }, { eq: [bare_pointer, false] }] }, then: [{ return: "return type ${func.return_type} is not known" }] }
+            - decl: [is_pointer, bool, bare_pointer]
             - if:
-                condition: canon.is_pointer
+                condition: { eq: [bare_pointer, false] }
+                then:
+                  - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+                  - set: [is_pointer, canon.is_pointer]
+            - if:
+                condition: is_pointer
                 then:
                   - set: [func.return_kind, AxisKind.pointer]
                   - decl: [pointed, TestOutput]
@@ -89,6 +129,7 @@
                   - set: [pointed.expr, "oc_ret"]
                   - call: [func.outputs.push, pointed]
                   - return: ""
+            - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
             - if:
                 condition: canon.is_record
                 then:
@@ -389,10 +430,15 @@
             - decl: [scalar, bool, { "||": [{ eq: [leaf.kind, AxisKind.signed_int] }, { eq: [leaf.kind, AxisKind.unsigned_int] }, { eq: [leaf.kind, AxisKind.boolean] }, { eq: [leaf.kind, AxisKind.enumeration] }, { eq: [leaf.kind, AxisKind.floating] }] }]
             - if: { condition: { eq: [scalar, false] }, then: [{ return: null }] }
             - decl: [read_only, bool, { gte: [{ call: [regex.search, "(^|\\s)const(\\s|$)", written.name] }, 0] }]
-            - if: { condition: read_only, then: [{ return: null }] }
+            # constexpr and const with a constant initializer cannot be set
+            - if: { condition: { "||": [read_only, var.constant_init] }, then: [{ return: null }] }
+            # C++: a variable in a namespace or class by its qualified name
+            - decl: [qname, string, var.name]
+            - if: { condition: <.model.cplusplus, then: [{ set: [qname, { call: [cxx_qualified, <.info, var.uid] }] }] }
+            - set: [leaf.name, qname]
             - set: [leaf.section, 1]
             - decl: [group, TestParam]
-            - set: [group.name, var.name]
+            - set: [group.name, qname]
             - set: [group.shape, ParamShape.global]
             - set: [group.ctype, written.name]
             - set: [group.first, func.params.len]
@@ -401,16 +447,16 @@
             - call: [func.params.push, leaf]
             - call: [func.groups.push, group]
             - decl: [held, TestOutput]
-            - set: [held.name, var.name]
+            - set: [held.name, qname]
             - set: [held.kind, leaf.kind]
             - set: [held.width, leaf.width]
             - set: [held.enum_table, leaf.enum_table]
-            - set: [held.expr, var.name]
+            - set: [held.expr, qname]
             - call: [func.outputs.push, held]
             - if:
                 condition: { eq: [{ call: [<.variable_defined, var.name] }, false] }
                 then:
-                  - decl: [definition, string, { call: [shape_declare, written.name, var.name] }]
+                  - decl: [definition, string, { call: [shape_declare, written.name, qname] }]
                   - if: { condition: { eq: [{ call: [name_listed, <.model.externs, definition] }, false] }, then: [{ call: [<.model.externs.push, definition] }] }
 
       - def:
@@ -422,7 +468,7 @@
             - while:
                 condition: { lt: [idx, <.info.decls.len] }
                 body:
-                  - decl: [rec, IrDecl, { at: [<.info.decls, idx] }]
+                  - decl: [rec, ref<IrDecl>, { at: [<.info.decls, idx] }]
                   - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^Var$", rec.kind] }, 0] }, rec.is_definition, { eq: [rec.is_local, false] }, { eq: [rec.name, name] }] }, then: [{ return: true }] }
                   - set: [idx, { "+": [idx, 1] }]
             - return: false
@@ -513,10 +559,10 @@
             - while:
                 condition: { lt: [idx, <.info.decls.len] }
                 body:
-                  - decl: [con, IrDecl, { at: [<.info.decls, idx] }]
+                  - decl: [con, ref<IrDecl>, { at: [<.info.decls, idx] }]
                   - set: [idx, { "+": [idx, 1] }]
                   - if:
-                      condition: { "&&": [{ eq: [{ call: [regex.search, "^EnumConstant$", con.kind] }, 0] }, { eq: [con.parent_uid, enum_uid] }] }
+                      condition: { "&&": [{ eq: [con.parent_uid, enum_uid] }, { eq: [{ call: [regex.search, "^EnumConstant$", con.kind] }, 0] }] }
                       then:
                         - call: [entry.names.push, con.name]
                         - call: [entry.values.push, con.enum_value]
@@ -536,10 +582,10 @@
             - while:
                 condition: { lt: [idx, <.info.decls.len] }
                 body:
-                  - decl: [con, IrDecl, { at: [<.info.decls, idx] }]
+                  - decl: [con, ref<IrDecl>, { at: [<.info.decls, idx] }]
                   - set: [idx, { "+": [idx, 1] }]
                   - if:
-                      condition: { "&&": [{ eq: [{ call: [regex.search, "^EnumConstant$", con.kind] }, 0] }, { eq: [con.parent_uid, enum_uid] }] }
+                      condition: { "&&": [{ eq: [con.parent_uid, enum_uid] }, { eq: [{ call: [regex.search, "^EnumConstant$", con.kind] }, 0] }] }
                       then:
                         - call: [out.push, con.name]
                         - decl: [value, i64, { cast: [{ call: [con.enum_value.parse_f64] }, i64] }]
@@ -606,7 +652,7 @@
             - while:
                 condition: { lt: [idx, <.info.decls.len] }
                 body:
-                  - decl: [rec, IrDecl, { at: [<.info.decls, idx] }]
+                  - decl: [rec, ref<IrDecl>, { at: [<.info.decls, idx] }]
                   - set: [idx, { "+": [idx, 1] }]
                   - if:
                       condition: { "&&": [{ eq: [{ call: [regex.search, "^(Function|CXXMethod)$", rec.kind] }, 0] }, rec.is_definition, { eq: [rec.name, callee.name] }] }
@@ -624,23 +670,28 @@
           args: [[callee, IrDecl]]
           return: i32
           body:
+            - decl: [key, string, "${{ call: [cxx_qualified, <.info, callee.uid] }}|${callee.type_key}"]
             - decl: [idx, i32, 0]
             - while:
                 condition: { lt: [idx, <.model.stubs.len] }
                 body:
-                  - decl: [known, TestStub, { at: [<.model.stubs, idx] }]
-                  - if: { condition: { eq: [known.name, { call: [cxx_qualified, <.info, callee.uid] }] }, then: [{ return: idx }] }
+                  - decl: [known, ref<TestStub>, { at: [<.model.stubs, idx] }]
+                  - if: { condition: { eq: [known.key, key] }, then: [{ return: idx }] }
                   - set: [idx, { "+": [idx, 1] }]
             - decl: [stub, TestStub]
+            - set: [stub.key, key]
             # C++: defined under its qualified name (a member function too, with
             # its const), the link seam of the declaration the unit includes
             - set: [stub.name, { call: [cxx_qualified, <.info, callee.uid] }]
             - set: [stub.c_name, stub.name]
-            - if: { condition: { gte: [{ call: [regex.search, "\\) const$", callee.type_key] }, 0] }, then: [{ set: [stub.qualifier, " const"] }] }
+            # what follows the parameter list: " const", " noexcept", " &" ...
+            - set: [stub.qualifier, { call: [regex.replace, "^.*\\)", callee.type_key, ""] }]
             - set: [stub.decl_uid, callee.uid]
             - set: [stub.return_type, { call: [<.return_text, callee.type_key] }]
+            - decl: [structor, bool, { eq: [{ call: [regex.search, "^CXX(Constructor|Destructor)$", callee.kind] }, 0] }]
+            - if: { condition: structor, then: [{ set: [stub.return_type, ""] }] }
             - if:
-                condition: callee.returns_void
+                condition: { "||": [callee.returns_void, structor] }
                 then:
                   - set: [stub.return_kind, AxisKind.nothing]
                 else:
@@ -650,7 +701,7 @@
             - while:
                 condition: { lt: [idx, <.info.decls.len] }
                 body:
-                  - decl: [par, IrDecl, { at: [<.info.decls, idx] }]
+                  - decl: [par, ref<IrDecl>, { at: [<.info.decls, idx] }]
                   - set: [idx, { "+": [idx, 1] }]
                   - if:
                       condition: { "&&": [par.is_param, { eq: [par.parent_uid, callee.uid] }] }
@@ -666,10 +717,98 @@
                         - call: [pieces.push, { call: [shape_declare, arg_type, arg_name] }]
                         - call: [stub.arg_names.push, arg_name]
                         - call: [<.stub_arg, stub, arg_type]
+            - if: { condition: { gte: [{ call: [regex.search, "\\.\\.\\.\\)", callee.type_key] }, 0] }, then: [{ call: [pieces.push, "..."] }] }
             - set: [stub.signature, "void"]
+            - if: { condition: <.model.cplusplus, then: [{ set: [stub.signature, ""] }] }
             - if: { condition: { gt: [pieces.len, 0] }, then: [{ set: [stub.signature, { call: [pieces.join, ", "] }] }] }
             - call: [<.model.stubs.push, stub]
             - return: { "-": [<.model.stubs.len, 1] }
+
+      # Stubs for the functions the unit declares and nobody defines, so the
+      # harness links: a constructor of a base class, the methods behind a
+      # vtable, a function only an untested function calls.  Not for templates,
+      # deleted, defaulted or pure functions, friends, conversion operators and
+      # functions in an anonymous namespace (no definition can be written).
+      - def:
+          name: link_stubs
+          args: []
+          return: void
+          body:
+            - decl: [defined, map<string:i32>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.info.decls.len] }
+                body:
+                  - decl: [rec, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - if:
+                      condition: { "&&": [rec.is_definition, { eq: [{ call: [regex.search, "^(Function|CXXMethod|CXXConstructor|CXXDestructor)$", rec.kind] }, 0] }] }
+                      then:
+                        - call: [defined.set, "${{ call: [cxx_qualified, <.info, rec.uid] }}|${rec.type_key}", 1]
+            - set: [idx, 0]
+            - while:
+                condition: { lt: [idx, <.info.decls.len] }
+                body:
+                  - decl: [rec, IrDecl, { at: [<.info.decls, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - if: { condition: { call: [<.link_candidate, rec] }, then: [{ call: [<.link_stub, rec, defined] }] }
+
+      - def:
+          name: link_candidate
+          args: [[rec, IrDecl]]
+          return: bool
+          body:
+            - if: { condition: { neq: [{ call: [regex.search, "^(Function|CXXMethod|CXXConstructor|CXXDestructor)$", rec.kind] }, 0] }, then: [{ return: false }] }
+            - if: { condition: { "||": [rec.is_definition, rec.origin.in_system_header, rec.is_deleted, rec.is_defaulted, rec.is_main, rec.in_instantiation] }, then: [{ return: false }] }
+            - if: { condition: { "||": [{ gt: [rec.template_state.len, 0] }, { eq: [{ call: [regex.search, "^pure$", rec.virtuality] }, 0] }, { gte: [{ call: [regex.search, "type-parameter-|<dependent|\\bauto\\b", rec.type_key] }, 0] }] }, then: [{ return: false }] }
+            - if: { condition: { eq: [{ call: [regex.search, "^operator [A-Za-z_]", rec.name] }, 0] }, then: [{ return: false }] }
+            # the project's own declarations only: a library's functions come
+            # from the library
+            - if: { condition: { "&&": [{ eq: [{ call: [<.in_main_file, rec.pos.expansion.file_uid] }, false] }, { eq: [{ call: [<.in_project, rec.pos.expansion.file_uid] }, false] }] }, then: [{ return: false }] }
+            - if: { condition: { call: [cxx_instantiation, <.info, rec] }, then: [{ return: false }] }
+            - if:
+                condition: { call: [info_has_decl, <.info, rec.parent_uid] }
+                then:
+                  - decl: [outer, ref<IrDecl>, { at: [<.info.decls, rec.parent_uid] }]
+                  # a friend function, a member of a class template
+                  - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^Function$", rec.kind] }, 0] }, { gte: [{ call: [regex.search, "Record$", outer.kind] }, 0] }] }, then: [{ return: false }] }
+                  - if: { condition: { "||": [{ gt: [outer.template_state.len, 0] }, { gte: [{ call: [regex.search, "Template", outer.kind] }, 0] }] }, then: [{ return: false }] }
+                  # a constructor cannot be written without the initializers a
+                  # const or reference member needs
+                  - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^CXXConstructor$", rec.kind] }, 0] }, { call: [<.needs_initializers, rec.parent_uid] }] }, then: [{ return: false }] }
+            - return: true
+
+      - def:
+          name: needs_initializers
+          args: [[class_uid, i32]]
+          return: bool
+          body:
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.info.decls.len] }
+                body:
+                  - decl: [field, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - if:
+                      condition: { "&&": [{ eq: [field.parent_uid, class_uid] }, { eq: [{ call: [regex.search, "^Field$", field.kind] }, 0] }, { call: [info_has_type, <.info, field.type_uid] }] }
+                      then:
+                        - decl: [written, ref<IrType>, { at: [<.info.types, field.type_uid] }]
+                        - if: { condition: { gte: [{ call: [regex.search, "&$|^const |\\* const$", written.name] }, 0] }, then: [{ return: true }] }
+            - return: false
+
+      - def:
+          name: link_stub
+          args: [[rec, IrDecl], [defined, map<string:i32>]]
+          return: void
+          body:
+            - decl: [qualified, string, { call: [cxx_qualified, <.info, rec.uid] }]
+            - if: { condition: { gte: [{ call: [regex.search, "\\(anonymous|\\(unnamed|\\(lambda", qualified] }, 0] }, then: [{ return: null }] }
+            - if: { condition: { call: [defined.has, "${qualified}|${rec.type_key}"] }, then: [{ return: null }] }
+            - decl: [before, i32, <.model.stubs.len]
+            - decl: [made, i32, { call: [<.ensure_stub, rec] }]
+            - if: { condition: { eq: [<.model.stubs.len, before] }, then: [{ return: null }] }
+            - decl: [stub, ref<TestStub>, { at: [<.model.stubs, made] }]
+            - set: [stub.link_only, true]
 
       # The kind of a stub's return value: a pointer gets a zeroed object, a
       # struct a zeroed struct (kind unsupported: no axis), scalars an axis.
@@ -782,7 +921,7 @@
             - while:
                 condition: { lt: [idx, <.info.decls.len] }
                 body:
-                  - decl: [next, IrDecl, { at: [<.info.decls, idx] }]
+                  - decl: [next, ref<IrDecl>, { at: [<.info.decls, idx] }]
                   - set: [idx, { "+": [idx, 1] }]
                   - if:
                       condition: { "&&": [next.is_param, { eq: [next.parent_uid, par.parent_uid] }, { eq: [next.field_index, { "+": [par.field_index, 1] }] }] }

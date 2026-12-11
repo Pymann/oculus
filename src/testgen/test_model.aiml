@@ -95,3 +95,8 @@
       - [arg_kinds, list<i32>]
       - [arg_widths, list<i32>]
       - [arg_tables, list<string>]
+      # (qualified name)|(type key): one stub per overload
+      - [key, string, ""]
+      # only there so the harness links (a function the unit declares but no
+      # tested function calls): a plain body, no record, no axis
+      - [link_only, bool, false]

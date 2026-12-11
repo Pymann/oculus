@@ -102,6 +102,10 @@
       - set: [build.builder.model.source_name, source_name]
       - set: [build.builder.model.stem, stem]
       - set: [build.builder.unit_name, source_name]
+      - decl: [source, string, cmd.file]
+      - if: { condition: { neq: [{ call: [regex.search, "^/", source] }, 0] }, then: [{ set: [source, "${cmd.directory}/${cmd.file}"] }] }
+      - decl: [roots, list<string>, [{ call: [io.realpath, cmd.directory] }, { call: [regex.replace, "/[^/]*$", { call: [io.realpath, source] }, ""] }]]
+      - set: [build.builder.roots, roots]
       - decl: [model, TestUnit, { call: [build.builder.build, unit] }]
       - free: [build]
       - if:
