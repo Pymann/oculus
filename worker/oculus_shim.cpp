@@ -1,7 +1,7 @@
 // liboculus_clang.so: Clang inside the Oculus process (doc/inprocess_frontend.md).
 //
 // The C interface is specified in src/frontend/clang_shim.aiml; the header
-// oculus_shim.h is generated from it (tools/gen_shim_header.py), so every
+// oculus_shim.h is generated from it (tools/gen_shim_header.aiml, run by worker/llvm_hook.aiml), so every
 // definition below is checked against the specification by the compiler.
 //
 // A unit handle owns a UnitResult (unit_tables.h): the records of one parsed

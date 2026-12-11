@@ -1,0 +1,18 @@
+{
+  "$schema": "exodus.project.config-1.0",
+  "extends": "exodus.llvm.json",
+  "name": "oculus_clang",
+  "output_type": "shared_lib",
+  "sources": ["worker/oculus_shim.cpp"],
+  "compiler": {
+    "flags": ["@out/gen/llvm_cxx.rsp", "-fno-rtti", "-fPIC", "-fvisibility=hidden", "-fvisibility-inlines-hidden"]
+  },
+  "linker": {
+    "flags": [
+      "@out/gen/llvm_shim_link.rsp",
+      "-Wl,--version-script=worker/oculus_shim.map",
+      "-Wl,-Bsymbolic",
+      "-Wl,--gc-sections"
+    ]
+  }
+}

@@ -1,0 +1,393 @@
+# The build hook of the Clang side: worker/exodus.shim.json (liboculus_clang.so)
+# and worker/exodus.worker.json (oculus-clang), both through worker/exodus.llvm.json.
+# `aiml build` runs it with AIML_BUILD_STAGE set (aiml spec/68 F68-87):
+#
+#   pre_compilation  asks `llvm-config` ($LLVM_CONFIG, else from PATH) for the LLVM
+#                    to build against and writes what the configurations name:
+#                      out/gen/llvm/clang++          link to the clang++ of that LLVM
+#                      out/gen/llvm_cxx.rsp          its compile flags
+#                      out/gen/llvm_shim_link.rsp    the shim's libraries (static)
+#                      out/gen/llvm_worker_link.rsp  the worker's libraries (shared)
+#                      out/gen/oculus_llvm.h         OCULUS_RESOURCE_DIR
+#                      out/gen/oculus_shim.h         tools/gen_shim_header.aiml
+#                    A file is rewritten only when its content changes, so the
+#                    compile stays incremental.  When the compile flags change, the
+#                    configuration's objects are thrown away.
+#   post_linkage     copies the linked file to out/lib/, where `oculus` links and
+#                    finds it (rpath $ORIGIN/../lib).
+#
+# OCULUS_SHIM_LINK=shared links the shim against the shared libclang-cpp/libLLVM
+# instead; only safe when that is the LLVM version libaiml.so uses
+# (doc/inprocess_frontend.md section 2).
+
+- model:
+    name: LlvmFacts
+    fields:
+      - [bindir, string, ""]
+      - [libdir, string, ""]
+      - [version, string, ""]
+      - [resource_dir, string, ""]
+      - [cxxflags, list<string>]
+      - [ldflags, list<string>]
+      - [static_libs, list<string>]
+      - [system_libs, list<string>]
+      - [shared_libs, list<string>]
+      - [clang_archives, list<string>]
+
+# The value of NAME in the environment, or FALLBACK when it is unset or empty.
+- def:
+    name: env_or
+    args: [[envm, map<string:string>], [name, string], [fallback, string]]
+    return: string
+    body:
+      - if:
+          condition: { gt: [{ call: [envm.has, name] }, 0] }
+          then:
+            - decl: [raw, string, { call: [envm.get, name] }]
+            - if: { condition: { gt: [raw.len, 0] }, then: [{ return: "${raw}" }] }
+      - return: "${fallback}"
+
+# The words of TEXT (separated by blanks), empty ones left out.
+- def:
+    name: words_of
+    args: [[text, string]]
+    return: list<string>
+    body:
+      - decl: [found, list<string>]
+      - decl: [flat, string, { call: [text.replace, "\n", " "] }]
+      - decl: [parts, list<string>, { call: [flat.split, " "] }]
+      - decl: [pix, i32, 0]
+      - while:
+          condition: { lt: [pix, parts.len] }
+          body:
+            - decl: [word, string, { at: [parts, pix] }]
+            - set: [pix, { "+": [pix, 1] }]
+            - if: { condition: { gt: [word.len, 0] }, then: [{ call: [found.push, "${word}"] }] }
+      - return: found
+
+# The compile flags of llvm-config without the ones Oculus sets itself: the
+# configurations choose the language standard, and the shim uses exceptions.
+- def:
+    name: compile_flags
+    args: [[given, list<string>]]
+    return: list<string>
+    body:
+      - decl: [kept, list<string>]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, given.len] }
+          body:
+            - decl: [flag, string, { at: [given, fix] }]
+            - set: [fix, { "+": [fix, 1] }]
+            - decl: [drop, bool, { call: [flag.starts_with, "-std="] }]
+            - if: { condition: { eq: [{ call: [regex.search, "^-fno-exceptions$", flag] }, 0] }, then: [{ set: [drop, true] }] }
+            - if: { condition: { eq: [drop, false] }, then: [{ call: [kept.push, "${flag}"] }] }
+      - return: kept
+
+# Every libclang<Upper>*.a of LIBDIR: the Clang libraries, sorted.  The linker
+# takes only the objects it needs from them (one start/end group).
+- def:
+    name: clang_archives
+    args: [[libdir, string]]
+    return: list<string>
+    body:
+      - decl: [found, list<string>]
+      - decl: [upper, string, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
+      - decl: [prefix, string, "${libdir}/libclang"]
+      - decl: [all, list<string>, { call: [io.glob, "${libdir}/libclang*.a"] }]
+      - decl: [aix, i32, 0]
+      - while:
+          condition: { lt: [aix, all.len] }
+          body:
+            - decl: [name, string, { at: [all, aix] }]
+            - set: [aix, { "+": [aix, 1] }]
+            - if:
+                condition: { gt: [name.len, prefix.len] }
+                then:
+                  - decl: [initial, string, { call: [name.substr, prefix.len, 1] }]
+                  - if: { condition: { gte: [{ call: [upper.index_of, initial] }, 0] }, then: [{ call: [found.push, "${name}"] }] }
+      - return: found
+
+# Polly is a plugin of the optimizer, not needed for parsing (and not always installed).
+- def:
+    name: without_polly
+    args: [[given, list<string>]]
+    return: list<string>
+    body:
+      - decl: [kept, list<string>]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, given.len] }
+          body:
+            - decl: [flag, string, { at: [given, fix] }]
+            - set: [fix, { "+": [fix, 1] }]
+            - if: { condition: { lt: [{ call: [flag.index_of, "Polly"] }, 0] }, then: [{ call: [kept.push, "${flag}"] }] }
+      - return: kept
+
+# One argument per line, as clang and gcc read a response file (@file).
+- def:
+    name: response_text
+    args: [[args, list<string>]]
+    return: string
+    body:
+      - decl: [joined, string, { call: [args.join, "\n"] }]
+      - return: "${joined}\n"
+
+- def:
+    name: worker_link_args
+    args: [[facts, LlvmFacts]]
+    return: list<string>
+    body:
+      - decl: [args, list<string>]
+      - decl: [link_flags, list<string>, facts.ldflags]
+      - decl: [shared, list<string>, facts.shared_libs]
+      - call: [args.extend, link_flags]
+      - call: [args.push, "-lclang-cpp"]
+      - call: [args.extend, shared]
+      - call: [args.push, "-Wl,-rpath,${facts.libdir}"]
+      - return: args
+
+# One run of the hook: what `aiml build` told it, and what went wrong.
+- class:
+    name: LlvmHook
+    members:
+      - [stage, string, "", { access: public }]
+      - [llvm_config, string, "llvm-config", { access: public }]
+      - [aiml, string, "aiml", { access: public }]
+      - [build_dir, string, "", { access: public }]
+      - [output, string, "", { access: public }]
+      - [shim_link, string, "static", { access: public }]
+      - [problems, list<string>, null, { access: public }]
+    methods:
+      - def:
+          name: read_env
+          args: []
+          return: void
+          body:
+            - decl: [envm, map<string:string>, { call: [sys.env] }]
+            - set: [<.stage, { call: [env_or, envm, "AIML_BUILD_STAGE", ""] }]
+            - set: [<.llvm_config, { call: [env_or, envm, "LLVM_CONFIG", "llvm-config"] }]
+            - set: [<.aiml, { call: [env_or, envm, "AIML", "aiml"] }]
+            - set: [<.build_dir, { call: [env_or, envm, "AIML_BUILD_DIR", ""] }]
+            - set: [<.output, { call: [env_or, envm, "AIML_BUILD_OUTPUT", ""] }]
+            - set: [<.shim_link, { call: [env_or, envm, "OCULUS_SHIM_LINK", "static"] }]
+
+      # Runs ARGV and returns its stdout without the surrounding whitespace; on a
+      # failure "" and a problem.
+      - def:
+          name: tool_output
+          args: [[argv, list<string>]]
+          return: string
+          body:
+            - decl: [shown, string, { call: [argv.join, " "] }]
+            - decl: [child, process, { call: [sys.exe, argv, { capture: true, timeout: 300000 }] }]
+            - if:
+                condition: { eq: [child, null] }
+                then:
+                  - call: [<.problems.push, "cannot start ${shown}"]
+                  - return: ""
+            - decl: [code, i32, { call: [child.wait] }]
+            - decl: [text, string, child.stdout_buffer]
+            - decl: [errors, string, child.stderr_buffer]
+            - if:
+                condition: { neq: [code, 0] }
+                then:
+                  - call: [<.problems.push, "${shown} failed (exit ${code}): ${errors}"]
+                  - return: ""
+            - return: { call: [text.trim] }
+
+      # Runs ARGV with its output on ours; false (and a problem) on a failure.
+      - def:
+          name: run_tool
+          args: [[argv, list<string>]]
+          return: bool
+          body:
+            - decl: [shown, string, { call: [argv.join, " "] }]
+            - call: [io.write, io.stdout, "  $ ${shown}\n"]
+            - decl: [child, process, { call: [sys.exe, argv] }]
+            - if:
+                condition: { eq: [child, null] }
+                then:
+                  - call: [<.problems.push, "cannot start ${shown}"]
+                  - return: false
+            - decl: [code, i32, { call: [child.wait] }]
+            - if:
+                condition: { neq: [code, 0] }
+                then:
+                  - call: [<.problems.push, "${shown} failed (exit ${code})"]
+                  - return: false
+            - return: true
+
+      # `llvm-config FIRST [SECOND]` as words.
+      - def:
+          name: llvm_words
+          args: [[first, string], [second, string]]
+          return: list<string>
+          body:
+            - decl: [argv, list<string>, [<.llvm_config, first]]
+            - if: { condition: { gt: [second.len, 0] }, then: [{ call: [argv.push, second] }] }
+            - return: { call: [words_of, { call: [<.tool_output, argv] }] }
+
+      - def:
+          name: ask_llvm
+          args: []
+          return: LlvmFacts
+          body:
+            - decl: [facts, LlvmFacts]
+            - decl: [bin_argv, list<string>, [<.llvm_config, "--bindir"]]
+            - set: [facts.bindir, { call: [<.tool_output, bin_argv] }]
+            - decl: [lib_argv, list<string>, [<.llvm_config, "--libdir"]]
+            - set: [facts.libdir, { call: [<.tool_output, lib_argv] }]
+            - decl: [ver_argv, list<string>, [<.llvm_config, "--version"]]
+            - set: [facts.version, { call: [<.tool_output, ver_argv] }]
+            - if: { condition: { gt: [<.problems.len, 0] }, then: [{ return: facts }] }
+            - decl: [res_argv, list<string>, ["${facts.bindir}/clang", "-print-resource-dir"]]
+            - set: [facts.resource_dir, { call: [<.tool_output, res_argv] }]
+            - set: [facts.cxxflags, { call: [compile_flags, { call: [<.llvm_words, "--cxxflags", ""] }] }]
+            - set: [facts.ldflags, { call: [<.llvm_words, "--ldflags", ""] }]
+            - set: [facts.static_libs, { call: [without_polly, { call: [<.llvm_words, "--link-static", "--libs"] }] }]
+            - set: [facts.system_libs, { call: [<.llvm_words, "--link-static", "--system-libs"] }]
+            - set: [facts.shared_libs, { call: [<.llvm_words, "--link-shared", "--libs"] }]
+            - set: [facts.clang_archives, { call: [clang_archives, facts.libdir] }]
+            - if: { condition: { eq: [facts.clang_archives.len, 0] }, then: [{ call: [<.problems.push, "no libclang*.a in ${facts.libdir}: install the Clang dev package with its static libraries"] }] }
+            - return: facts
+
+      # Writes TEXT to NAME unless NAME already holds it; true when it wrote.
+      - def:
+          name: write_if_changed
+          args: [[name, string], [text, string]]
+          return: bool
+          body:
+            - decl: [where, path, { call: [path.from_string, name] }]
+            - if:
+                condition: { call: [io.is_file, where] }
+                then:
+                  - decl: [old, string, { call: [io.read_file, where] }]
+                  - if: { condition: { eq: [old, text] }, then: [{ return: false }] }
+            - if:
+                condition: { neq: [{ call: [io.write_file, where, text] }, 0] }
+                then:
+                  - call: [<.problems.push, "cannot write ${name}"]
+                  - return: false
+            - call: [io.write, io.stdout, "  wrote ${name}\n"]
+            - return: true
+
+      - def:
+          name: shim_link_args
+          args: [[facts, LlvmFacts]]
+          return: list<string>
+          body:
+            - decl: [args, list<string>]
+            - decl: [link_flags, list<string>, facts.ldflags]
+            - call: [args.extend, link_flags]
+            - decl: [shared_wanted, bool, { eq: [{ call: [regex.search, "^shared$", <.shim_link] }, 0] }]
+            - if:
+                condition: { eq: [shared_wanted, true] }
+                then:
+                  - decl: [shared, list<string>, facts.shared_libs]
+                  - call: [args.push, "-lclang-cpp"]
+                  - call: [args.extend, shared]
+                  - call: [args.push, "-Wl,-rpath,${facts.libdir}"]
+                  - return: args
+            - decl: [archives, list<string>, facts.clang_archives]
+            - decl: [statics, list<string>, facts.static_libs]
+            - decl: [systems, list<string>, facts.system_libs]
+            - call: [args.push, "-Wl,--start-group"]
+            - call: [args.extend, archives]
+            - call: [args.push, "-Wl,--end-group"]
+            - call: [args.extend, statics]
+            - call: [args.extend, systems]
+            - call: [args.push, "-Wl,--exclude-libs,ALL"]
+            - return: args
+
+      # The C interface header, generated aside and moved in only when it changed.
+      - def:
+          name: shim_header
+          args: []
+          return: bool
+          body:
+            - decl: [fresh, string, "out/gen/oculus_shim.h.new"]
+            - decl: [argv, list<string>, [<.aiml, "tools/gen_shim_header.aiml", "--", fresh, "src/frontend/clang_shim.aiml", "src/frontend/inproc_frontend.aiml"]]
+            - if: { condition: { eq: [{ call: [<.run_tool, argv] }, false] }, then: [{ return: false }] }
+            - decl: [fresh_path, path, { call: [path.from_string, fresh] }]
+            - decl: [text, string, { call: [io.read_file, fresh_path] }]
+            - call: [io.remove, fresh_path]
+            - return: { call: [<.write_if_changed, "out/gen/oculus_shim.h", text] }
+
+      # New compile flags (another LLVM) make the objects stale.  The build
+      # directory keeps its own copy of the flags, since both configurations share
+      # out/gen/llvm_cxx.rsp and only the first hook sees it change.
+      - def:
+          name: drop_stale_objects
+          args: [[cxx_text, string]]
+          return: void
+          body:
+            - decl: [stamp_path, path, { call: [path.from_string, "${<.build_dir}/llvm_cxx.rsp"] }]
+            - decl: [same, bool, false]
+            - if:
+                condition: { call: [io.is_file, stamp_path] }
+                then:
+                  - decl: [old, string, { call: [io.read_file, stamp_path] }]
+                  - set: [same, { eq: [old, cxx_text] }]
+            - if:
+                condition: { eq: [same, false] }
+                then:
+                  - decl: [dir_path, path, { call: [path.from_string, <.build_dir] }]
+                  - call: [io.remove_all, dir_path]
+                  - call: [io.mkdir_all, dir_path]
+                  - call: [io.write_file, stamp_path, cxx_text]
+
+      - def:
+          name: before_compile
+          args: []
+          return: bool
+          body:
+            - call: [io.mkdir_all, { call: [path.from_string, "out/gen/llvm"] }]
+            - decl: [facts, LlvmFacts, { call: [<.ask_llvm] }]
+            - if: { condition: { gt: [<.problems.len, 0] }, then: [{ return: false }] }
+            - call: [io.write, io.stdout, "  LLVM ${facts.version} (${<.llvm_config}), shim linked ${<.shim_link}, resource dir ${facts.resource_dir}\n"]
+            - decl: [ln_argv, list<string>, ["ln", "-sfn", "${facts.bindir}/clang++", "out/gen/llvm/clang++"]]
+            - if: { condition: { eq: [{ call: [<.run_tool, ln_argv] }, false] }, then: [{ return: false }] }
+            - call: [<.shim_header]
+            - call: [<.write_if_changed, "out/gen/oculus_llvm.h", "// Generated by worker/llvm_hook.aiml from llvm-config; do not edit.\n#define OCULUS_RESOURCE_DIR \"${facts.resource_dir}\"\n"]
+            - decl: [cxx_text, string, { call: [response_text, facts.cxxflags] }]
+            - call: [<.write_if_changed, "out/gen/llvm_cxx.rsp", cxx_text]
+            - call: [<.write_if_changed, "out/gen/llvm_shim_link.rsp", { call: [response_text, { call: [<.shim_link_args, facts] }] }]
+            - call: [<.write_if_changed, "out/gen/llvm_worker_link.rsp", { call: [response_text, { call: [worker_link_args, facts] }] }]
+            - call: [<.drop_stale_objects, cxx_text]
+            - return: { eq: [<.problems.len, 0] }
+
+      - def:
+          name: after_link
+          args: []
+          return: bool
+          body:
+            - call: [io.mkdir_all, { call: [path.from_string, "out/lib"] }]
+            - decl: [cp_argv, list<string>, ["cp", "-p", <.output, "out/lib/"]]
+            - return: { call: [<.run_tool, cp_argv] }
+
+- def:
+    name: main
+    args: []
+    return: i32
+    body:
+      - decl: [hook, ptr<LlvmHook>, { new: LlvmHook }]
+      - call: [hook.read_env]
+      # 1 before the compile, 2 after the link
+      - decl: [stages, map<string:i32>]
+      - call: [stages.set, "pre_compilation", 1]
+      - call: [stages.set, "post_linkage", 2]
+      - decl: [which, i32, { call: [stages.get, hook.stage, 0] }]
+      - decl: [done, bool, false]
+      - if: { condition: { eq: [which, 1] }, then: [{ set: [done, { call: [hook.before_compile] }] }] }
+      - if: { condition: { eq: [which, 2] }, then: [{ set: [done, { call: [hook.after_link] }] }] }
+      - if: { condition: { eq: [which, 0] }, then: [{ call: [hook.problems.push, "unknown AIML_BUILD_STAGE '${hook.stage}' (aiml build runs this as pre_compilation and post_linkage hook)"] }] }
+      - decl: [code, i32, 0]
+      - if:
+          condition: { eq: [done, false] }
+          then:
+            - decl: [why, string, { call: [hook.problems.join, "\nworker/llvm_hook.aiml: "] }]
+            - call: [io.write, io.stderr, "worker/llvm_hook.aiml: ${why}\n"]
+            - set: [code, 1]
+      - free: [hook]
+      - return: code

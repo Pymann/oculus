@@ -59,10 +59,15 @@ to be defined; do not treat anything below as a spec.
 - Toolchain: the aiml venv from Kontor, `generic/aiml/<commit>/aiml-x86_64-linux.tar.gz`
   (credentials in the `AIML_KONTOR_*` repo secrets). The pinned commit is
   `AIML_PINNED_REF` in `.github/workflows/ci.yml`.
-- Build: first `worker/build.sh` (needs `llvm-config` or `$LLVM_CONFIG`, LLVM and Clang dev
-  packages with static libraries, the aiml venv on PATH) gives `out/lib/liboculus_clang.so` and
-  `out/lib/oculus-clang`; then `aiml build` (reads `exodus.json`, aiml spec/68 section 7)
-  gives `out/oculus/oculus`, which links the shim (rpath `$ORIGIN/../lib`).
+- Build: first `aiml build -c worker/exodus.shim.json -c worker/exodus.worker.json`
+  (needs `llvm-config` or `$LLVM_CONFIG`, LLVM and Clang dev packages with static
+  libraries, the aiml venv on PATH) gives `out/lib/liboculus_clang.so` and
+  `out/lib/oculus-clang`; both extend `worker/exodus.llvm.json`, whose hook
+  `worker/llvm_hook.aiml` turns the `llvm-config` output into `out/gen/*.rsp` files and
+  `out/gen/oculus_llvm.h` and copies the results to `out/lib/`. Then `aiml build`
+  (reads `exodus.json`, aiml spec/68 section 7) gives `out/oculus/oculus`, which links
+  the shim (rpath `$ORIGIN/../lib`). A new C++ file of the frontend goes into
+  `sources` of the two configurations.
 - Test: `tests/run_tests.sh out/oculus/oculus` runs `tests/unit/*.aiml` (JIT, exit 0 = pass),
   the end-to-end checks against `tests/e2e/` and `tests/run_catalog.sh` for both
   frontends (`inproc`, `json`): the bad and good

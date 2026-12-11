@@ -62,6 +62,11 @@
 #include <string>
 #include <vector>
 
+// The Clang resource directory of the LLVM built against, written by
+// worker/llvm_hook.aiml from llvm-config (out/gen is on the include path).
+#if __has_include("oculus_llvm.h")
+#include "oculus_llvm.h"
+#endif
 #ifndef OCULUS_RESOURCE_DIR
 #define OCULUS_RESOURCE_DIR ""
 #endif
