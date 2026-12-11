@@ -117,7 +117,8 @@
                 # a template itself has no values to call it with; its instantiations
                 # in the unit (and those of testgen.instantiate) are functions of
                 # their own.  Private methods are tested through the public ones.
-                - if: { condition: { "||": [{ gt: [rec.template_state.len, 0] }, { gte: [{ call: [regex.search, "type-parameter-", rec.type_key] }, 0] }] }, then: [{ return: null }] }
+                # (a template of only non-type parameters shows them as array bounds)
+                - if: { condition: { "||": [{ gt: [rec.template_state.len, 0] }, { gte: [{ call: [regex.search, "type-parameter-|\\[[A-Za-z_]", rec.type_key] }, 0] }] }, then: [{ return: null }] }
                 - if: { condition: { "&&": [{ gt: [rec.access.len, 0] }, { neq: [{ call: [regex.search, "^public$", rec.access] }, 0] }] }, then: [{ return: null }] }
                 # the unit's own functions, and the template instantiations it makes
                 # (templates usually live in the project's headers)
@@ -296,7 +297,23 @@
                       - if: { condition: { gt: [pures.len, 0] }, then: [{ return: { call: [<.add_fake, func, par, group, class_uid] } }] }
                       - decl: [by_factory, string, { call: [<.add_factory, func, group, class_uid] }]
                       - if: { condition: { neq: [by_factory, "-"] }, then: [{ return: by_factory }] }
-                      - if: { condition: { eq: [{ call: [<.default_buildable, class_uid] }, false] }, then: [{ return: { call: [<.add_fixture, func, group, class_uid, elem.name] } }] }
+                      - if:
+                          condition: { eq: [{ call: [<.default_buildable, class_uid] }, false] }
+                          then:
+                            - decl: [fixed, string, { call: [<.add_fixture, func, group, class_uid, elem.name] }]
+                            # no object, but the function tests the pointer: null only
+                            - if:
+                                condition: { "&&": [{ gt: [fixed.len, 0] }, { call: [<.fscope.null_checked, par.uid] }] }
+                                then:
+                                  - decl: [last, i32, { "-": [func.params.len, 1] }]
+                                  - decl: [only_null, TestAxis, { at: [func.params, last] }]
+                                  - set: [only_null.bounds, ["null"]]
+                                  - idx: [func.params, last, only_null]
+                                  - set: [group.shape, ParamShape.null_pointer]
+                                  - set: [group.count, 1]
+                                  - call: [func.groups.push, group]
+                                  - return: ""
+                            - return: fixed
                       - decl: [guard, i32, { "-": [func.params.len, 1] }]
                       - decl: [paths, list<string>]
                       - decl: [fine, bool, { call: [<.record_leaves, elem_uid, par.name, func.name, func.params, paths] }]

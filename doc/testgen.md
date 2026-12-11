@@ -249,6 +249,9 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   parameter is compared with by `==` or `!=`; through a reference to non-const
   the text is an output. A `std::vector` of integers gets a `buffers` axis
   without null; through a reference to non-const its `size()` is an output.
+  A vector of strings gets a `strings` axis without null whose texts are split
+  at spaces (`"a b"` is `{"a", "b"}`, `""` the empty vector), plus `a b` and
+  `x y z`.
   A returned `std::string` is the text output `returns`, a returned vector
   `returns.size()`.
 - **Holders**: `std::unique_ptr<T>` and `std::shared_ptr<T>` get a pointer leaf
@@ -263,6 +266,11 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   most 127 bytes).
 - **References**: no null value; `const T &` is passed like `T`; `T &` to a
   scalar or struct is also an output after the call.
+  `const char (&)[N]` gets a `strings` axis without null, copied into a local
+  `char[N]` (cut to N-1 characters); `const char *&` a `strings` axis with
+  null. A function template whose parameters depend on non-type parameters
+  only (`template <unsigned N> f(const char (&)[N])`) is left out like any
+  template; its instantiations are tested.
 - **Methods**: the harness builds the object with the first public constructor
   that is not a copy or move constructor; its parameters are leaves
   `object.<param>` before the method's own. A class without a declared
@@ -291,6 +299,9 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   address or a null pointer for a pointer, `{}` for a scalar or a class with a
   constructor without arguments. The object is made once per cell (the cell's
   forked process) and never destroyed.
+  A pointer to a class for which no fixture can be made is passed as null
+  only (`pointer: [null]`) when the function tests it for null; otherwise the
+  function is skipped.
 
 ### 4.4 Combination
 

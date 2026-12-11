@@ -360,6 +360,8 @@
             - call: [fills.push, "        ${local} = ${group.inner};"]
             - call: [fills.push, "    }"]
             - return: local
+      # the leaf has the one value null (arg is read so the adapter uses it)
+      - if: { condition: { eq: [group.shape, ParamShape.null_pointer] }, then: [{ return: "arg[${first}].value ? (${group.ctype} *)0 : (${group.ctype} *)0" }] }
       - if:
           condition: { eq: [group.shape, ParamShape.fixture] }
           then:
@@ -382,7 +384,7 @@
             - if: { condition: { eq: [group.writable, false] }, then: [{ return: "${group.ctype}(${text})" }] }
             - call: [decls.push, "    ${group.ctype} ${local}(${text});"]
             - return: local
-      - if: { condition: { gte: [group.shape, ParamShape.std_smart] }, then: [{ return: { call: [harness_holder, func, gix, decls, fills] } }] }
+      - if: { condition: { "&&": [{ gte: [group.shape, ParamShape.std_smart] }, { lte: [group.shape, ParamShape.std_map] }] }, then: [{ return: { call: [harness_holder, func, gix, decls, fills] } }] }
       - if:
           condition: { eq: [group.shape, ParamShape.pointer_array] }
           then:
@@ -394,6 +396,33 @@
             - call: [fills.push, "    ${local}[2] = 0;"]
             - call: [fills.push, "    ${local}[3] = 0;"]
             - return: "arg[${first}].value ? 0 : ${local}"
+      - if:
+          condition: { eq: [group.shape, ParamShape.text_ref] }
+          then:
+            - if:
+                condition: { gt: [group.inner.len, 0] }
+                then:
+                  - call: [decls.push, "    char ${local}[${group.inner}];"]
+                  - call: [fills.push, "    memset(${local}, 0, sizeof(${local}));"]
+                  - call: [fills.push, "    if (arg[${first}].text != 0) {"]
+                  - call: [fills.push, "        strncpy(${local}, arg[${first}].text, sizeof(${local}) - 1);"]
+                  - call: [fills.push, "    }"]
+                  - return: local
+            - call: [decls.push, "    const char *${local} = arg[${first}].text;"]
+            - return: local
+      - if:
+          condition: { eq: [group.shape, ParamShape.std_words] }
+          then:
+            - call: [decls.push, "    ${group.ctype} ${local};"]
+            - call: [fills.push, "    for (const char *oc_w = arg[${first}].text != 0 ? arg[${first}].text : \"\"; *oc_w != '\\0';) {"]
+            - call: [fills.push, "        const char *oc_end = oc_w;"]
+            - call: [fills.push, "        while (*oc_end != '\\0' && *oc_end != ' ') {"]
+            - call: [fills.push, "            oc_end++;"]
+            - call: [fills.push, "        }"]
+            - call: [fills.push, "        ${local}.emplace_back(oc_w, (size_t)(oc_end - oc_w));"]
+            - call: [fills.push, "        oc_w = *oc_end != '\\0' ? oc_end + 1 : oc_end;"]
+            - call: [fills.push, "    }"]
+            - return: local
       - if:
           condition: { eq: [group.shape, ParamShape.std_vector] }
           then:

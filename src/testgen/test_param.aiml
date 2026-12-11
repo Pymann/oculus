@@ -24,6 +24,11 @@
 #   std_text        a std::string or std::string_view (by value or reference):
 #                   one text leaf without null; through a reference to non-const
 #                   the text is an output after the call
+#   null_pointer    a pointer to a class the harness cannot build, that the
+#                   function tests for null: a pointer leaf with null only
+#   text_ref        a `const char (&)[N]` (`inner` holds N) or `const char *&`:
+#                   one text leaf
+#   std_words       a std::vector of strings: one text leaf, its words
 #   std_vector      a std::vector of integers: one buffer leaf without null;
 #                   through a reference to non-const its size is an output
 #   pointer_array   a pointer to a pointer (T **): a pointer leaf; the harness
@@ -42,7 +47,7 @@
 #                   (`m.key`, strings, null: empty) to one scalar `m.value`
 - enum:
     name: ParamShape
-    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake, fixture, factory, std_text, std_vector, pointer_array, std_smart, std_optional, std_map]
+    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake, fixture, factory, std_text, std_vector, pointer_array, std_smart, std_optional, std_map, null_pointer, text_ref, std_words]
 
 # `ctype` is the type of the local the adapter builds (the struct, the pointed-to
 # scalar), `fields` the member path of each field leaf (".mode", ".sub.a").

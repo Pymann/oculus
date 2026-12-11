@@ -111,6 +111,9 @@
               return: string
               body:
                 - decl: [canon, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, par.type_uid] }] }]
+                # a string literal by reference (`const char (&)[N]`, a template's
+                # parameter) or a `const char *&`: a text leaf
+                - if: { condition: { gte: [{ call: [regex.search, "^const char \\(&\\)\\[[0-9]+\\]$|^const char \\*&$", canon.name] }, 0] }, then: [{ return: { call: [<.add_text_ref, func, par, group, canon.name] } }] }
                 - decl: [referee, string, { call: [cxx_referee, canon.name] }]
                 - decl: [target_uid, i32, { call: [<.type_named, referee] }]
                 - if: { condition: { lt: [target_uid, 0] }, then: [{ return: "type ${canon.name} is not supported yet" }] }
@@ -244,10 +247,29 @@
                       - call: [func.params.push, text_leaf]
                     else:
                       - decl: [element, string, { call: [cxx_vector_element, type_name] }]
+                      # a vector of strings: the words of a text leaf ("a b" is {"a", "b"})
+                      - if:
+                          condition: { eq: [{ call: [cxx_std_kind, element] }, 1] }
+                          then:
+                            - decl: [words, TestAxis, { call: [<.text_axis, par] }]
+                            - set: [words.nullable, false]
+                            - decl: [texts, list<string>, { call: [<.non_null_texts, words.texts] }]
+                            - call: [texts.push, "a b"]
+                            - call: [texts.push, "x y z"]
+                            - set: [words.texts, texts]
+                            - set: [group.shape, ParamShape.std_words]
+                            - set: [held.name, "${par.name}.size()"]
+                            - set: [held.expr, "oc_p${func.groups.len}.size()"]
+                            - set: [held.kind, AxisKind.unsigned_int]
+                            - set: [held.width, 64]
+                            - call: [func.params.push, words]
+                            - if: { condition: group.writable, then: [{ call: [func.outputs.push, held] }] }
+                            - call: [func.groups.push, group]
+                            - return: ""
                       - decl: [elem_uid, i32, { call: [<.type_named, element] }]
                       - if: { condition: { lt: [elem_uid, 0] }, then: [{ return: "type ${type_name} is not supported yet" }] }
                       - decl: [elem, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, elem_uid] }] }]
-                      - if: { condition: { "||": [{ eq: [elem.is_integer, false] }, elem.is_bool] }, then: [{ return: "type ${type_name} is not supported yet (only vectors of integers)" }] }
+                      - if: { condition: { "||": [{ eq: [elem.is_integer, false] }, elem.is_bool] }, then: [{ return: "type ${type_name} is not supported yet (only vectors of integers and strings)" }] }
                       - decl: [items, TestAxis]
                       - set: [items.name, par.name]
                       - set: [items.kind, AxisKind.buffer]
@@ -265,6 +287,42 @@
                 - if: { condition: group.writable, then: [{ call: [func.outputs.push, held] }] }
                 - call: [func.groups.push, group]
                 - return: ""
+
+          # `const char (&)[N]`: a char array of N filled from a text leaf without
+          # null (cut to N - 1 characters); `const char *&`: the text leaf.
+          - def:
+              name: add_text_ref
+              args: [[func, ref<TestFunction>], [par, IrDecl], [group, TestParam], [type_name, string]]
+              return: string
+              body:
+                - decl: [leaf, TestAxis, { call: [<.text_axis, par] }]
+                - set: [group.shape, ParamShape.text_ref]
+                - set: [group.count, 1]
+                - set: [group.writable, false]
+                - set: [group.inner, { call: [regex.replace, "^[^\\[]*\\[([0-9]+)\\]$|^.*$", type_name, "$1"] }]
+                - if:
+                    condition: { gt: [group.inner.len, 0] }
+                    then:
+                      - set: [leaf.nullable, false]
+                      - set: [leaf.texts, { call: [<.non_null_texts, leaf.texts] }]
+                - call: [func.params.push, leaf]
+                - call: [func.groups.push, group]
+                - return: ""
+
+          - def:
+              name: non_null_texts
+              args: [[given, list<string>]]
+              return: list<string>
+              body:
+                - decl: [texts, list<string>]
+                - decl: [tix, i32, 0]
+                - while:
+                    condition: { lt: [tix, given.len] }
+                    body:
+                      - decl: [one, string, { at: [given, tix] }]
+                      - if: { condition: { neq: [{ call: [regex.search, "^null$", one] }, 0] }, then: [{ call: [texts.push, one] }] }
+                      - set: [tix, { "+": [tix, 1] }]
+                - return: texts
 
           # A std::string or std::vector return value: the output `returns` (the
           # text) or `returns.size()`.  "-" for any other type.

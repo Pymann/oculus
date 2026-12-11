@@ -280,6 +280,34 @@ grep -q 'Engine::Engine() : Part(nullptr)' "$WORK/driver/driver_harness.cpp" || 
 (cd "$WORK/driver" && ./driver_test --suite driver.yaml --record --quiet) || fail "driver: record: exit $?"
 (cd "$WORK/driver" && ./driver_test --suite driver.yaml --result result.json --quiet) || fail "driver: check: exit $?"
 grep -q '"name": "drive"' "$WORK/driver/result.json" || fail "driver: drive was not tested"
+# a pointer to a class without a public constructor that the function tests
+# for null: called with null only, not skipped
+"$OCULUS" testgen --std c++17 -I "$SAMPLE_BUILD" -o "$WORK/node" "$SAMPLE_BUILD/node.cpp" 2>/dev/null || fail "node: generate: exit $?"
+grep -q '      node: { pointer: \[null\] }' "$WORK/node/node.yaml" || fail "node: the pointer is not null only"
+grep -q 'skipped' "$WORK/node/node.yaml" && fail "node: a function was skipped"
+"$CC" -std=c99 -Wall -Wextra -Werror -c "$WORK/node/oc_testrt.c" -o "$WORK/node/oc_testrt.o" &&
+"$CXX" -std=c++17 -Wall -Wextra -Werror -I"$WORK/node" -I"$SAMPLE_BUILD" \
+    "$WORK/node/node_harness.cpp" "$WORK/node/oc_testrt.o" -o "$WORK/node/node_test" || fail "node: build"
+(cd "$WORK/node" && ./node_test --suite node.yaml --record --quiet) || fail "node: record: exit $?"
+(cd "$WORK/node" && ./node_test --suite node.yaml --result result.json --quiet) || fail "node: check: exit $?"
+grep -q '"crashed": [1-9]' "$WORK/node/result.json" && fail "node: crashed cells"
+
+# text by reference: a vector of strings from the words of a text, a reference
+# to an array of char (also of a template instantiation) and to a char pointer;
+# the template itself is not a function of the suite
+"$OCULUS" testgen --std c++17 -o "$WORK/words" "$SAMPLE_BUILD/words.cpp" 2>/dev/null || fail "words: generate: exit $?"
+grep -q '      words: { strings: \[.*, a b, x y z\] }' "$WORK/words/words.yaml" || fail "words: no word lists"
+grep -q '  literal_size<4U>:' "$WORK/words/words.yaml" || fail "words: no instantiation"
+grep -q '  literal_size:' "$WORK/words/words.yaml" && fail "words: the template itself is in the suite"
+grep -q 'skipped' "$WORK/words/words.yaml" && fail "words: a function was skipped"
+"$CC" -std=c99 -Wall -Wextra -Werror -c "$WORK/words/oc_testrt.c" -o "$WORK/words/oc_testrt.o" &&
+"$CXX" -std=c++17 -Wall -Wextra -Werror -I"$WORK/words" -I"$SAMPLE_BUILD" \
+    "$WORK/words/words_harness.cpp" "$WORK/words/oc_testrt.o" -o "$WORK/words/words_test" || fail "words: build"
+(cd "$WORK/words" && ./words_test --suite words.yaml --record --quiet) || fail "words: record: exit $?"
+(cd "$WORK/words" && ./words_test --suite words.yaml --result result.json --quiet) || fail "words: check: exit $?"
+grep -q '"crashed": [1-9]' "$WORK/words/result.json" && fail "words: crashed cells"
+# count_long("x y z", 0) counts three words
+grep -q '{ at: \[6, 1\], value: 3 }' "$WORK/words/words.yaml" || fail "words: the words of x y z"
 
 # 12. The memory mode: linked with oc_memrt.c, --memory finds the overflow, the
 # double free and the leak of heap.c; --fail-alloc 1 lets the first allocation

@@ -221,15 +221,17 @@
       - if: { condition: { eq: [{ call: [regex.search, "^std::(__1::)?map<", name] }, 0] }, then: [{ return: 7 }] }
       - return: 0
 
-# The element type of a std::vector: "std::vector<int>" gives "int".
+# The element type of a std::vector: "std::vector<int>" gives "int",
+# "std::vector<std::basic_string<char>>" gives "std::basic_string<char>".
 - def:
     name: cxx_vector_element
     args: [[name, string]]
     return: string
     body:
-      - decl: [found, list<string>, { call: [regex.find, "^std::(__1::)?vector<([^,<>]+)", name] }]
-      - if: { condition: { lt: [found.len, 3] }, then: [{ return: "" }] }
-      - return: { call: [regex.replace, "\\s+$", { at: [found, 2] }, ""] }
+      - if: { condition: { neq: [{ call: [regex.search, "^std::(__1::)?vector<", name] }, 0] }, then: [{ return: "" }] }
+      - decl: [found, list<string>, { call: [cxx_template_list, name] }]
+      - if: { condition: { eq: [found.len, 0] }, then: [{ return: "" }] }
+      - return: { at: [found, 0] }
 
 # A specialization of a function template, or a member of one of a class
 # template.
