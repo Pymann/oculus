@@ -6,7 +6,8 @@
 - import: "src/report/html_report.aiml"
 - import: "src/testgen/result_model.aiml"
 
-# The CSS class of a cell state (passed, failed, crashed, unchecked, recorded).
+# The CSS class of a cell state (passed, failed, crashed,
+# timeout, exited, unchecked, recorded).
 - def:
     name: tensor_state_class
     args: [[state, string]]

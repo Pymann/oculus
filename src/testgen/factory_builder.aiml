@@ -1,0 +1,210 @@
+# Factories in the test model builder (doc/testgen.md section 4.2): a pointer
+# to a struct that has a factory (`T *t_new(...)`, `t_create`, `make_t`, ...)
+# is made by the factory, not as a zeroed struct, so the object keeps its
+# invariants (inner pointers, capacities); after the call the paired release
+# function (`t_free(T *)`, `t_destroy`, ...) takes it down again.  Methods of
+# the builder instance of TestgenBuild (src/testgen/build_group.aiml).
+
+- import: "src/ir/ir.aiml"
+- import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/type_shapes.aiml"
+
+- groupmethods:
+    group: TestgenBuild
+    instances:
+      - instance: builder
+        methods:
+          # The record a function returns a pointer to (`T *f(...)`), else -1.
+          - def:
+              name: returned_record
+              args: [[func_uid, i32]]
+              return: i32
+              body:
+                - decl: [rec, ref<IrDecl>, { at: [<.info.decls, func_uid] }]
+                - decl: [returned, string, { call: [<.return_text, rec.type_key] }]
+                - if: { condition: { lt: [{ call: [regex.search, "\\*$", returned] }, 0] }, then: [{ return: -1 }] }
+                - decl: [type_uid, i32, { call: [shape_canonical, <.info, { call: [<.type_named, returned] }] }]
+                - if: { condition: { lt: [type_uid, 0] }, then: [{ return: -1 }] }
+                - decl: [canon, IrType, { at: [<.info.types, type_uid] }]
+                - if: { condition: { eq: [canon.is_pointer, false] }, then: [{ return: -1 }] }
+                - decl: [elem_uid, i32, { call: [shape_canonical, <.info, canon.element_uid] }]
+                - if: { condition: { lt: [elem_uid, 0] }, then: [{ return: -1 }] }
+                - decl: [elem, IrType, { at: [<.info.types, elem_uid] }]
+                - if: { condition: { eq: [elem.is_record, false] }, then: [{ return: -1 }] }
+                - return: { call: [shape_record_definition, <.info, elem.decl_uid] }
+
+          # The record the first parameter of a function points to, else -1.
+          - def:
+              name: first_param_record
+              args: [[func_uid, i32]]
+              return: i32
+              body:
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { lt: [idx, <.info.decls.len] }
+                    body:
+                      - decl: [par, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - if:
+                          condition: { "&&": [par.is_param, { eq: [par.parent_uid, func_uid] }] }
+                          then:
+                            - decl: [canon_uid, i32, { call: [shape_canonical, <.info, par.type_uid] }]
+                            - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: -1 }] }
+                            - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+                            - if: { condition: { eq: [canon.is_pointer, false] }, then: [{ return: -1 }] }
+                            - decl: [elem_uid, i32, { call: [shape_canonical, <.info, canon.element_uid] }]
+                            - if: { condition: { lt: [elem_uid, 0] }, then: [{ return: -1 }] }
+                            - decl: [elem, IrType, { at: [<.info.types, elem_uid] }]
+                            - if: { condition: { eq: [elem.is_record, false] }, then: [{ return: -1 }] }
+                            - return: { call: [shape_record_definition, <.info, elem.decl_uid] }
+                - return: -1
+
+          # The factory of struct `class_uid` defined in the unit whose arguments
+          # can all be given, and its release function: [factory, release]
+          # (release -1 when there is none); empty when there is no factory.
+          - def:
+              name: factory_pair
+              args: [[class_uid, i32]]
+              return: list<i32>
+              body:
+                - decl: [out, list<i32>]
+                - if: { condition: { lt: [class_uid, 0] }, then: [{ return: out }] }
+                - decl: [factory, i32, -1]
+                - decl: [release, i32, -1]
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { lt: [idx, <.info.decls.len] }
+                    body:
+                      - decl: [rec, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - decl: [plain, bool, { "&&": [rec.is_definition, { eq: [{ call: [regex.search, "^Function$", rec.kind] }, 0] }] }]
+                      - if:
+                          condition: { "&&": [plain, { lt: [factory, 0] }, { gte: [{ call: [regex.search, "(_new|_create|_make|_alloc|_open)$|^(new|create|make|alloc)_", rec.name] }, 0] }] }
+                          then:
+                            - if:
+                                condition: { eq: [{ call: [<.returned_record, rec.uid] }, class_uid] }
+                                then:
+                                  - decl: [given, string, { call: [<.factory_arguments, rec.uid] }]
+                                  - if: { condition: { lt: [{ call: [given.index_of, "?"] }, 0] }, then: [{ set: [factory, rec.uid] }] }
+                      - if:
+                          condition: { "&&": [plain, { lt: [release, 0] }, rec.returns_void, { gte: [{ call: [regex.search, "(_free|_drop|_destroy|_release|_delete|_close)$", rec.name] }, 0] }] }
+                          then:
+                            - if: { condition: { eq: [{ call: [<.first_param_record, rec.uid] }, class_uid] }, then: [{ set: [release, rec.uid] }] }
+                - if: { condition: { lt: [factory, 0] }, then: [{ return: out }] }
+                - call: [out.push, factory]
+                - call: [out.push, release]
+                - return: out
+
+          # The arguments of a factory call: 8 for an integer (a small capacity,
+          # not 0), 1.0 for a floating value, "oc" for a text, a null pointer for
+          # any other pointer, the first enumerator's value for an enum.  Contains
+          # "?" when one cannot be given (a struct by value).
+          - def:
+              name: factory_arguments
+              args: [[func_uid, i32]]
+              return: string
+              body:
+                - decl: [args, list<string>]
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { lt: [idx, <.info.decls.len] }
+                    body:
+                      - decl: [par, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - if:
+                          condition: { "&&": [par.is_param, { eq: [par.parent_uid, func_uid] }] }
+                          then:
+                            - decl: [canon_uid, i32, { call: [shape_canonical, <.info, par.type_uid] }]
+                            - decl: [given, string, "?"]
+                            - if:
+                                condition: { gte: [canon_uid, 0] }
+                                then:
+                                  - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+                                  - if: { condition: canon.is_integer, then: [{ set: [given, "8"] }] }
+                                  - if: { condition: canon.is_bool, then: [{ set: [given, "1"] }] }
+                                  - if: { condition: canon.is_enum, then: [{ set: [given, "(${canon.name})0"] }] }
+                                  - if: { condition: { gte: [{ call: [regex.search, "^(float|double|long double)$", canon.name] }, 0] }, then: [{ set: [given, "1.0"] }] }
+                                  - if:
+                                      condition: canon.is_pointer
+                                      then:
+                                        - set: [given, "0"]
+                                        - if: { condition: { gte: [{ call: [regex.search, "^(const )?char \\*$", canon.name] }, 0] }, then: [{ set: [given, "(char *)\"oc\""] }] }
+                            - call: [args.push, given]
+                - return: { call: [args.join, ", "] }
+
+          # A pointer parameter to a struct with a factory: its null leaf, the
+          # object from the factory otherwise, released after the call unless
+          # the function under test is the release function itself.  "-" when
+          # the struct has no factory.
+          - def:
+              name: add_factory
+              args: [[func, ref<TestFunction>], [group, TestParam], [class_uid, i32]]
+              return: string
+              body:
+                - decl: [pair, list<i32>, { call: [<.factory_pair, class_uid] }]
+                - if: { condition: { eq: [pair.len, 0] }, then: [{ return: "-" }] }
+                - decl: [factory, IrDecl, { at: [<.info.decls, { at: [pair, 0] }] }]
+                - set: [group.shape, ParamShape.factory]
+                - set: [group.inner, "${factory.name}(${{ call: [<.factory_arguments, factory.uid] }})"]
+                - decl: [release, i32, { at: [pair, 1] }]
+                - if:
+                    condition: { gte: [release, 0] }
+                    then:
+                      - decl: [freer, IrDecl, { at: [<.info.decls, release] }]
+                      - if: { condition: { neq: [freer.name, func.name] }, then: [{ call: [group.fields.push, freer.name] }] }
+                - set: [group.count, { "-": [func.params.len, group.first] }]
+                - call: [func.groups.push, group]
+                - return: ""
+
+          # The handle (`void *`) a function takes first, made by the factory of
+          # its name's stem: `aiml_hashmap_put(void *h, ...)` gets the object of
+          # `aiml_hashmap_new(...)`, released by `aiml_hashmap_free`.  The
+          # longest stem wins.  "-" when there is no such factory.
+          - def:
+              name: add_handle_factory
+              args: [[func, ref<TestFunction>], [group, TestParam], [par, IrDecl]]
+              return: string
+              body:
+                - if: { condition: { neq: [par.field_index, 0] }, then: [{ return: "-" }] }
+                - decl: [factory, i32, -1]
+                - decl: [stem, string, ""]
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { lt: [idx, <.info.decls.len] }
+                    body:
+                      - decl: [rec, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - if:
+                          condition: { "&&": [rec.is_definition, { eq: [{ call: [regex.search, "^Function$", rec.kind] }, 0] }, { gte: [{ call: [regex.search, "_(new|create|open|alloc)$", rec.name] }, 0] }] }
+                          then:
+                            - decl: [own, string, { call: [regex.replace, "_(new|create|open|alloc)$", rec.name, ""] }]
+                            - decl: [prefix, string, "${own}_"]
+                            - decl: [returned, string, { call: [<.return_text, rec.type_key] }]
+                            - if:
+                                condition: { "&&": [{ gt: [own.len, stem.len] }, { eq: [{ call: [func.name.index_of, prefix] }, 0] }, { gte: [{ call: [regex.search, "\\*$", returned] }, 0] }] }
+                                then:
+                                  - decl: [given, string, { call: [<.factory_arguments, rec.uid] }]
+                                  - if:
+                                      condition: { lt: [{ call: [given.index_of, "?"] }, 0] }
+                                      then:
+                                        - set: [factory, rec.uid]
+                                        - set: [stem, own]
+                - if: { condition: { lt: [factory, 0] }, then: [{ return: "-" }] }
+                - decl: [made, IrDecl, { at: [<.info.decls, factory] }]
+                - set: [group.shape, ParamShape.factory]
+                - set: [group.ctype, "void"]
+                - set: [group.inner, "(void *)${made.name}(${{ call: [<.factory_arguments, made.uid] }})"]
+                - set: [idx, 0]
+                - while:
+                    condition: { lt: [idx, <.info.decls.len] }
+                    body:
+                      - decl: [freer, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - if:
+                          condition: { "&&": [freer.is_definition, freer.returns_void, { eq: [{ call: [regex.search, "^Function$", freer.kind] }, 0] }, { eq: [{ call: [regex.search, "^${stem}_(free|destroy|release|drop|delete|close)$", freer.name] }, 0] }, { neq: [freer.name, func.name] }, { eq: [group.fields.len, 0] }] }
+                          then:
+                            - call: [group.fields.push, freer.name]
+                - set: [group.count, 1]
+                - call: [func.params.push, { call: [<.pointer_leaf, par] }]
+                - call: [func.groups.push, group]
+                - return: ""

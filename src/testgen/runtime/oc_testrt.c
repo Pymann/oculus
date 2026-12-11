@@ -12,7 +12,9 @@
  * --record writes the observed outputs into the suite instead, as the tensors of
  * every function whose oracle is not `specified`.
  *
- * Exit code: 0 every checked cell passed, 1 a cell failed or crashed, 2 error.
+ * Exit code: 0 every checked cell passed, 1 a cell failed, crashed or timed
+ * out, 2 error.  A cell whose function calls exit() is not a crash: the exit
+ * code is recorded (`exits:`) and checked like an output.
  *
  * Only a fixed subset of YAML is read: block mappings, block sequences of flow
  * values, flow mappings and sequences, plain and double-quoted scalars, `#`
@@ -1264,6 +1266,8 @@ double oc_stub_enter_real(oc_stub *stub)
 
 typedef struct {
     int crashed;     /* signal number, or -1: no result */
+    int exited;      /* the function called exit(): no outputs, exit_code */
+    int exit_code;
     long long values[OC_MAX_OUTPUTS];
     char texts[OC_MAX_OUTPUTS][OC_MAX_TEXT_OUT];
     long calls[OC_MAX_STUBS];
@@ -1382,9 +1386,17 @@ static void oc_run_cell(const oc_function *fn, const oc_arg *args, int use_fork,
         if (read(pipe_fd[0], seen, sizeof(*seen)) != (ssize_t)sizeof(*seen)) {
             memset(seen, 0, sizeof(*seen));
             seen->crashed = -1;
+            waitpid(child, &status, 0);
+            if (WIFEXITED(status)) {
+                /* the function ended the process itself */
+                seen->crashed = 0;
+                seen->exited = 1;
+                seen->exit_code = WEXITSTATUS(status);
+            }
+        } else {
+            waitpid(child, &status, 0);
         }
         close(pipe_fd[0]);
-        waitpid(child, &status, 0);
         if (WIFSIGNALED(status)) {
             seen->crashed = WTERMSIG(status);
         }
@@ -1586,6 +1598,8 @@ typedef struct {
     int failed;
     int crashed;
     int unchecked;
+    int exited;
+    int timed_out;
     int dropped;
 } oc_run;
 
@@ -1868,7 +1882,22 @@ static const oc_node *oc_output_tensor(const oc_node *expect, const oc_output *o
 }
 
 /* The state of a cell in the result. */
-static const char *const oc_state_name[] = { "passed", "failed", "crashed", "unchecked", "recorded" };
+static const char *const oc_state_name[] = { "passed", "failed", "crashed", "unchecked", "recorded", "exited", "timeout" };
+
+/* The cell has no outputs: it crashed, timed out or called exit(). */
+static int oc_no_result(const oc_observed *seen)
+{
+    return seen->crashed != 0 || seen->exited;
+}
+
+/* The state of a cell that has no outputs (recorded runs and checks). */
+static int oc_lost_state(const oc_observed *seen)
+{
+    if (seen->exited) {
+        return 5;
+    }
+    return seen->crashed == SIGALRM ? 6 : 2;
+}
 
 /* One entry of a function's `cell_list` in the result: the cell's index, its
  * state, what each output held and what was expected ("" none), the stub call
@@ -1887,7 +1916,7 @@ static void oc_cell_json(const oc_run *run, int at, int state, const oc_node *ex
         const oc_output *one = &run->fn->outputs[idx];
         char got[OC_MAX_TEXT_OUT * 4 + 8];
         got[0] = '\0';
-        if (!seen->crashed) {
+        if (!oc_no_result(seen)) {
             oc_seen_text(got, sizeof(got), seen, idx, one);
         }
         oc_put(out, "%s", idx > 0 ? ", " : "");
@@ -1901,7 +1930,7 @@ static void oc_cell_json(const oc_run *run, int at, int state, const oc_node *ex
     }
     oc_put(out, "], \"calls\": [");
     for (idx = 0; idx < run->call_count; idx++) {
-        oc_put(out, "%s%ld", idx > 0 ? ", " : "", seen->crashed ? 0L : seen->calls[run->stub_of_call[idx]]);
+        oc_put(out, "%s%ld", idx > 0 ? ", " : "", oc_no_result(seen) ? 0L : seen->calls[run->stub_of_call[idx]]);
     }
     oc_put(out, "], \"problem\": ");
     oc_json_string(out, problem != NULL ? problem : "");
@@ -1949,10 +1978,32 @@ static void oc_check(oc_run *run, int at, const oc_node *expect, oc_text *failur
     int state = 2;
     int idx;
     oc_text why = { NULL, 0, 0 };
-    if (seen->crashed != 0) {
+    const oc_node *exit_want = oc_tensor_at(oc_get(expect, "exits"), cell, run->rank);
+    if (seen->exited) {
+        run->exited++;
+        if (exit_want == NULL || exit_want->type != Y_SCALAR) {
+            oc_put(&why, "exit(%d), expected a return", seen->exit_code);
+            bad = 1;
+        } else if (atoi(exit_want->text) != seen->exit_code) {
+            oc_put(&why, "exit(%d), expected exit(%s)", seen->exit_code, exit_want->text);
+            bad = 1;
+        } else {
+            checked = 1;
+        }
+    } else if (seen->crashed == SIGALRM) {
+        run->timed_out++;
+        oc_put(&why, "timed out (5 s)");
+        bad = 1;
+        state = 6;
+    } else if (seen->crashed != 0) {
         run->crashed++;
         oc_put(&why, "crashed (signal %d)", seen->crashed);
         bad = 1;
+    } else if (exit_want != NULL && exit_want->type == Y_SCALAR) {
+        oc_put(&why, "returned, expected exit(%s)", exit_want->text);
+        bad = 1;
+        run->failed++;
+        state = 1;
     } else {
         for (idx = 0; idx < run->fn->output_count; idx++) {
             const oc_output *one = &run->fn->outputs[idx];
@@ -2035,6 +2086,16 @@ static void oc_check(oc_run *run, int at, const oc_node *expect, oc_text *failur
             state = 3;
         }
     }
+    if (seen->exited) {
+        /* an expected exit passes, any other fails */
+        if (bad) {
+            run->failed++;
+            state = 1;
+        } else {
+            run->passed++;
+            state = 0;
+        }
+    }
     oc_cell_json(run, at, state, expect, why.data, cells_json);
     if (bad) {
         oc_text args = { NULL, 0, 0 };
@@ -2072,7 +2133,7 @@ typedef struct {
 static void oc_tensor_value(const oc_run *run, int at, oc_what what, char *buf, size_t size)
 {
     const oc_observed *seen = &run->seen[at];
-    if (seen->crashed) {
+    if (oc_no_result(seen)) {
         snprintf(buf, size, "null");
     } else if (what.arg >= 0) {
         oc_args_text(buf, size, seen, what.index, what.arg);
@@ -2123,7 +2184,7 @@ static void oc_sparse(const oc_run *run, oc_text *out, const char *pad, oc_what 
     for (idx = 0; idx < run->cells.count; idx++) {
         const int *cell = run->cells.index + idx * run->rank;
         int axis;
-        if (run->seen[idx].crashed) {
+        if (oc_no_result(&run->seen[idx])) {
             continue;
         }
         if (what.arg >= 0 && run->seen[idx].calls[what.index] == 0) {
@@ -2171,6 +2232,30 @@ static void oc_expect_args(const oc_run *run, oc_text *out)
     }
 }
 
+/* The cells whose function called exit(): `exits:`, a sparse tensor of the
+ * exit codes.  Nothing when no cell exited. */
+static void oc_expect_exits(const oc_run *run, oc_text *out)
+{
+    int idx;
+    int head = 0;
+    for (idx = 0; idx < run->cells.count; idx++) {
+        const int *cell = run->cells.index + idx * run->rank;
+        int axis;
+        if (!run->seen[idx].exited) {
+            continue;
+        }
+        if (!head) {
+            oc_put(out, "      exits:\n");
+            head = 1;
+        }
+        oc_put(out, "        - { at: [");
+        for (axis = 0; axis < run->rank; axis++) {
+            oc_put(out, "%s%d", axis > 0 ? ", " : "", cell[axis]);
+        }
+        oc_put(out, "], value: %d }\n", run->seen[idx].exit_code);
+    }
+}
+
 /* The new `expect:` block of a function: oracle, kept returns_in and
  * tolerance lines, and the recorded tensors. */
 static void oc_expect_text(const oc_run *run, const oc_doc *doc, oc_text *out)
@@ -2210,6 +2295,7 @@ static void oc_expect_text(const oc_run *run, const oc_doc *doc, oc_text *out)
             }
         }
     }
+    oc_expect_exits(run, out);
     if (run->call_count > 0) {
         what.calls = 1;
         oc_put(out, "      calls:\n");
@@ -2291,8 +2377,8 @@ static void oc_function_json(const oc_run *run, const char *cells_json, const ch
            oc_get(spec, "line") != NULL ? (int)oc_scalar(oc_get(spec, "line"), NULL, run->name) : 0,
            oc_get(spec, "combine") != NULL ? oc_get(spec, "combine")->text : "each",
            oracle != NULL && oracle->type == Y_SCALAR ? oracle->text : "none");
-    oc_put(json, "\n      \"cells\": %d, \"passed\": %d, \"failed\": %d, \"crashed\": %d, \"unchecked\": %d, \"dropped\": %d,\n      \"axes\": %s,\n      \"outputs\": [",
-           run->cells.count, run->passed, run->failed, run->crashed, run->unchecked, run->dropped,
+    oc_put(json, "\n      \"cells\": %d, \"passed\": %d, \"failed\": %d, \"crashed\": %d, \"unchecked\": %d, \"exited\": %d, \"timed_out\": %d, \"dropped\": %d,\n      \"axes\": %s,\n      \"outputs\": [",
+           run->cells.count, run->passed, run->failed, run->crashed, run->unchecked, run->exited, run->timed_out, run->dropped,
            axes_json.data != NULL ? axes_json.data : "[]");
     for (idx = 0; idx < run->fn->output_count; idx++) {
         oc_put(json, "%s", idx > 0 ? ", " : "");
@@ -2404,22 +2490,31 @@ int main(int argc, char **argv)
             }
         } else {
             for (cell = 0; cell < run->cells.count; cell++) {
-                if (run->seen[cell].crashed) {
+                const oc_observed *seen = &run->seen[cell];
+                if (seen->exited) {
+                    run->exited++;
+                } else if (seen->crashed == SIGALRM) {
+                    run->timed_out++;
+                } else if (seen->crashed) {
                     run->crashed++;
                 }
-                oc_cell_json(run, cell, run->seen[cell].crashed ? 2 : 4, NULL, NULL, &cells_json);
+                oc_cell_json(run, cell, oc_no_result(seen) ? oc_lost_state(seen) : 4, NULL, NULL, &cells_json);
             }
         }
-        if (run->failed > 0 || run->crashed > 0) {
+        if (run->failed > 0 || run->crashed > 0 || run->timed_out > 0) {
             bad = 1;
         }
         combine_text = oc_get(spec, "combine") != NULL ? oc_get(spec, "combine")->text : "each";
         if (!quiet) {
             if (record && !oc_specified(spec)) {
-                printf("%-24s %-8s %4d cells recorded, %d crashed%s\n", run->name, combine_text, run->cells.count, run->crashed, run->dropped > 0 ? " (cells dropped by max_cases)" : "");
+                printf("%-24s %-8s %4d cells recorded, %d crashed%s", run->name, combine_text, run->cells.count, run->crashed, run->dropped > 0 ? " (cells dropped by max_cases)" : "");
             } else {
-                printf("%-24s %-8s %4d cells: %d passed, %d failed, %d crashed, %d unchecked\n", run->name, combine_text, run->cells.count, run->passed, run->failed, run->crashed, run->unchecked);
+                printf("%-24s %-8s %4d cells: %d passed, %d failed, %d crashed, %d unchecked", run->name, combine_text, run->cells.count, run->passed, run->failed, run->crashed, run->unchecked);
             }
+            if (run->exited > 0 || run->timed_out > 0) {
+                printf(" (%d exited, %d timed out)", run->exited, run->timed_out);
+            }
+            printf("\n");
         }
         oc_put(&json, "%s", run_count > 1 ? "," : "");
         oc_function_json(run, cells_json.data, failures.data, &json);

@@ -12,7 +12,8 @@
       - [role, string, ""]
       - [values, list<string>]
 
-# One cell: its index on each axis; state passed, failed, crashed, unchecked or
+# One cell: its index on each axis; state passed, failed, crashed, timeout,
+# exited, unchecked or
 # recorded; per output of the function the observed and the expected value
 # ("" none); the call count of each stub of `calls`; why it failed.
 - model:
@@ -38,6 +39,10 @@
       - [failed, i32, 0]
       - [crashed, i32, 0]
       - [unchecked, i32, 0]
+      # cells whose function called exit() (passed or failed by their exit code)
+      # and cells that ran out of time
+      - [exited, i32, 0]
+      - [timed_out, i32, 0]
       - [dropped, i32, 0]
       - [axes, list<ResultAxis>]
       # returns, returns.<field>, out parameters, globals

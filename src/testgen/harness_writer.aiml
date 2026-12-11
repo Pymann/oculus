@@ -352,6 +352,15 @@
       - decl: [first, i32, group.first]
       - decl: [local, string, "oc_p${gix}"]
       - if:
+          condition: { eq: [group.shape, ParamShape.factory] }
+          then:
+            - decl: [mutable, string, { call: [regex.replace, "^const ", group.ctype, ""] }]
+            - call: [decls.push, "    ${mutable} *${local} = 0;"]
+            - call: [fills.push, "    if (!arg[${first}].value) {"]
+            - call: [fills.push, "        ${local} = ${group.inner};"]
+            - call: [fills.push, "    }"]
+            - return: local
+      - if:
           condition: { eq: [group.shape, ParamShape.fixture] }
           then:
             - if: { condition: { eq: [group.count, 0] }, then: [{ return: "${group.ctype}()" }] }
@@ -605,6 +614,19 @@
             - decl: [held, TestOutput, { at: [func.outputs, oix] }]
             - call: [out.push, { call: [harness_output, held, oix] }]
             - set: [oix, { "+": [oix, 1] }]
+      # objects made by a factory are released by its paired function
+      - set: [gix, 0]
+      - while:
+          condition: { lt: [gix, func.groups.len] }
+          body:
+            - decl: [made, TestParam, { at: [func.groups, gix] }]
+            - if:
+                condition: { "&&": [{ eq: [made.shape, ParamShape.factory] }, { gt: [made.fields.len, 0] }] }
+                then:
+                  - call: [out.push, "    if (oc_p${gix} != 0) {"]
+                  - call: [out.push, "        ${{ at: [made.fields, 0] }}(oc_p${gix});"]
+                  - call: [out.push, "    }"]
+            - set: [gix, { "+": [gix, 1] }]
       - call: [out.push, "}"]
       - call: [out.push, ""]
 

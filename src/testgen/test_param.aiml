@@ -32,6 +32,9 @@
 #   fixture         a class without a constructor without arguments: the object
 #                   of the fixture function `ctype` (src/testgen/fixture_builder.aiml);
 #                   through a pointer a null pointer leaf first
+#   factory         a pointer to a struct with a factory: the null leaf, else the
+#                   object of the call `inner`; `fields` holds the release function
+#                   called after the function (src/testgen/factory_builder.aiml)
 #   std_smart       std::unique_ptr or std::shared_ptr: a pointer leaf, then the
 #                   leaves of the pointee (fields, or `p.value` for a scalar)
 #   std_optional    std::optional of a scalar: `x.has_value()` and `x.value()`
@@ -39,7 +42,7 @@
 #                   (`m.key`, strings, null: empty) to one scalar `m.value`
 - enum:
     name: ParamShape
-    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake, fixture, std_text, std_vector, pointer_array, std_smart, std_optional, std_map]
+    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake, fixture, factory, std_text, std_vector, pointer_array, std_smart, std_optional, std_map]
 
 # `ctype` is the type of the local the adapter builds (the struct, the pointed-to
 # scalar), `fields` the member path of each field leaf (".mode", ".sub.a").

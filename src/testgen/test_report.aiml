@@ -5,7 +5,7 @@
 # (`llvm-cov export -format=lcov`).  It shows the totals, a table of the
 # functions, every failed cell, per function its axes, its result tensor and its
 # cells, and the coverage per file with the source lines coloured by hits.
-# Exit code: 0 every cell passed (or was recorded), 1 failed or crashed cells,
+# Exit code: 0 every cell passed (or was recorded), 1 failed, crashed or timed-out cells,
 # 2 the report could not be made.
 
 - import: "src/config/options.aiml"
@@ -173,7 +173,7 @@
       - return: |
           h3 { font-size: 14px; margin: 16px 0 6px; }
           .st-passed { color: var(--ok); font-weight: 600; }
-          .st-failed, .st-crashed { color: var(--error); font-weight: 600; }
+          .st-failed, .st-crashed, .st-timeout { color: var(--error); font-weight: 600; }
           .st-unchecked { color: var(--muted); }
           .st-recorded { color: var(--info); }
           .axes td:nth-child(-n+2) { white-space: nowrap; }
@@ -184,7 +184,7 @@
           table.tensor tbody th { position: sticky; left: 0; }
           td.t-st-passed { background: color-mix(in srgb, var(--ok) 16%, transparent); }
           td.t-st-recorded { background: color-mix(in srgb, var(--info) 14%, transparent); }
-          td.t-st-failed, td.t-st-crashed { background: color-mix(in srgb, var(--error) 28%, transparent); font-weight: 600; }
+          td.t-st-failed, td.t-st-crashed, td.t-st-timeout { background: color-mix(in srgb, var(--error) 28%, transparent); font-weight: 600; }
           td.t-st-unchecked { background: var(--head); }
           td.t-none { background: transparent; }
           pre.cover .ln u, pre.cover .ln s { display: inline-block; text-decoration: none; color: var(--muted); text-align: right; padding-right: 1ch; user-select: none; }
@@ -217,7 +217,7 @@
           return: string
           body:
             - decl: [funcs, i32, 0]
-            - decl: [totals, list<i32>, [0, 0, 0, 0, 0, 0]]
+            - decl: [totals, list<i32>, [0, 0, 0, 0, 0, 0, 0, 0]]
             - decl: [rix, i32, 0]
             - while:
                 condition: { lt: [rix, <.results.len] }
@@ -234,12 +234,14 @@
                         - idx: [totals, 2, { "+": [{ at: [totals, 2] }, func.failed] }]
                         - idx: [totals, 3, { "+": [{ at: [totals, 3] }, func.crashed] }]
                         - idx: [totals, 4, { "+": [{ at: [totals, 4] }, func.unchecked] }]
+                        - idx: [totals, 6, { "+": [{ at: [totals, 6] }, func.timed_out] }]
+                        - idx: [totals, 7, { "+": [{ at: [totals, 7] }, func.exited] }]
                         - set: [fix, { "+": [fix, 1] }]
                   - set: [rix, { "+": [rix, 1] }]
             - decl: [out, list<string>]
             - call: [out.push, "<div class=\"tiles\"><div class=\"tile\"><b>${funcs}</b>functions</div><div class=\"tile\"><b>${{ at: [totals, 0] }}</b>cells</div>"]
             - call: [out.push, "<div class=\"tile\"><b class=\"st-passed\">${{ at: [totals, 1] }}</b>passed</div><div class=\"tile\"><b class=\"st-failed\">${{ at: [totals, 2] }}</b>failed</div>"]
-            - call: [out.push, "<div class=\"tile\"><b class=\"st-crashed\">${{ at: [totals, 3] }}</b>crashed</div><div class=\"tile\"><b class=\"st-unchecked\">${{ at: [totals, 4] }}</b>unchecked</div>"]
+            - call: [out.push, "<div class=\"tile\"><b class=\"st-crashed\">${{ at: [totals, 3] }}</b>crashed</div><div class=\"tile\"><b class=\"st-timeout\">${{ at: [totals, 6] }}</b>timed out</div><div class=\"tile\"><b>${{ at: [totals, 7] }}</b>exited</div><div class=\"tile\"><b class=\"st-unchecked\">${{ at: [totals, 4] }}</b>unchecked</div>"]
             - if:
                 condition: <.has_coverage
                 then:
@@ -265,7 +267,7 @@
           args: []
           return: string
           body:
-            - decl: [names, list<string>, ["Unit", "Function", "Line", "Matrix", "Combine", "Oracle", "Cells", "Passed", "Failed", "Crashed", "Unchecked", "Lines", "Branches"]]
+            - decl: [names, list<string>, ["Unit", "Function", "Line", "Matrix", "Combine", "Oracle", "Cells", "Passed", "Failed", "Crashed", "Timeout", "Exited", "Unchecked", "Lines", "Branches"]]
             - decl: [out, list<string>]
             - call: [out.push, "<h2 id=\"functions\">Functions</h2><div class=\"scroll\">"]
             - call: [out.push, { call: [html_head, "tg-functions", names, 6] }]
@@ -295,7 +297,7 @@
                         - decl: [anchor, string, { call: [report_anchor, rix, func.name] }]
                         - decl: [row, string, "<tr><td>${{ call: [html_text, res.source] }}</td><td><a href=\"#${anchor}\">${{ call: [html_text, func.name] }}</a></td><td class=\"num\">${func.line}</td>"]
                         - set: [row, "${row}<td>${{ call: [html_text, { call: [report_shape, func] }] }}</td><td>${{ call: [html_text, func.combine] }}</td><td>${{ call: [html_text, func.oracle] }}</td>"]
-                        - set: [row, "${row}<td class=\"num\">${func.cells}</td><td class=\"num st-passed\">${func.passed}</td><td class=\"num st-failed\">${func.failed}</td><td class=\"num st-crashed\">${func.crashed}</td><td class=\"num\">${func.unchecked}</td>"]
+                        - set: [row, "${row}<td class=\"num\">${func.cells}</td><td class=\"num st-passed\">${func.passed}</td><td class=\"num st-failed\">${func.failed}</td><td class=\"num st-crashed\">${func.crashed}</td><td class=\"num st-timeout\">${func.timed_out}</td><td class=\"num\">${func.exited}</td><td class=\"num\">${func.unchecked}</td>"]
                         - call: [out.push, "${row}<td class=\"num\">${lines}</td><td class=\"num\">${forks}</td></tr>\n"]
                         - set: [fix, { "+": [fix, 1] }]
                   - set: [rix, { "+": [rix, 1] }]
@@ -492,7 +494,7 @@
                 condition: { lt: [fix, res.functions.len] }
                 body:
                   - decl: [func, ref<ResultFunction>, { at: [res.functions, fix] }]
-                  - set: [bad, { "+": [bad, { "+": [func.failed, func.crashed] }] }]
+                  - set: [bad, { "+": [bad, { "+": [func.failed, { "+": [func.crashed, func.timed_out] }] }] }]
                   - set: [fix, { "+": [fix, 1] }]
             - set: [rix, { "+": [rix, 1] }]
       - free: [report]

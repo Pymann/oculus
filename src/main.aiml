@@ -157,6 +157,22 @@
       - decl: [started, i64, { call: [time.mono_ms] }]
       - decl: [cli, CliArgs]
       - call: [sys.arg_dump, cli]
+      # `-I/dir` (glued, as compilers take it) is not a flag for sys.arg_dump: it
+      # arrives as a positional token
+      - decl: [loose, list<string>]
+      - decl: [pix, i32, 0]
+      - while:
+          condition: { lt: [pix, cli.positional.len] }
+          body:
+            - decl: [token, string, { at: [cli.positional, pix] }]
+            - set: [pix, { "+": [pix, 1] }]
+            - if:
+                condition: { eq: [{ call: [regex.search, "^-I[./~]", token] }, 0] }
+                then:
+                  - call: [cli.include_dirs.push, { call: [token.substr, 2, { "-": [token.len, 2] }] }]
+                else:
+                  - call: [loose.push, token]
+      - set: [cli.positional, loose]
       - if:
           condition: cli.version
           then:

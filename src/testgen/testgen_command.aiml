@@ -64,8 +64,12 @@
       - while:
           condition: { lt: [idx, paths.len] }
           body:
-            - decl: [wanted, string, { at: [paths, idx] }]
+            - decl: [wanted, string, { call: [regex.replace, "^\\./", { at: [paths, idx] }, ""] }]
             - if: { condition: { gt: [{ call: [cmd.file.ends_with, wanted] }, 0] }, then: [{ return: true }] }
+            # an absolute path, or one relative to elsewhere: against the full path
+            - decl: [full, string, cmd.file]
+            - if: { condition: { neq: [{ call: [regex.search, "^/", full] }, 0] }, then: [{ set: [full, "${cmd.directory}/${cmd.file}"] }] }
+            - if: { condition: { gt: [{ call: [full.ends_with, wanted] }, 0] }, then: [{ return: true }] }
             - set: [idx, { "+": [idx, 1] }]
       - return: false
 
@@ -278,6 +282,26 @@
                               - decl: [unit, IrUnit, { call: [frontend.parse_unit, { call: [testgen_parse_command, cmd, settings, out_dir] }] }]
                               - if: { condition: { eq: [{ call: [testgen_unit, cmd, unit, settings, out_dir, said] }, false] }, then: [{ set: [code, 2] }] }
       - free: [frontend]
+      # a path no unit of the compilation database matches is an error, not
+      # silently nothing
+      - decl: [pid, i32, 0]
+      - while:
+          condition: { lt: [pid, paths.len] }
+          body:
+            - decl: [alone, list<string>, [{ at: [paths, pid] }]]
+            - decl: [hit, bool, false]
+            - decl: [cid, i32, 0]
+            - while:
+                condition: { "&&": [{ eq: [hit, false] }, { lt: [cid, cdb.commands.len] }] }
+                body:
+                  - if: { condition: { call: [testgen_wanted, { at: [cdb.commands, cid] }, alone] }, then: [{ set: [hit, true] }] }
+                  - set: [cid, { "+": [cid, 1] }]
+            - if:
+                condition: { eq: [hit, false] }
+                then:
+                  - call: [said.push, "${{ at: [paths, pid] }}: no unit of the compilation database has this path"]
+                  - set: [code, 2]
+            - set: [pid, { "+": [pid, 1] }]
       - decl: [sid, i32, 0]
       - while:
           condition: { lt: [sid, said.len] }

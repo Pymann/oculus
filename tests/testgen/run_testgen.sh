@@ -232,5 +232,43 @@ stub_mutant tries 's/tries < 3/tries < 2/' prime_sequence.yaml
 "$OCULUS" testgen report -o "$WORK/stub.html" "$WORK/stub/result.json" || fail "pump: report: exit $?"
 [ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/stub.html" "${TESTGEN_REPORT%.html}_pump.html"
 
+# 11. Building objects: a struct with a factory is made by it and released by
+# its paired function; a class without a constructor without arguments comes
+# from a fixture, a singleton from its accessor; exit() is a state of its own
+# whose code is recorded (`exits`) and checked.
+SAMPLE_BUILD="$HERE/sample_build"
+"$OCULUS" testgen --std c99 -I "$SAMPLE_BUILD" -o "$WORK/pool" "$SAMPLE_BUILD/pool.c" 2>/dev/null || fail "pool: generate: exit $?"
+grep -q 'oc_p0 = pool_new(8);' "$WORK/pool/pool_harness.c" || fail "pool: the pool is not made by pool_new"
+grep -q '        pool_free(oc_p0);' "$WORK/pool/pool_harness.c" || fail "pool: the pool is not released by pool_free"
+build_pool() { # build_pool OUT_DIR SOURCE_DIR
+    "$CC" -std=c99 -Wall -Wextra -Werror -I"$1" -I"$2" "${cover[@]}" \
+        "$1/pool_harness.c" "$1/oc_testrt.c" -o "$1/pool_test"
+}
+build_pool "$WORK/pool" "$SAMPLE_BUILD" || fail "pool: build"
+(cd "$WORK/pool" && ./pool_test --suite pool.yaml --record --quiet) || fail "pool: record: exit $?"
+(cd "$WORK/pool" && ./pool_test --suite pool.yaml --result result.json --quiet) || fail "pool: check: exit $?"
+grep -q '"crashed": [1-9]' "$WORK/pool/result.json" && fail "pool: crashed cells"
+grep -q '"exited": [1-9]' "$WORK/pool/result.json" || fail "pool: no exited cells counted"
+grep -q '^      exits:' "$WORK/pool/pool.yaml" || fail "pool: the exit codes were not recorded"
+mkdir -p "$WORK/pool_mutant" "$WORK/pool_mutant_out"
+cp "$SAMPLE_BUILD"/pool.h "$WORK/pool_mutant/"
+sed 's/exit(3)/exit(4)/' "$SAMPLE_BUILD/pool.c" > "$WORK/pool_mutant/pool.c"
+cp "$WORK/pool/pool_harness.c" "$WORK/pool/oc_testrt.c" "$WORK/pool/oc_testrt.h" "$WORK/pool/pool.yaml" "$WORK/pool_mutant_out/"
+build_pool "$WORK/pool_mutant_out" "$WORK/pool_mutant" || fail "pool: build mutant"
+(cd "$WORK/pool_mutant_out" && ./pool_test --suite pool.yaml --result result.json --quiet >/dev/null)
+[ $? -eq 1 ] || fail "pool: the mutant exit(4) was not caught"
+grep -q 'exit(4), expected exit(3)' "$WORK/pool_mutant_out/result.json" || fail "pool: the wrong exit code is not named"
+"$OCULUS" testgen --std c++17 -I "$SAMPLE_BUILD" -o "$WORK/store" "$SAMPLE_BUILD/store.cpp" 2>/dev/null || fail "store: generate: exit $?"
+grep -q 'cannot be built\|no public constructor' "$WORK/store/store.yaml" && fail "store: a function was skipped for want of an object"
+grep -q 'static Store &oc_obj = \*new Store(oc_fix_Arena(), {});' "$WORK/store/store_harness.cpp" || fail "store: no fixture for Store"
+grep -q 'return Registry::instance();' "$WORK/store/store_harness.cpp" || fail "store: the singleton is not reached through instance()"
+"$CC" -std=c99 -Wall -Wextra -Werror -c "$WORK/store/oc_testrt.c" -o "$WORK/store/oc_testrt.o" &&
+"$CXX" -std=c++17 -Wall -Wextra -Werror -I"$WORK/store" -I"$SAMPLE_BUILD" "${cover[@]}" \
+    "$WORK/store/store_harness.cpp" "$WORK/store/oc_testrt.o" -o "$WORK/store/store_test" || fail "store: build"
+(cd "$WORK/store" && ./store_test --suite store.yaml --record --quiet) || fail "store: record: exit $?"
+(cd "$WORK/store" && ./store_test --suite store.yaml --result result.json --quiet) || fail "store: check: exit $?"
+grep -q '"crashed": [1-9]' "$WORK/store/result.json" && fail "store: crashed cells"
+grep -q '"name": "Registry::count"' "$WORK/store/result.json" || fail "store: Registry::count was not tested"
+
 [ "$fails" -eq 0 ] && echo "testgen: all checks passed"
 exit $((fails > 0))

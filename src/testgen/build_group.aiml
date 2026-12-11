@@ -3,8 +3,9 @@
 # common part), src/testgen/function_builder.aiml (functions and parameters)
 # src/testgen/cxx_builder.aiml (C++), src/testgen/std_builder.aiml (standard
 # library holders), src/testgen/link_builder.aiml (constructible classes,
-# link stubs) and src/testgen/fixture_builder.aiml (objects built through
-# constructors with arguments).
+# link stubs), src/testgen/fixture_builder.aiml (objects built through
+# constructors with arguments) and src/testgen/factory_builder.aiml (structs
+# made by their factory).
 
 - import: "src/testgen/model_builder.aiml"
 - import: "src/testgen/function_builder.aiml"
@@ -12,6 +13,7 @@
 - import: "src/testgen/std_builder.aiml"
 - import: "src/testgen/link_builder.aiml"
 - import: "src/testgen/fixture_builder.aiml"
+- import: "src/testgen/factory_builder.aiml"
 
 - classgroup:
     name: TestgenBuild

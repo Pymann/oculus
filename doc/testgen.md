@@ -77,8 +77,8 @@ One self-contained HTML page in the style of the analysis report
 (`src/testgen/test_report.aiml`, reusing the style, script and table helpers of
 `src/report/html_report.aiml`):
 
-- totals (functions, cells, passed, failed, crashed, unchecked, line and branch
-  coverage);
+- totals (functions, cells, passed, failed, crashed, timed out, exited,
+  unchecked, line and branch coverage);
 - a sortable table of the functions: matrix shape, combine, oracle, cell counts,
   line and branch coverage of the function;
 - every failed or crashed cell with its argument and stub values;
@@ -90,7 +90,7 @@ One self-contained HTML page in the style of the analysis report
 The coverage is an LCOV trace file, so gcov based tools work as well. Per
 function coverage counts the lines from the function's first line to the line
 before the next function of the file. Exit code: 0 all cells passed or were
-recorded, 1 failed or crashed cells, 2 error.
+recorded, 1 failed, crashed or timed-out cells, 2 error.
 
 ## 3. Pipeline
 
@@ -203,6 +203,19 @@ first cell the stub returns -1, -1 and then 7 for every later call, in the
 second 5 for every call. The generator writes plain values; sequences are
 written by hand (`tests/testgen/sample_stub/prime_sequence.yaml`).
 
+**Factories.** A pointer parameter to a struct that has a factory defined in the
+unit (`T *t_new(...)`, also `_create`, `_make`, `_alloc`, `_open`, `new_`,
+`create_`, `make_`, `alloc_`, matched by the returned type) is not a zeroed
+struct with field leaves: the null leaf stays, otherwise the harness calls the
+factory and, after the function and its outputs, the paired release function
+(`void t_free(T *)`, also `_drop`, `_destroy`, `_release`, `_delete`, `_close`),
+unless the function under test is that release function. A `void *` handle
+taken first gets the object of the factory of the function's name stem
+(`aiml_hashmap_put(void *h, ...)`: `aiml_hashmap_new`, released by
+`aiml_hashmap_free`; the longest stem wins). Factory arguments are fixed: 8 for
+an integer (a small capacity, not 0), 1.0, `"oc"` for a text, a null pointer,
+the enum value 0. A factory with a struct passed by value is not used.
+
 ### 4.3 C++
 
 A C++ unit (from the frontend's language) gets a C++ harness. What changes:
@@ -256,6 +269,16 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   Each pure virtual method is overridden and forwards to the stub of the
   method (`meter::Sensor::read`), so its return value is an axis like any
   stub's. Pure methods inherited from a base class are not overridden yet.
+- **Fixtures**: a class without a public constructor without arguments, passed
+  by reference or pointer or as the object of a method, comes from a fixture
+  function `oc_fix_<class>()` of the harness (`src/testgen/fixture_builder.aiml`):
+  a public static method without parameters that returns the class by reference
+  or pointer (`Logger::instance()`), else the first public constructor whose
+  arguments can be given: a fixture for a reference to a class (recursively,
+  depth 4, `CompilerContext(LLVMContext &, Module &, IRBuilder<> &)`), its
+  address or a null pointer for a pointer, `{}` for a scalar or a class with a
+  constructor without arguments. The object is made once per cell (the cell's
+  forked process) and never destroyed.
 
 ### 4.4 Combination
 
@@ -386,8 +409,16 @@ Tensors in `expect`:
   function marked `specified` is never overwritten, its tensors are the
   specification written by a person.
 
-A cell is passed, failed (any tensor or property differs), crashed (signal or
-the 5 s alarm in the forked child), or unchecked (no tensor entry).
+A cell is passed, failed (any tensor or property differs), crashed (a signal
+in the forked child), timeout (the 5 s alarm), exited or unchecked (no tensor
+entry). A cell whose function calls `exit()` is no crash: `--record` writes its
+exit code into the sparse tensor `exits` (`- { at: [3], value: 1 }`) and the
+check passes the cell when the code is the same, fails it for another code
+(`exit(4), expected exit(3)`), for an exit where a return was recorded and for
+a return where an exit was. The result counts `exited` and `timed_out` per
+function. A crashing cell writes its coverage counters from the signal handler
+(`__llvm_profile_write_file` or `__gcov_dump`), so the lines it ran before the
+crash count.
 
 ## 6. Oracles
 
@@ -492,6 +523,21 @@ Sample `tests/testgen/sample_stub/pump.c` (two stubs, one called in a loop):
   suite (`pump_read.channel [...]`); one that gives up after two reads fails
   the sequence suite.
 
+Samples `tests/testgen/sample_build/pool.c` and `store.cpp` (a struct with a
+factory, a function that exits, a class without a constructor without
+arguments, a singleton):
+
+- `pool_add` gets its pool from `pool_new(8)` and releases it with
+  `pool_free`; `pool_check` records `exits` for its negative codes, and a
+  mutant that exits with 4 instead of 3 fails (`exit(4), expected exit(3)`).
+- `fits(const Store &, int)` gets `Store` from a fixture built on a fixture of
+  `Arena`; `Registry::count` runs on `Registry::instance()`; 0 crashed.
+
+Run on the AIML compiler and runtime (`masterv2`, 102 units): crash-time
+coverage, fixtures (`CompilerContext`, `Logger`) and factories (`aiml_*_new`)
+raised e.g. `http_map` from 60 to 89 % of the lines and `binary_io_runtime`
+from 53 to 68 %, and removed the crashes of zeroed handles there.
+
 Not supported yet:
 
 - Standard library types other than strings, vectors of integers, smart
@@ -499,9 +545,15 @@ Not supported yet:
   `std::variant`, vectors of floats or structs, maps with several values);
   template instantiations whose arguments the unit never names, unless listed
   in `testgen.instantiate`.
-- C++: pure virtual methods inherited from a base class, classes whose only
-  public constructors take types the generator cannot build, and coverage per
-  function in the report (LLVM names C++ functions by their mangled names).
+- C++: pure virtual methods inherited from a base class, fixtures for classes
+  whose public constructors take types the generator cannot build (rvalue
+  references, classes by value without a constructor without arguments), and
+  coverage per function in the report (LLVM names C++ functions by their mangled
+  names).
+- Factories: fixed arguments only (no axes), no factory of a struct passed by
+  value, none from another unit (its stub would return a null pointer).
+- Side effects: the functions run for real (files, processes, network); run
+  generated suites of real projects in a sandbox.
 - Arrays longer than 8 elements, structs as
   whole instances (every field is its own axis; a struct with many fields
   makes a large pairwise matrix that `max_cases` cuts).
