@@ -1,0 +1,23 @@
+{
+  "$schema": "exodus.project.config-1.0",
+  "abstract": true,
+  "version": "0.0.1",
+  "license": [],
+  "sources": [],
+  "search_paths": ["worker", "out/gen"],
+  "pre_compilation": "worker/llvm_hook.aiml",
+  "post_linkage": "worker/llvm_hook.aiml",
+  "compiler": {
+    "name": "out/gen/llvm/clang++",
+    "lang_standard": "17",
+    "flags": ["@out/gen/llvm_cxx.rsp", "-fno-rtti", "-fPIC"]
+  },
+  "optimization": "2",
+  "debug": false,
+  "warnings": [],
+  "werror": false,
+  "linker": {
+    "name": "out/gen/llvm/clang++",
+    "rpath": false
+  }
+}
