@@ -97,6 +97,11 @@ typedef struct {
 
 void oc_out_text(oc_out *out, int idx, const char *text);
 
+/* The zeroed memory behind a void pointer or the first pointer of a T **. */
+typedef struct {
+    long double cells[64];
+} oc_blob;
+
 typedef void (*oc_adapter)(const oc_arg *arg, oc_out *out);
 
 typedef struct {

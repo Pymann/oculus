@@ -48,7 +48,11 @@
                   - decl: [one, IrNode, { at: [<.info.nodes, cur] }]
                   - if: { condition: { lt: [one.parent_uid, 0] }, then: [{ return: false }] }
                   - decl: [outer, IrNode, { at: [<.info.nodes, one.parent_uid] }]
-                  - if: { condition: { neq: [{ call: [regex.search, "^(ImplicitCastExpr|ParenExpr|CStyleCastExpr)$", outer.kind] }, 0] }, then: [{ return: { call: [<.testing_node, outer] } }] }
+                  # C++: `p == nullptr` on a smart pointer, `!p` through operator bool
+                  - if: { condition: { eq: [{ call: [regex.search, "^CXXOperatorCallExpr$", outer.kind] }, 0] }, then: [{ return: { call: [<.compares, one.parent_uid] } }] }
+                  - decl: [wrapper, bool, { eq: [{ call: [regex.search, "^(ImplicitCastExpr|ParenExpr|CStyleCastExpr|CXXMemberCallExpr|MaterializeTemporaryExpr|CXXBindTemporaryExpr)$", outer.kind] }, 0] }]
+                  - if: { condition: { eq: [{ call: [regex.search, "^MemberExpr$", outer.kind] }, 0] }, then: [{ set: [wrapper, { call: [<.converts_to_bool, outer.ref_uid] }] }] }
+                  - if: { condition: { eq: [wrapper, false] }, then: [{ return: { call: [<.testing_node, outer] } }] }
                   - set: [cur, one.parent_uid]
             - return: false
 
@@ -79,6 +83,7 @@
                   - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
                   # C++: `name == "heat"` on a std::string
                   - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^CXXOperatorCallExpr$", one.kind] }, 0] }, { call: [<.compares, at_idx] }] }, then: [{ call: [<.call_literals, at_idx, par_uid, out] }] }
+                  - if: { condition: { eq: [{ call: [regex.search, "^CXXMemberCallExpr$", one.kind] }, 0] }, then: [{ call: [<.call_literals, at_idx, par_uid, out] }] }
                   - if:
                       condition: { "&&": [{ eq: [{ call: [regex.search, "^CallExpr$", one.kind] }, 0] }, { call: [info_has_decl, <.info, one.ref_uid] }] }
                       then:
@@ -104,7 +109,9 @@
                   - decl: [plain, i32, { call: [<.strip, { at: [kids, kix] }] }]
                   - set: [kix, { "+": [kix, 1] }]
                   - if: { condition: { eq: [{ call: [<.names_decl, plain] }, par_uid] }, then: [{ set: [uses, true] }] }
-                  - decl: [arg, IrNode, { at: [<.info.nodes, plain] }]
+                  # a method called on the parameter: `table.find("speed")`
+                  - if: { condition: { call: [<.member_of, plain, par_uid] }, then: [{ set: [uses, true] }] }
+                  - decl: [arg, IrNode, { at: [<.info.nodes, { call: [<.single_below, plain] }] }]
                   - if:
                       condition: { "&&": [{ eq: [{ call: [regex.search, "^StringLiteral$", arg.kind] }, 0] }, { gt: [arg.spelling.len, 0] }] }
                       then:
@@ -405,4 +412,48 @@
                   - if: { condition: { gt: [kids.len, 0] }, then: [{ set: [callee_uid, { call: [<.names_decl, { at: [kids, 0] }] }] }] }
             - if: { condition: { eq: [{ call: [info_has_decl, <.info, callee_uid] }, false] }, then: [{ return: false }] }
             - decl: [callee, IrDecl, { at: [<.info.decls, callee_uid] }]
-            - return: { eq: [{ call: [regex.search, "^operator(==|!=)$", callee.name] }, 0] }
+            - return: { eq: [{ call: [regex.search, "^operator(==|!=|\\[\\])$", callee.name] }, 0] }
+
+      # A member `operator bool` (a smart pointer or optional tested as a
+      # condition).
+      - def:
+          name: converts_to_bool
+          args: [[decl_uid, i32]]
+          return: bool
+          body:
+            - if: { condition: { eq: [{ call: [info_has_decl, <.info, decl_uid] }, false] }, then: [{ return: false }] }
+            - decl: [member, IrDecl, { at: [<.info.decls, decl_uid] }]
+            - return: { eq: [{ call: [regex.search, "^operator bool$", member.name] }, 0] }
+
+      # The node under a chain of single children (casts, temporaries, the
+      # construction of a std::string from a literal).
+      - def:
+          name: single_below
+          args: [[uid, i32]]
+          return: i32
+          body:
+            - decl: [cur, i32, uid]
+            - decl: [depth, i32, 0]
+            - while:
+                condition: { lt: [depth, 8] }
+                body:
+                  - set: [depth, { "+": [depth, 1] }]
+                  - decl: [kids, list<i32>, { call: [<.children_of, cur] }]
+                  - decl: [here, IrNode, { at: [<.info.nodes, cur] }]
+                  # a std::string made from a literal: the literal, then default arguments
+                  - decl: [constructs, bool, { "&&": [{ gt: [kids.len, 1] }, { eq: [{ call: [regex.search, "^CXXConstructExpr$", here.kind] }, 0] }] }]
+                  - if: { condition: { "&&": [{ neq: [kids.len, 1] }, { eq: [constructs, false] }] }, then: [{ return: cur }] }
+                  - set: [cur, { at: [kids, 0] }]
+            - return: cur
+
+      # A MemberExpr on the parameter `par_uid` (`table.find`).
+      - def:
+          name: member_of
+          args: [[uid, i32], [par_uid, i32]]
+          return: bool
+          body:
+            - decl: [one, IrNode, { at: [<.info.nodes, uid] }]
+            - if: { condition: { neq: [{ call: [regex.search, "^MemberExpr$", one.kind] }, 0] }, then: [{ return: false }] }
+            - decl: [kids, list<i32>, { call: [<.children_of, uid] }]
+            - if: { condition: { neq: [kids.len, 1] }, then: [{ return: false }] }
+            - return: { eq: [{ call: [<.names_decl, { at: [kids, 0] }] }, par_uid] }

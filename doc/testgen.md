@@ -129,11 +129,14 @@ is not supported (section 9).
 | pointer to scalar, not const | `pointer: [object, null]`; the pointee is an output (`out`) |
 | fixed array field of up to 8 scalars | one leaf per element (`window.samples[0]`) |
 | function pointer | `pointer: [object]`; a stub `function.param` whose return value is an axis |
+| union (by value or pointer) | the leaves of its first named member (the one C initialises) |
+| `T **` | `pointer: [object, null]`; the harness passes `{object, NULL, NULL, NULL}` (an out parameter or an argv-like list); the first pointer is an output |
+| `void *` | `pointer: [object, null]`; zeroed memory of the harness (`oc_blob`, 1 KiB) |
 
 Every parameter is a group of scalar **leaves**; each leaf is one axis of the
 matrix. A pointer leaf gets `null` only when the function tests the pointer
 against null; otherwise a valid pointer is taken as a precondition and only
-`object` is tried. Unions, pointers to pointers and arrays longer than 8 are
+`object` is tried. Pointer fields inside structs and arrays longer than 8 are
 not split into leaves (the field stays zero).
 
 - Floating `branches` are written `c-`, `c`, `c+`: the next representable value
@@ -196,7 +199,16 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   the text is an output. A `std::vector` of integers gets a `buffers` axis
   without null; through a reference to non-const its `size()` is an output.
   A returned `std::string` is the text output `returns`, a returned vector
-  `returns.size()`. Text outputs are written quoted and compared exactly (at
+  `returns.size()`.
+- **Holders**: `std::unique_ptr<T>` and `std::shared_ptr<T>` get a pointer leaf
+  (`null` when the function tests it: `!p`, `p == nullptr`) and the leaves of
+  `T` (its fields, or `p.value` for a scalar); a `unique_ptr` by value is moved
+  in. `std::optional<T>` of a scalar gets `x.has_value()` and `x.value()`.
+  `std::map` from integers gets `m.keys` (buffers) and from strings `m.key`
+  (strings, null: an empty map, plus the literals used with `find`, `at`,
+  `count` or `[]`); every key maps to the one value `m.value`. As outputs: a
+  returned smart pointer is `returns` (object or NULL), an optional
+  `returns.has_value()` and `returns.value()`, a map `returns.size()`. Text outputs are written quoted and compared exactly (at
   most 127 bytes).
 - **References**: no null value; `const T &` is passed like `T`; `T &` to a
   scalar or struct is also an output after the call.
@@ -432,8 +444,9 @@ in the header, `std::string` and `std::vector` parameters and returns):
 
 Not supported yet:
 
-- Standard library types other than strings and vectors of integers
-  (`std::map`, `std::optional`, smart pointers, vectors of floats or structs);
+- Standard library types other than strings, vectors of integers, smart
+  pointers, optionals of scalars and maps to scalars (`std::set`,
+  `std::variant`, vectors of floats or structs, maps with several values);
   template instantiations whose arguments the unit never names, unless listed
   in `testgen.instantiate`.
 - C++: pure virtual methods inherited from a base class, classes whose only

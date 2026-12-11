@@ -211,6 +211,7 @@
               return: string
               body:
                 - decl: [std_kind, i32, { call: [cxx_std_kind, type_name] }]
+                - if: { condition: { gte: [std_kind, 4] }, then: [{ return: { call: [<.add_std_holder, func, par, group, type_name] } }] }
                 - set: [group.ctype, type_name]
                 - set: [group.count, 1]
                 - decl: [held, TestOutput]
@@ -221,6 +222,17 @@
                     then:
                       - decl: [text_leaf, TestAxis, { call: [<.text_axis, par] }]
                       - set: [text_leaf.nullable, false]
+                      # a std::string is never null
+                      - decl: [texts, list<string>]
+                      - decl: [given, list<string>, text_leaf.texts]
+                      - decl: [tix, i32, 0]
+                      - while:
+                          condition: { lt: [tix, given.len] }
+                          body:
+                            - decl: [one, string, { at: [given, tix] }]
+                            - if: { condition: { neq: [{ call: [regex.search, "^null$", one] }, 0] }, then: [{ call: [texts.push, one] }] }
+                            - set: [tix, { "+": [tix, 1] }]
+                      - set: [text_leaf.texts, texts]
                       - set: [group.shape, ParamShape.std_text]
                       - set: [held.kind, AxisKind.text]
                       - call: [func.params.push, text_leaf]
@@ -261,6 +273,7 @@
                 - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
                 - decl: [std_kind, i32, { call: [cxx_std_kind, canon.name] }]
                 - if: { condition: { eq: [std_kind, 0] }, then: [{ return: "-" }] }
+                - if: { condition: { gte: [std_kind, 4] }, then: [{ return: { call: [<.holder_returns, func, canon.name] } }] }
                 - set: [func.return_kind, AxisKind.text]
                 - decl: [held, TestOutput]
                 - set: [held.name, "returns"]

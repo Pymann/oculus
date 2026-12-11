@@ -148,7 +148,11 @@
                 - if: { condition: { eq: [par.name.len, 0] }, then: [{ return: "a parameter without a name" }] }
                 - if: { condition: { gte: [{ call: [regex.search, "Reference$", canon.kind] }, 0] }, then: [{ return: { call: [<.add_reference, func, par, group] } }] }
                 # struct by value: one leaf per field
-                - if: { condition: { "&&": [<.model.cplusplus, canon.is_record, { gt: [{ call: [cxx_std_kind, canon.name] }, 0] }] }, then: [{ return: { call: [<.add_std, func, par, group, canon.name] } }] }
+                - if:
+                    condition: { "&&": [<.model.cplusplus, canon.is_record, { gt: [{ call: [cxx_std_kind, canon.name] }, 0] }] }
+                    then:
+                      - set: [group.by_value, true]
+                      - return: { call: [<.add_std, func, par, group, canon.name] }
                 - if:
                     condition: canon.is_record
                     then:
@@ -179,6 +183,8 @@
                 - decl: [read_only, bool, { call: [shape_pointee_const, canon.name] }]
                 - set: [group.writable, { eq: [read_only, false] }]
                 - set: [group.ctype, { call: [shape_pointee_text, <.info, par.type_uid] }]
+                # C++: the harness is outside the unit's namespaces
+                - if: { condition: <.model.cplusplus, then: [{ set: [group.ctype, elem.name] }] }
                 - if:
                     condition: { "&&": [elem.is_integer, elem.plain_char] }
                     then:
@@ -212,6 +218,31 @@
                       - set: [group.fields, paths]
                       - set: [group.count, { "-": [func.params.len, group.first] }]
                       - if: { condition: group.writable, then: [{ call: [<.field_outputs, func, group, guard] }] }
+                      - call: [func.groups.push, group]
+                      - return: ""
+                # T **: an array {object, NULL, NULL, NULL}; its first pointer is an output
+                - if:
+                    condition: elem.is_pointer
+                    then:
+                      - set: [group.shape, ParamShape.pointer_array]
+                      - set: [group.count, 1]
+                      - call: [func.params.push, { call: [<.pointer_leaf, par] }]
+                      - decl: [first_out, TestOutput]
+                      - set: [first_out.name, par.name]
+                      - set: [first_out.kind, AxisKind.pointer]
+                      - set: [first_out.expr, "oc_p${func.groups.len}[0]"]
+                      - set: [first_out.guard, { "-": [func.params.len, 1] }]
+                      - call: [func.outputs.push, first_out]
+                      - call: [func.groups.push, group]
+                      - return: ""
+                # void *: zeroed memory of the harness
+                - if:
+                    condition: { eq: [{ call: [regex.search, "^void$", elem.name] }, 0] }
+                    then:
+                      - set: [group.shape, ParamShape.record_pointer]
+                      - set: [group.ctype, "oc_blob"]
+                      - set: [group.count, 1]
+                      - call: [func.params.push, { call: [<.pointer_leaf, par] }]
                       - call: [func.groups.push, group]
                       - return: ""
                 - decl: [scalar_elem, bool, { "||": [elem.is_integer, elem.is_bool, elem.is_enum, { gt: [{ call: [shape_real_width, <.info, elem_uid] }, 0] }] }]

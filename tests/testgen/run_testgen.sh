@@ -21,6 +21,9 @@
 #      class, exceptions as `throws`): the suite equals expected_meter.yaml, the
 #      C++ harness builds with -Werror, record and check pass without a crash, and
 #      a mutant of the clamp in meter::poll is caught.
+#   8b. tests/testgen/sample_cpp/holders.cpp (smart pointers, std::optional,
+#      std::map, a union, T **, void *): the suite equals expected_holders.yaml,
+#      the harness builds, record and check pass, a mutant is caught.
 #   9. tests/testgen/sample_tpl (templates and std types, with the instantiations
 #      of its oculus.json): the suite equals expected_stats.yaml, the harness
 #      builds with -Werror, record and check pass, and a mutant of stats::label
@@ -144,6 +147,28 @@ build_cpp "$WORK/cpp_mutant_out" "$WORK/cpp_mutant" || fail "meter: build mutant
 [ $? -eq 1 ] || fail "meter: the mutant clamp 101 was not caught"
 "$OCULUS" testgen report -o "$WORK/cpp.html" "$WORK/cpp/result.json" || fail "meter: report: exit $?"
 [ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/cpp.html" "${TESTGEN_REPORT%.html}_meter.html"
+
+# 8b. Holders, unions and pointers to pointers.
+"$OCULUS" testgen --std c++17 -I "$SAMPLE_CPP" -o "$WORK/hold" "$SAMPLE_CPP/holders.cpp" 2>/dev/null || fail "holders: generate: exit $?"
+diff -u "$HERE/expected_holders.yaml" "$WORK/hold/holders.yaml" || fail "holders: suite differs from expected_holders.yaml"
+build_hold() { # build_hold OUT_DIR SOURCE_DIR
+    "$CC" -std=c99 -Wall -Wextra -Werror -c "$1/oc_testrt.c" -o "$1/oc_testrt.o" &&
+    "$CXX" -std=c++17 -Wall -Wextra -Werror -I"$1" -I"$2" "${cover[@]}" \
+        "$1/holders_harness.cpp" "$1/oc_testrt.o" -o "$1/holders_test"
+}
+build_hold "$WORK/hold" "$SAMPLE_CPP" || fail "holders: build"
+(cd "$WORK/hold" && ./holders_test --suite holders.yaml --record --quiet) || fail "holders: record: exit $?"
+(cd "$WORK/hold" && ./holders_test --suite holders.yaml --result result.json --quiet) || fail "holders: check: exit $?"
+grep -q '"crashed": [1-9]' "$WORK/hold/result.json" && fail "holders: crashed cells"
+mkdir -p "$WORK/hold_mutant" "$WORK/hold_mutant_out"
+cp "$SAMPLE_CPP"/*.hpp "$WORK/hold_mutant/"
+sed 's/config->limit + 10/config->limit + 11/' "$SAMPLE_CPP/holders.cpp" > "$WORK/hold_mutant/holders.cpp"
+cp "$WORK/hold/holders_harness.cpp" "$WORK/hold/oc_testrt.c" "$WORK/hold/oc_testrt.h" "$WORK/hold/holders.yaml" "$WORK/hold_mutant_out/"
+build_hold "$WORK/hold_mutant_out" "$WORK/hold_mutant" || fail "holders: build mutant"
+(cd "$WORK/hold_mutant_out" && ./holders_test --suite holders.yaml --quiet >/dev/null)
+[ $? -eq 1 ] || fail "holders: the mutant limit + 11 was not caught"
+"$OCULUS" testgen report -o "$WORK/hold.html" "$WORK/hold/result.json" || fail "holders: report: exit $?"
+[ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/hold.html" "${TESTGEN_REPORT%.html}_holders.html"
 
 # 9. Templates and std types, instantiations from testgen.instantiate.
 SAMPLE_TPL="$HERE/sample_tpl"

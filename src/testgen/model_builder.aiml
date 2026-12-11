@@ -64,7 +64,7 @@
                   - if: { condition: { eq: [one.name, text] }, then: [{ return: idx }] }
                   - set: [idx, { "+": [idx, 1] }]
             # "struct meter::Reading" in a C++ type key is the type "meter::Reading"
-            - if: { condition: { eq: [{ call: [regex.search, "^(struct|class|union|enum) ", text] }, 0] }, then: [{ return: { call: [<.type_named, { call: [regex.replace, "^(struct|class|union|enum) ", text, ""] }] } }] }
+            - if: { condition: { gte: [{ call: [regex.search, "(^|[<, ])(struct|class|union|enum) ", text] }, 0] }, then: [{ return: { call: [<.type_named, { call: [regex.replace, "(^|[<, ])(struct|class|union|enum) ", text, "$1"] }] } }] }
             - return: -1
 
       # The outputs of the return value: `returns` for a scalar or a pointer (null
@@ -145,7 +145,8 @@
       # The leaves of the fields of struct `canon_uid`, named "<prefix>.<field>"
       # (nested structs "<prefix>.<field>.<inner>"), their member paths in
       # `paths`.  Fields of other types (pointers, arrays) stay zero.  False for a
-      # union or a struct without a definition.
+      # struct without a definition.  A union gives the leaves of its first named
+      # member.
       - def:
           name: record_leaves
           args: [[canon_uid, i32], [prefix, string], [fn_name, string], [leaves, list<TestAxis>], [paths, list<string>]]
@@ -175,8 +176,9 @@
             - decl: [record_uid, i32, { call: [shape_record_definition, <.info, canon.decl_uid] }]
             - if: { condition: { lt: [record_uid, 0] }, then: [{ return: false }] }
             - decl: [record, IrDecl, { at: [<.info.decls, record_uid] }]
-            - if: { condition: { eq: [{ call: [regex.search, "^union$", record.tag] }, 0] }, then: [{ return: false }] }
             - if: { condition: { gt: [{ call: [regex.search, "\\.[^.]*\\.[^.]*\\.[^.]*$", path] }, -1] }, then: [{ return: true }] }
+            # a union: only its first named member, the one C initialises
+            - decl: [is_union, bool, { eq: [{ call: [regex.search, "^union$", record.tag] }, 0] }]
             - decl: [fields, list<i32>, { call: [shape_fields, <.info, record_uid] }]
             - decl: [fix, i32, 0]
             - while:
@@ -185,6 +187,7 @@
                   - decl: [field, IrDecl, { at: [<.info.decls, { at: [fields, fix] }] }]
                   - set: [fix, { "+": [fix, 1] }]
                   - call: [<.field_leaf, field, prefix, path]
+                  - if: { condition: { "&&": [is_union, { gt: [field.name.len, 0] }] }, then: [{ set: [fix, fields.len] }] }
             - return: true
 
       - def:

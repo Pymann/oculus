@@ -231,6 +231,18 @@
             - if: { condition: { eq: [group.writable, false] }, then: [{ return: "${group.ctype}(${text})" }] }
             - call: [decls.push, "    ${group.ctype} ${local}(${text});"]
             - return: local
+      - if: { condition: { gte: [group.shape, ParamShape.std_smart] }, then: [{ return: { call: [harness_holder, func, gix, decls, fills] } }] }
+      - if:
+          condition: { eq: [group.shape, ParamShape.pointer_array] }
+          then:
+            - call: [decls.push, "    static oc_blob oc_b${gix};"]
+            - call: [decls.push, "    ${group.ctype} ${local}[4];"]
+            - call: [fills.push, "    memset(&oc_b${gix}, 0, sizeof(oc_b${gix}));"]
+            - call: [fills.push, "    ${local}[0] = (${group.ctype})(void *)&oc_b${gix};"]
+            - call: [fills.push, "    ${local}[1] = 0;"]
+            - call: [fills.push, "    ${local}[2] = 0;"]
+            - call: [fills.push, "    ${local}[3] = 0;"]
+            - return: "arg[${first}].value ? 0 : ${local}"
       - if:
           condition: { eq: [group.shape, ParamShape.std_vector] }
           then:
@@ -299,6 +311,58 @@
             - set: [fix, { "+": [fix, 1] }]
       - if: { condition: { eq: [group.shape, ParamShape.record] }, then: [{ return: local }] }
       - return: "arg[${first}].value ? 0 : &${local}"
+
+# A std::unique_ptr or std::shared_ptr (made when the pointer leaf is
+# `object`, then its pointee's leaves set), a std::optional or a std::map.
+- def:
+    name: harness_holder
+    args: [[func, TestFunction], [gix, i32], [decls, list<string>], [fills, list<string>]]
+    return: string
+    body:
+      - decl: [group, TestParam, { at: [func.groups, gix] }]
+      - decl: [first, i32, group.first]
+      - decl: [local, string, "oc_p${gix}"]
+      - call: [decls.push, "    ${group.ctype} ${local};"]
+      - decl: [second, i32, { "+": [first, 1] }]
+      - if:
+          condition: { eq: [group.shape, ParamShape.std_optional] }
+          then:
+            - decl: [held, TestAxis, { at: [func.params, second] }]
+            - call: [fills.push, "    if (arg[${first}].value) {"]
+            - call: [fills.push, "        ${local} = ${{ call: [harness_leaf_value, held, second, held.ctype] }};"]
+            - call: [fills.push, "    }"]
+            - return: local
+      - if:
+          condition: { eq: [group.shape, ParamShape.std_map] }
+          then:
+            - decl: [keys, TestAxis, { at: [func.params, first] }]
+            - decl: [value, TestAxis, { at: [func.params, second] }]
+            - decl: [value_text, string, { call: [harness_leaf_value, value, second, value.ctype] }]
+            - if:
+                condition: { eq: [keys.kind, AxisKind.text] }
+                then:
+                  - call: [fills.push, "    if (arg[${first}].text != 0) {"]
+                  - call: [fills.push, "        ${local}[${group.inner}(arg[${first}].text)] = ${value_text};"]
+                  - call: [fills.push, "    }"]
+                else:
+                  - call: [fills.push, "    for (oc_i = 0; oc_i < arg[${first}].buffer.count; oc_i++) {"]
+                  - call: [fills.push, "        ${local}[(${group.inner})arg[${first}].buffer.items[oc_i]] = ${value_text};"]
+                  - call: [fills.push, "    }"]
+            - return: local
+      # a smart pointer
+      - call: [fills.push, "    if (!arg[${first}].value) {"]
+      - call: [fills.push, "        ${local}.reset(new ${group.inner}());"]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, group.fields.len] }
+          body:
+            - decl: [at_leaf, i32, { "+": [second, fix] }]
+            - decl: [leaf, TestAxis, { at: [func.params, at_leaf] }]
+            - call: [fills.push, "        (*${local})${{ at: [group.fields, fix] }} = ${{ call: [harness_leaf_value, leaf, at_leaf, leaf.ctype] }};"]
+            - set: [fix, { "+": [fix, 1] }]
+      - call: [fills.push, "    }"]
+      - if: { condition: { "&&": [group.by_value, { gte: [{ call: [regex.search, "unique_ptr<", group.ctype] }, 0] }] }, then: [{ return: "std::move(${local})" }] }
+      - return: local
 
 # Reads output `held` after the call into out->values[oix].
 - def:

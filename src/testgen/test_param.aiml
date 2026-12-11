@@ -26,9 +26,17 @@
 #                   the text is an output after the call
 #   std_vector      a std::vector of integers: one buffer leaf without null;
 #                   through a reference to non-const its size is an output
+#   pointer_array   a pointer to a pointer (T **): a pointer leaf; the harness
+#                   passes an array {object, NULL, NULL, NULL} whose first
+#                   pointer is an output (an out parameter or an argv-like list)
+#   std_smart       std::unique_ptr or std::shared_ptr: a pointer leaf, then the
+#                   leaves of the pointee (fields, or `p.value` for a scalar)
+#   std_optional    std::optional of a scalar: `x.has_value()` and `x.value()`
+#   std_map         std::map from integers (`m.keys`, buffers) or strings
+#                   (`m.key`, strings, null: empty) to one scalar `m.value`
 - enum:
     name: ParamShape
-    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake, std_text, std_vector]
+    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake, std_text, std_vector, pointer_array, std_smart, std_optional, std_map]
 
 # `ctype` is the type of the local the adapter builds (the struct, the pointed-to
 # scalar), `fields` the member path of each field leaf (".mode", ".sub.a").
@@ -45,6 +53,10 @@
       - [fields, list<string>]
       - [writable, bool, false]
       - [stub, i32, -1]
+      # C++: passed by value (a unique_ptr is moved)
+      - [by_value, bool, false]
+      # C++: the type a smart pointer points to, an optional holds, a map's key
+      - [inner, string, ""]
 
 # One output: `name` in the suite (returns, returns.mode, res, out.mode, g_count),
 # its AxisKind and width, and the C expression the adapter reads after the

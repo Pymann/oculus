@@ -6,6 +6,7 @@
 - import: "src/testgen/model_builder.aiml"
 - import: "src/testgen/function_builder.aiml"
 - import: "src/testgen/cxx_builder.aiml"
+- import: "src/testgen/std_builder.aiml"
 
 - classgroup:
     name: TestgenBuild

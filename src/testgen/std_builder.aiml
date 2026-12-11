@@ -1,0 +1,175 @@
+# Standard library holders in the test model builder (doc/testgen.md section
+# 4.3): std::unique_ptr and std::shared_ptr, std::optional and std::map, as
+# parameters and as return values.  Methods of the builder instance of
+# TestgenBuild (src/testgen/build_group.aiml).
+
+- import: "src/ir/ir.aiml"
+- import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/axis_values.aiml"
+- import: "src/testgen/type_shapes.aiml"
+- import: "src/testgen/cxx_names.aiml"
+
+- groupmethods:
+    group: TestgenBuild
+    instances:
+      - instance: builder
+        methods:
+          # A smart pointer (a pointer leaf, then the pointee's leaves), an
+          # optional (`has_value()` and `value()`) or a map (keys and one value).
+          - def:
+              name: add_std_holder
+              args: [[func, ref<TestFunction>], [par, IrDecl], [group, TestParam], [type_name, string]]
+              return: string
+              body:
+                - decl: [std_kind, i32, { call: [cxx_std_kind, type_name] }]
+                - decl: [targs, list<string>, { call: [cxx_template_list, type_name] }]
+                - if: { condition: { eq: [targs.len, 0] }, then: [{ return: "type ${type_name} is not supported yet" }] }
+                - decl: [first_uid, i32, { call: [<.type_named, { at: [targs, 0] }] }]
+                - if: { condition: { lt: [first_uid, 0] }, then: [{ return: "type ${type_name} is not supported yet" }] }
+                - decl: [first_type, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, first_uid] }] }]
+                - set: [group.ctype, type_name]
+                - set: [group.inner, first_type.name]
+                - if: { condition: { eq: [std_kind, 6] }, then: [{ return: { call: [<.add_optional, func, par, group, first_uid] } }] }
+                - if: { condition: { eq: [std_kind, 7] }, then: [{ return: { call: [<.add_map, func, par, group, targs] } }] }
+                # a smart pointer
+                - set: [group.shape, ParamShape.std_smart]
+                - call: [func.params.push, { call: [<.pointer_leaf, par] }]
+                - decl: [paths, list<string>]
+                - if:
+                    condition: first_type.is_record
+                    then:
+                      - decl: [class_uid, i32, { call: [shape_record_definition, <.info, first_type.decl_uid] }]
+                      - decl: [pures, list<i32>, { call: [cxx_pure_methods, <.info, class_uid] }]
+                      - if: { condition: { gt: [pures.len, 0] }, then: [{ return: "type ${type_name} is not supported yet (an abstract class)" }] }
+                      - decl: [fine, bool, { call: [<.record_leaves, first_type.uid, par.name, func.name, func.params, paths] }]
+                      - if: { condition: { eq: [fine, false] }, then: [{ return: "type ${type_name} is not supported yet (no definition)" }] }
+                    else:
+                      - decl: [pointee, TestAxis, { call: [<.value_axis, first_uid, par.uid, "${par.name}.value", "${func.name}.${par.name}"] }]
+                      - if: { condition: { eq: [{ call: [axis_scalar, pointee.kind] }, false] }, then: [{ return: "type ${type_name} is not supported yet" }] }
+                      - call: [func.params.push, pointee]
+                      - call: [paths.push, ""]
+                - set: [group.fields, paths]
+                - set: [group.count, { "-": [func.params.len, group.first] }]
+                - call: [func.groups.push, group]
+                - return: ""
+
+          - def:
+              name: add_optional
+              args: [[func, ref<TestFunction>], [par, IrDecl], [group, TestParam], [value_uid, i32]]
+              return: string
+              body:
+                - decl: [held, TestAxis, { call: [<.value_axis, value_uid, par.uid, "${par.name}.value()", "${func.name}.${par.name}"] }]
+                - if: { condition: { eq: [{ call: [axis_scalar, held.kind] }, false] }, then: [{ return: "type ${group.ctype} is not supported yet (only optionals of scalars)" }] }
+                - decl: [present, TestAxis]
+                - set: [present.name, "${par.name}.has_value()"]
+                - set: [present.kind, AxisKind.boolean]
+                - set: [present.ctype, "bool"]
+                - set: [present.width, 1]
+                - set: [present.bounds, ["0", "1"]]
+                - call: [func.params.push, present]
+                - call: [func.params.push, held]
+                - set: [group.shape, ParamShape.std_optional]
+                - set: [group.count, 2]
+                - call: [func.groups.push, group]
+                - return: ""
+
+          # A map: integer keys as a buffers leaf `m.keys`, a string key as a
+          # strings leaf `m.key` (null: an empty map); every key maps to `m.value`.
+          - def:
+              name: add_map
+              args: [[func, ref<TestFunction>], [par, IrDecl], [group, TestParam], [targs, list<string>]]
+              return: string
+              body:
+                - if: { condition: { lt: [targs.len, 2] }, then: [{ return: "type ${group.ctype} is not supported yet" }] }
+                - decl: [key_uid, i32, { call: [<.type_named, { at: [targs, 0] }] }]
+                - decl: [value_uid, i32, { call: [<.type_named, { at: [targs, 1] }] }]
+                - if: { condition: { "||": [{ lt: [key_uid, 0] }, { lt: [value_uid, 0] }] }, then: [{ return: "type ${group.ctype} is not supported yet" }] }
+                - decl: [key_type, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, key_uid] }] }]
+                - decl: [value, TestAxis, { call: [<.value_axis, value_uid, par.uid, "${par.name}.value", "${func.name}.${par.name}"] }]
+                - if: { condition: { eq: [{ call: [axis_scalar, value.kind] }, false] }, then: [{ return: "type ${group.ctype} is not supported yet (only maps to scalars)" }] }
+                - if:
+                    condition: { eq: [{ call: [cxx_std_kind, key_type.name] }, 1] }
+                    then:
+                      - decl: [key_leaf, TestAxis, { call: [<.text_axis, par] }]
+                      - set: [key_leaf.name, "${par.name}.key"]
+                      - decl: [texts, list<string>, ["null"]]
+                      - decl: [given, list<string>, key_leaf.texts]
+                      - decl: [tix, i32, 0]
+                      - while:
+                          condition: { lt: [tix, given.len] }
+                          body:
+                            - decl: [one, string, { at: [given, tix] }]
+                            - if: { condition: { neq: [{ call: [regex.search, "^null$", one] }, 0] }, then: [{ call: [texts.push, one] }] }
+                            - set: [tix, { "+": [tix, 1] }]
+                      - set: [key_leaf.texts, texts]
+                      - call: [func.params.push, key_leaf]
+                    else:
+                      - if: { condition: { "||": [{ eq: [key_type.is_integer, false] }, key_type.is_bool] }, then: [{ return: "type ${group.ctype} is not supported yet (keys: integers or strings)" }] }
+                      - decl: [keys, TestAxis]
+                      - set: [keys.name, "${par.name}.keys"]
+                      - set: [keys.kind, AxisKind.buffer]
+                      - set: [keys.width, key_type.int_width]
+                      - set: [keys.element_type, key_type.name]
+                      - set: [keys.nullable, false]
+                      - decl: [limits, list<string>, { call: [axis_limits, key_type.int_signed, key_type.int_width] }]
+                      - set: [keys.element_max, { at: [limits, { "-": [limits.len, 1] }] }]
+                      - call: [func.params.push, keys]
+                - call: [func.params.push, value]
+                - set: [group.inner, key_type.name]
+                - set: [group.shape, ParamShape.std_map]
+                - set: [group.count, 2]
+                - if:
+                    condition: group.writable
+                    then:
+                      - decl: [size_out, TestOutput]
+                      - set: [size_out.name, "${par.name}.size()"]
+                      - set: [size_out.kind, AxisKind.unsigned_int]
+                      - set: [size_out.width, 64]
+                      - set: [size_out.expr, "oc_p${func.groups.len}.size()"]
+                      - call: [func.outputs.push, size_out]
+                - call: [func.groups.push, group]
+                - return: ""
+
+          # A returned smart pointer: `returns` (object or NULL); an optional:
+          # `returns.has_value()` and `returns.value()`; a map: `returns.size()`.
+          - def:
+              name: holder_returns
+              args: [[func, ref<TestFunction>], [type_name, string]]
+              return: string
+              body:
+                - decl: [std_kind, i32, { call: [cxx_std_kind, type_name] }]
+                - set: [func.return_kind, AxisKind.unsupported]
+                - decl: [held, TestOutput]
+                - set: [held.name, "returns"]
+                - set: [held.kind, AxisKind.pointer]
+                - set: [held.expr, "oc_ret.get()"]
+                - if:
+                    condition: { eq: [std_kind, 7] }
+                    then:
+                      - set: [held.name, "returns.size()"]
+                      - set: [held.kind, AxisKind.unsigned_int]
+                      - set: [held.width, 64]
+                      - set: [held.expr, "oc_ret.size()"]
+                - if:
+                    condition: { eq: [std_kind, 6] }
+                    then:
+                      - decl: [targs, list<string>, { call: [cxx_template_list, type_name] }]
+                      - decl: [value_uid, i32, -1]
+                      - if: { condition: { gt: [targs.len, 0] }, then: [{ set: [value_uid, { call: [<.type_named, { at: [targs, 0] }] }] }] }
+                      - decl: [value, TestAxis, { call: [<.axis_for_type, value_uid, "returns.value()"] }]
+                      - if: { condition: { eq: [{ call: [axis_scalar, value.kind] }, false] }, then: [{ return: "return type ${func.return_type} is not supported yet" }] }
+                      - set: [held.name, "returns.has_value()"]
+                      - set: [held.kind, AxisKind.boolean]
+                      - set: [held.width, 1]
+                      - set: [held.expr, "oc_ret.has_value()"]
+                      - call: [func.outputs.push, held]
+                      - decl: [inside, TestOutput]
+                      - set: [inside.name, "returns.value()"]
+                      - set: [inside.kind, value.kind]
+                      - set: [inside.width, value.width]
+                      - set: [inside.enum_table, value.enum_table]
+                      - set: [inside.expr, "(oc_ret.has_value() ? *oc_ret : ${value.ctype}{})"]
+                      - call: [func.outputs.push, inside]
+                      - return: ""
+                - call: [func.outputs.push, held]
+                - return: ""
