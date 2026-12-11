@@ -86,6 +86,8 @@
       - [return_type, string, ""]
       - [return_kind, i32, 0]
       - [return_width, i32, 32]
+      # an enum return: the harness's table of its enumerators
+      - [return_table, string, ""]
       - [signature, string, ""]
       # C++ member functions: " const" after the parameter list
       - [qualifier, string, ""]

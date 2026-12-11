@@ -219,7 +219,7 @@
                             - set: [tid, { "+": [tid, 2] }]
                       - call: [out.push, "};"]
                 - decl: [arg_count, i32, { "/": [records.len, 2] }]
-                - call: [out.push, "static oc_stub ${record} = { \"${stub.name}\", ${kind}, ${stub.return_width}, 0, ${arg_count}, ${arg_table}, 0, 0 };"]
+                - call: [out.push, "static oc_stub ${record} = { \"${stub.name}\", ${kind}, ${stub.return_width}, ${{ call: [harness_table, stub.return_table] }}, ${arg_count}, ${arg_table}, 0, 0 };"]
                 - decl: [head, string, "${stub.return_type} ${stub.c_name}(${stub.signature})${stub.qualifier}"]
                 - if: { condition: { lt: [stub.decl_uid, 0] }, then: [{ set: [head, "static ${head}"] }] }
                 - call: [out.push, head]
@@ -635,4 +635,7 @@
       - call: [out.push, "    { 0, 0, 0, 0, 0, 0 }"]
       - call: [out.push, "};"]
       - decl: [text, string, { call: [out.join, "\n"] }]
+      # Clang spells a type of an unnamed namespace "(anonymous namespace)::T";
+      # the harness includes the unit, so plain "T" names it
+      - set: [text, { call: [regex.replace, "\\(anonymous namespace\\)::", text, ""] }]
       - return: "${text}\n"

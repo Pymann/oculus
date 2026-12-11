@@ -17,14 +17,14 @@
     return: string
     body:
       - if: { condition: { eq: [{ call: [info_has_decl, info, decl_uid] }, false] }, then: [{ return: "" }] }
-      - decl: [rec, IrDecl, { at: [info.decls, decl_uid] }]
+      - decl: [rec, ref<IrDecl>, { at: [info.decls, decl_uid] }]
       - decl: [out, string, "${rec.name}${rec.template_args}"]
       - decl: [outer, i32, rec.parent_uid]
       - decl: [depth, i32, 0]
       - while:
           condition: { "&&": [{ call: [info_has_decl, info, outer] }, { lt: [depth, 32] }] }
           body:
-            - decl: [scope, IrDecl, { at: [info.decls, outer] }]
+            - decl: [scope, ref<IrDecl>, { at: [info.decls, outer] }]
             - set: [depth, { "+": [depth, 1] }]
             - if:
                 condition: { "&&": [{ eq: [{ call: [regex.search, "^(Namespace|CXXRecord|Record|ClassTemplateSpecialization)$", scope.kind] }, 0] }, { gt: [scope.name.len, 0] }] }
@@ -52,7 +52,9 @@
     args: [[key, string]]
     return: string
     body:
-      - decl: [out, string, { call: [regex.replace, "[^A-Za-z0-9_]+", key, "_"] }]
+      # "f<void *>" and "f<void **>" differ: each * is a "p"
+      - decl: [starred, string, { call: [regex.replace, "\\*", key, "p"] }]
+      - decl: [out, string, { call: [regex.replace, "[^A-Za-z0-9_]+", starred, "_"] }]
       - return: { call: [regex.replace, "_+$", out, ""] }
 
 # True when another function or method of the unit has the same qualified

@@ -237,6 +237,13 @@
           return: void
           body:
             - if: { condition: { eq: [field.name.len, 0] }, then: [{ return: null }] }
+            # C++: only public members can be set; const and reference members not
+            - if: { condition: { "&&": [<.model.cplusplus, { eq: [{ call: [regex.search, "^(private|protected)$", field.access] }, 0] }] }, then: [{ return: null }] }
+            - if:
+                condition: { call: [info_has_type, <.info, field.type_uid] }
+                then:
+                  - decl: [field_written, ref<IrType>, { at: [<.info.types, field.type_uid] }]
+                  - if: { condition: { gte: [{ call: [regex.search, "&$|^const |\\* const$", field_written.name] }, 0] }, then: [{ return: null }] }
             - decl: [field_canon, i32, { call: [shape_canonical, <.info, field.type_uid] }]
             - if: { condition: { lt: [field_canon, 0] }, then: [{ return: null }] }
             - decl: [ftype, IrType, { at: [<.info.types, field_canon] }]
@@ -627,7 +634,7 @@
                   - if: { condition: { gt: [kids.len, 0] }, then: [{ set: [callee_uid, { call: [<.fscope.names_decl, { at: [kids, 0] }] }] }] }
             - if: { condition: { eq: [{ call: [info_has_decl, <.info, callee_uid] }, false] }, then: [{ return: null }] }
             - decl: [callee, IrDecl, { at: [<.info.decls, callee_uid] }]
-            - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^(Function|CXXMethod)$", callee.kind] }, 0] }, callee.origin.in_system_header] }, then: [{ return: null }] }
+            - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^(Function|CXXMethod)$", callee.kind] }, 0] }, callee.origin.in_system_header, { eq: [{ call: [regex.search, "^__builtin", callee.name] }, 0] }] }, then: [{ return: null }] }
             - if: { condition: { call: [<.defined_here, callee] }, then: [{ return: null }] }
             - decl: [stub_idx, i32, { call: [<.ensure_stub, callee] }]
             - decl: [stub, TestStub, { at: [<.model.stubs, stub_idx] }]
@@ -761,7 +768,7 @@
             - if: { condition: { neq: [{ call: [regex.search, "^(Function|CXXMethod|CXXConstructor|CXXDestructor)$", rec.kind] }, 0] }, then: [{ return: false }] }
             - if: { condition: { "||": [rec.is_definition, rec.origin.in_system_header, rec.is_deleted, rec.is_defaulted, rec.is_main, rec.in_instantiation] }, then: [{ return: false }] }
             - if: { condition: { "||": [{ gt: [rec.template_state.len, 0] }, { eq: [{ call: [regex.search, "^pure$", rec.virtuality] }, 0] }, { gte: [{ call: [regex.search, "type-parameter-|<dependent|\\bauto\\b", rec.type_key] }, 0] }] }, then: [{ return: false }] }
-            - if: { condition: { eq: [{ call: [regex.search, "^operator [A-Za-z_]", rec.name] }, 0] }, then: [{ return: false }] }
+            - if: { condition: { eq: [{ call: [regex.search, "^operator [A-Za-z_]|^__builtin", rec.name] }, 0] }, then: [{ return: false }] }
             # the project's own declarations only: a library's functions come
             # from the library
             - if: { condition: { "&&": [{ eq: [{ call: [<.in_main_file, rec.pos.expansion.file_uid] }, false] }, { eq: [{ call: [<.in_project, rec.pos.expansion.file_uid] }, false] }] }, then: [{ return: false }] }
@@ -777,6 +784,34 @@
                   # const or reference member needs
                   - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^CXXConstructor$", rec.kind] }, 0] }, { call: [<.needs_initializers, rec.parent_uid] }] }, then: [{ return: false }] }
             - return: true
+
+      # C++: the harness can make an object of the class with `T local{}`: a
+      # public constructor without arguments, or none declared and no const or
+      # reference member; not abstract.
+      - def:
+          name: default_buildable
+          args: [[class_uid, i32]]
+          return: bool
+          body:
+            - if: { condition: { "||": [{ eq: [<.model.cplusplus, false] }, { lt: [class_uid, 0] }] }, then: [{ return: true }] }
+            - decl: [pures, list<i32>, { call: [cxx_pure_methods, <.info, class_uid] }]
+            - if: { condition: { gt: [pures.len, 0] }, then: [{ return: false }] }
+            - decl: [declared, bool, false]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.info.decls.len] }
+                body:
+                  - decl: [ctor, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - if:
+                      # copy and move constructors (also the implicit ones the
+                      # frontend may record) do not count
+                      condition: { "&&": [{ eq: [ctor.parent_uid, class_uid] }, { eq: [{ call: [regex.search, "^CXXConstructor$", ctor.kind] }, 0] }, { eq: [ctor.copy_or_move, false] }] }
+                      then:
+                        - set: [declared, true]
+                        - if: { condition: { "&&": [{ eq: [ctor.min_args, 0] }, { eq: [ctor.is_deleted, false] }, { eq: [{ call: [regex.search, "^(public)?$", ctor.access] }, 0] }] }, then: [{ return: true }] }
+            - if: { condition: declared, then: [{ return: false }] }
+            - return: { eq: [{ call: [<.needs_initializers, class_uid] }, false] }
 
       - def:
           name: needs_initializers
@@ -830,6 +865,7 @@
             - decl: [ret, TestAxis, { call: [<.axis_for_type, ret_uid, "return"] }]
             - set: [stub.return_kind, ret.kind]
             - set: [stub.return_width, ret.width]
+            - set: [stub.return_table, ret.enum_table]
 
       # How a stub records an argument of the written type `text`: a scalar (a
       # reference to one too) as its value, a pointer as null or not, anything

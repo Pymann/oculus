@@ -2286,10 +2286,16 @@ int main(int argc, char **argv)
     if (max_node != NULL) {
         max_cases = (int)oc_scalar(max_node, NULL, "max_cases");
     }
-    if (functions == NULL || functions->type != Y_MAP) {
+    if (functions == NULL) {
         oc_die("%s: no functions", suite);
     }
-    runs = (oc_run *)oc_alloc(sizeof(oc_run) * (size_t)functions->count);
+    if (functions->type != Y_MAP) {
+        /* `functions:` without entries: a unit without a function to test */
+        static oc_node none;
+        none.type = Y_MAP;
+        functions = &none;
+    }
+    runs = (oc_run *)oc_alloc(sizeof(oc_run) * (size_t)(functions->count + 1));
     oc_put(&json, "{\n  \"suite\": ");
     oc_json_string(&json, suite);
     oc_put(&json, ",\n  \"source\": ");

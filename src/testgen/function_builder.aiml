@@ -101,6 +101,12 @@
                     condition: is_method
                     then:
                       - set: [func.receiver, { call: [cxx_qualified, <.info, rec.parent_uid] }]
+                      # a lambda's call operator: its class has no name to make one with
+                      - if:
+                          condition: { "||": [{ eq: [func.receiver.len, 0] }, { gte: [{ call: [regex.search, "::$", func.receiver] }, 0] }] }
+                          then:
+                            - set: [func.skipped, "a method of a class without a name (a lambda)"]
+                            - return: func
                       - set: [func.callee, "oc_obj.${rec.name}"]
                       - decl: [no_object, string, { call: [<.add_object, func, rec.parent_uid] }]
                       - if:
@@ -160,6 +166,7 @@
                       - set: [group.shape, ParamShape.record]
                       - set: [group.ctype, { call: [shape_plain, written.name] }]
                       - if: { condition: <.model.cplusplus, then: [{ set: [group.ctype, canon.name] }] }
+                      - if: { condition: { eq: [{ call: [<.default_buildable, { call: [shape_record_definition, <.info, canon.decl_uid] }] }, false] }, then: [{ return: "type ${canon.name} cannot be built (no public constructor without arguments, or abstract)" }] }
                       - decl: [paths, list<string>]
                       - decl: [fine, bool, { call: [<.record_leaves, canon_uid, par.name, func.name, func.params, paths] }]
                       - if: { condition: { eq: [fine, false] }, then: [{ return: "type ${written.name} is not supported yet (a union, or no definition)" }] }
@@ -212,6 +219,7 @@
                       - decl: [class_uid, i32, { call: [shape_record_definition, <.info, elem.decl_uid] }]
                       - decl: [pures, list<i32>, { call: [cxx_pure_methods, <.info, class_uid] }]
                       - if: { condition: { gt: [pures.len, 0] }, then: [{ return: { call: [<.add_fake, func, par, group, class_uid] } }] }
+                      - if: { condition: { eq: [{ call: [<.default_buildable, class_uid] }, false] }, then: [{ return: "type ${elem.name} cannot be built (no public constructor without arguments)" }] }
                       - decl: [guard, i32, { "-": [func.params.len, 1] }]
                       - decl: [paths, list<string>]
                       - decl: [fine, bool, { call: [<.record_leaves, elem_uid, par.name, func.name, func.params, paths] }]

@@ -120,6 +120,7 @@
                       - decl: [class_uid, i32, { call: [shape_record_definition, <.info, target.decl_uid] }]
                       - decl: [pures, list<i32>, { call: [cxx_pure_methods, <.info, class_uid] }]
                       - if: { condition: { gt: [pures.len, 0] }, then: [{ return: { call: [<.add_fake, func, par, group, class_uid] } }] }
+                      - if: { condition: { eq: [{ call: [<.default_buildable, class_uid] }, false] }, then: [{ return: "type ${target.name} cannot be built (no public constructor without arguments)" }] }
                       - set: [group.shape, ParamShape.record]
                       - decl: [paths, list<string>]
                       - decl: [fine, bool, { call: [<.record_leaves, target.uid, par.name, func.name, func.params, paths] }]
