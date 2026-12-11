@@ -9,8 +9,9 @@
       - [max_cases, i32, 64]
 
 # What an axis (or a return value) is: a signed or unsigned integer, a bool, an
-# enum, a buffer of integers, the length of a buffer, or nothing (void).
+# enum, a buffer of integers, the length of a buffer, nothing (void), floating
+# point, a char string, or the choice between an object and a null pointer.
 # `unsupported`: a type the harness cannot pass yet.
 - enum:
     name: AxisKind
-    values: [unsupported, signed_int, unsigned_int, boolean, enumeration, buffer, length, nothing]
+    values: [unsupported, signed_int, unsigned_int, boolean, enumeration, buffer, length, nothing, floating, text, pointer]

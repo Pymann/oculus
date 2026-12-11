@@ -16492,6 +16492,13 @@ public:
             if (lookup->getName().isIdentifier()) rec.detail = lookup->getName().getAsString();
         } else if (const auto *literal = dyn_cast<IntegerLiteral>(stmt)) {
             rec.detail = llvm::toString(literal->getValue(), 10, false);
+        } else if (const auto *real = dyn_cast<FloatingLiteral>(stmt)) {
+            // the value, read back exactly (testgen: branch values of floating point)
+            char text[64];
+            snprintf(text, sizeof(text), "%.17g", real->getValueAsApproximateDouble());
+            rec.detail = text;
+        } else if (const auto *character = dyn_cast<CharacterLiteral>(stmt)) {
+            rec.detail = std::to_string(character->getValue());
         } else if (const auto *text = dyn_cast<StringLiteral>(stmt)) {
             rec.detail = built_name_pattern(text);
         } else if (const auto *fresh = dyn_cast<CXXNewExpr>(stmt)) {

@@ -1,0 +1,356 @@
+# The nodes of the function the test model builder works on, and what they
+# say about its parameters and variables: the constants they are compared with,
+# whether a pointer is tested against null, the string literals a parameter is
+# compared with (doc/testgen.md, "What the generator derives").
+
+- import: "src/ir/ir.aiml"
+- import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/axis_values.aiml"
+
+- class:
+    name: FunctionScope
+    members:
+      - [info, RuleInformation, null, { access: public }]
+      # the indices of the nodes of the function
+      - [scope, list<i32>, null, { access: public }]
+    methods:
+      # Declaration `target` is tested as a pointer somewhere in the function: a
+      # use of it directly under ==, !=, !, &&, ||, or as the condition of an if,
+      # a loop or ?:.
+      - def:
+          name: null_checked
+          args: [[target, i32]]
+          return: bool
+          body:
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.scope.len] }
+                body:
+                  - decl: [at_idx, i32, { at: [<.scope, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^DeclRefExpr$", one.kind] }, 0] }, { eq: [one.ref_uid, target] }] }
+                      then:
+                        - if: { condition: { call: [<.tests_value, at_idx] }, then: [{ return: true }] }
+            - return: false
+
+      - def:
+          name: tests_value
+          args: [[node_idx, i32]]
+          return: bool
+          body:
+            - decl: [cur, i32, node_idx]
+            - while:
+                condition: { gte: [cur, 0] }
+                body:
+                  - decl: [one, IrNode, { at: [<.info.nodes, cur] }]
+                  - if: { condition: { lt: [one.parent_uid, 0] }, then: [{ return: false }] }
+                  - decl: [outer, IrNode, { at: [<.info.nodes, one.parent_uid] }]
+                  - if: { condition: { neq: [{ call: [regex.search, "^(ImplicitCastExpr|ParenExpr|CStyleCastExpr)$", outer.kind] }, 0] }, then: [{ return: { call: [<.testing_node, outer] } }] }
+                  - set: [cur, one.parent_uid]
+            - return: false
+
+      - def:
+          name: testing_node
+          args: [[outer, IrNode]]
+          return: bool
+          body:
+            - if: { condition: { eq: [{ call: [regex.search, "^(IfStmt|WhileStmt|DoStmt|ForStmt|ConditionalOperator)$", outer.kind] }, 0] }, then: [{ return: true }] }
+            - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^BinaryOperator$", outer.kind] }, 0] }, { eq: [{ call: [regex.search, "^(==|!=|&&|\\|\\|)$", outer.detail] }, 0] }] }, then: [{ return: true }] }
+            - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^UnaryOperator$", outer.kind] }, 0] }, { eq: [{ call: [regex.search, "^!$", outer.detail] }, 0] }] }, then: [{ return: true }] }
+            - return: false
+
+      # The string literals the parameter is compared with through strcmp,
+      # strncmp, strcasecmp or strncasecmp, as written in the source.
+      - def:
+          name: text_literals
+          args: [[par_uid, i32]]
+          return: list<string>
+          body:
+            - decl: [out, list<string>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.scope.len] }
+                body:
+                  - decl: [at_idx, i32, { at: [<.scope, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^CallExpr$", one.kind] }, 0] }, { call: [info_has_decl, <.info, one.ref_uid] }] }
+                      then:
+                        - decl: [callee, IrDecl, { at: [<.info.decls, one.ref_uid] }]
+                        - if:
+                            condition: { eq: [{ call: [regex.search, "^str(n)?(case)?cmp$", callee.name] }, 0] }
+                            then:
+                              - call: [<.call_literals, at_idx, par_uid, out]
+            - return: out
+
+      - def:
+          name: call_literals
+          args: [[call_uid, i32], [par_uid, i32], [out, list<string>]]
+          return: void
+          body:
+            - decl: [kids, list<i32>, { call: [<.children_of, call_uid] }]
+            - decl: [uses, bool, false]
+            - decl: [found, list<string>]
+            - decl: [kix, i32, 0]
+            - while:
+                condition: { lt: [kix, kids.len] }
+                body:
+                  - decl: [plain, i32, { call: [<.strip, { at: [kids, kix] }] }]
+                  - set: [kix, { "+": [kix, 1] }]
+                  - if: { condition: { eq: [{ call: [<.names_decl, plain] }, par_uid] }, then: [{ set: [uses, true] }] }
+                  - decl: [arg, IrNode, { at: [<.info.nodes, plain] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^StringLiteral$", arg.kind] }, 0] }, { gt: [arg.spelling.len, 0] }] }
+                      then:
+                        - call: [found.push, arg.spelling]
+            - if: { condition: uses, then: [{ call: [out.extend, found] }] }
+
+      - def:
+          name: collect_scope
+          args: [[fn_uid, i32]]
+          return: void
+          body:
+            - decl: [found, list<i32>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.info.nodes.len] }
+                body:
+                  - decl: [one, IrNode, { at: [<.info.nodes, idx] }]
+                  - if: { condition: { eq: [one.function_uid, fn_uid] }, then: [{ call: [found.push, idx] }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - set: [<.scope, found]
+
+      # The children of node `uid`, in source order.
+      - def:
+          name: children_of
+          args: [[uid, i32]]
+          return: list<i32>
+          body:
+            - decl: [out, list<i32>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.scope.len] }
+                body:
+                  - decl: [at_idx, i32, { at: [<.scope, idx] }]
+                  - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
+                  - if: { condition: { eq: [one.parent_uid, uid] }, then: [{ call: [out.push, at_idx] }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - return: out
+
+      # The node under parentheses and casts.
+      - def:
+          name: strip
+          args: [[uid, i32]]
+          return: i32
+          body:
+            - decl: [cur, i32, uid]
+            - while:
+                condition: { gte: [cur, 0] }
+                body:
+                  - decl: [one, IrNode, { at: [<.info.nodes, cur] }]
+                  - decl: [wrapper, bool, { eq: [{ call: [regex.search, "^(ParenExpr|ImplicitCastExpr|CStyleCastExpr|ConstantExpr)$", one.kind] }, 0] }]
+                  - if: { condition: { eq: [wrapper, false] }, then: [{ return: cur }] }
+                  - decl: [kids, list<i32>, { call: [<.children_of, cur] }]
+                  - if: { condition: { neq: [kids.len, 1] }, then: [{ return: cur }] }
+                  - set: [cur, { at: [kids, 0] }]
+            - return: cur
+
+      # The declaration a DeclRefExpr names (under parentheses and casts), else -1.
+      - def:
+          name: names_decl
+          args: [[uid, i32]]
+          return: i32
+          body:
+            - decl: [plain, i32, { call: [<.strip, uid] }]
+            - decl: [one, IrNode, { at: [<.info.nodes, plain] }]
+            - if: { condition: { eq: [{ call: [regex.search, "^(DeclRefExpr|MemberExpr)$", one.kind] }, 0] }, then: [{ return: one.ref_uid }] }
+            - return: -1
+
+      # The integer constant of an expression: literals, negation, parentheses,
+      # casts and enumerators.
+      - def:
+          name: constant_of
+          args: [[uid, i32]]
+          return: TestConstant
+          body:
+            - decl: [out, TestConstant]
+            - decl: [plain, i32, { call: [<.strip, uid] }]
+            - decl: [one, IrNode, { at: [<.info.nodes, plain] }]
+            - if:
+                condition: { "&&": [{ eq: [{ call: [regex.search, "^(IntegerLiteral|CharacterLiteral)$", one.kind] }, 0] }, { gt: [one.detail.len, 0] }] }
+                then:
+                  - set: [out.known, true]
+                  - set: [out.value, { cast: [{ call: [one.detail.parse_f64] }, i64] }]
+                  - set: [out.text, one.detail]
+                  - return: out
+            - if:
+                condition: { "&&": [{ eq: [{ call: [regex.search, "^FloatingLiteral$", one.kind] }, 0] }, { gt: [one.detail.len, 0] }] }
+                then:
+                  - set: [out.known, true]
+                  - set: [out.real, true]
+                  - set: [out.value, { cast: [{ call: [one.detail.parse_f64] }, i64] }]
+                  - set: [out.text, one.detail]
+                  - return: out
+            - if:
+                condition: { "&&": [{ eq: [{ call: [regex.search, "^DeclRefExpr$", one.kind] }, 0] }, { call: [info_has_decl, <.info, one.ref_uid] }] }
+                then:
+                  - decl: [named, IrDecl, { at: [<.info.decls, one.ref_uid] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^EnumConstant$", named.kind] }, 0] }, { gt: [named.enum_value.len, 0] }] }
+                      then:
+                        - set: [out.known, true]
+                        - set: [out.value, { cast: [{ call: [named.enum_value.parse_f64] }, i64] }]
+                  - return: out
+            - if:
+                condition: { "&&": [{ eq: [{ call: [regex.search, "^UnaryOperator$", one.kind] }, 0] }, { eq: [{ call: [regex.search, "^[-+]$", one.detail] }, 0] }] }
+                then:
+                  - decl: [kids, list<i32>, { call: [<.children_of, plain] }]
+                  - if: { condition: { neq: [kids.len, 1] }, then: [{ return: out }] }
+                  - decl: [inner, TestConstant, { call: [<.constant_of, { at: [kids, 0] }] }]
+                  - if:
+                      condition: { "&&": [inner.known, { eq: [{ call: [regex.search, "^-$", one.detail] }, 0] }] }
+                      then:
+                        - set: [inner.value, { "-": [0, inner.value] }]
+                        - set: [inner.text, "-${inner.text}"]
+                        - set: [inner.text, { call: [regex.replace, "^--", inner.text, ""] }]
+                  - return: inner
+            - return: out
+
+      # The constants the function compares declaration `target` with: both sides
+      # of <, <=, >, >=, ==, != and the case labels of a switch on it.  Integer
+      # constants go to `ints`, every constant as text to `texts`.
+      - def:
+          name: compared
+          args: [[target, i32], [ints, list<i64>], [texts, list<string>]]
+          return: void
+          body:
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.scope.len] }
+                body:
+                  - decl: [at_idx, i32, { at: [<.scope, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
+                  - decl: [compares, bool, { "&&": [{ eq: [{ call: [regex.search, "^BinaryOperator$", one.kind] }, 0] }, { eq: [{ call: [regex.search, "^(<|<=|>|>=|==|!=)$", one.detail] }, 0] }] }]
+                  - if:
+                      condition: compares
+                      then:
+                        - decl: [kids, list<i32>, { call: [<.children_of, at_idx] }]
+                        - if:
+                            condition: { eq: [kids.len, 2] }
+                            then:
+                              - decl: [left, i32, { at: [kids, 0] }]
+                              - decl: [right, i32, { at: [kids, 1] }]
+                              - if: { condition: { eq: [{ call: [<.names_decl, left] }, target] }, then: [{ call: [<.take_constant, right, ints, texts] }] }
+                              - if: { condition: { eq: [{ call: [<.names_decl, right] }, target] }, then: [{ call: [<.take_constant, left, ints, texts] }] }
+                  - if:
+                      condition: { eq: [{ call: [regex.search, "^CaseStmt$", one.kind] }, 0] }
+                      then:
+                        - if: { condition: { eq: [{ call: [<.switch_subject, one.parent_uid] }, target] }, then: [{ call: [<.push_case, at_idx, ints] }] }
+
+      - def:
+          name: take_constant
+          args: [[uid, i32], [ints, list<i64>], [texts, list<string>]]
+          return: void
+          body:
+            - decl: [found, TestConstant, { call: [<.constant_of, uid] }]
+            - if: { condition: { eq: [found.known, false] }, then: [{ return: null }] }
+            - if: { condition: { eq: [found.real, false] }, then: [{ call: [ints.push, found.value] }] }
+            - call: [texts.push, found.text]
+
+      - def:
+          name: param_constants
+          args: [[target, i32]]
+          return: list<i64>
+          body:
+            - decl: [ints, list<i64>]
+            - decl: [texts, list<string>]
+            - call: [<.compared, target, ints, texts]
+            - return: ints
+
+      # Branch values of a floating axis: for each constant c the next value
+      # below, c, and the next value above ("c-", "c", "c+" for the runtime).
+      - def:
+          name: real_constants
+          args: [[target, i32]]
+          return: list<string>
+          body:
+            - decl: [ints, list<i64>]
+            - decl: [texts, list<string>]
+            - call: [<.compared, target, ints, texts]
+            - decl: [out, list<string>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, texts.len] }
+                body:
+                  - decl: [base, string, { at: [texts, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [below, string, "${base}-"]
+                  - decl: [above, string, "${base}+"]
+                  - if: { condition: { eq: [{ call: [name_listed, out, below] }, false] }, then: [{ call: [out.push, below] }] }
+                  - if: { condition: { eq: [{ call: [name_listed, out, base] }, false] }, then: [{ call: [out.push, base] }] }
+                  - if: { condition: { eq: [{ call: [name_listed, out, above] }, false] }, then: [{ call: [out.push, above] }] }
+            - return: out
+
+      - def:
+          name: push_case
+          args: [[case_idx, i32], [out, list<i64>]]
+          return: void
+          body:
+            - decl: [kids, list<i32>, { call: [<.children_of, case_idx] }]
+            - if: { condition: { eq: [kids.len, 0] }, then: [{ return: null }] }
+            - decl: [label, TestConstant, { call: [<.constant_of, { at: [kids, 0] }] }]
+            - if: { condition: label.known, then: [{ call: [out.push, label.value] }] }
+
+      # The declaration a switch tests, seen from the body that holds a case label.
+      - def:
+          name: switch_subject
+          args: [[body_uid, i32]]
+          return: i32
+          body:
+            - if: { condition: { lt: [body_uid, 0] }, then: [{ return: -1 }] }
+            - decl: [body, IrNode, { at: [<.info.nodes, body_uid] }]
+            - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^CompoundStmt$", body.kind] }, 0] }, { lt: [body.parent_uid, 0] }] }, then: [{ return: -1 }] }
+            - decl: [switch_node, IrNode, { at: [<.info.nodes, body.parent_uid] }]
+            - if: { condition: { neq: [{ call: [regex.search, "^SwitchStmt$", switch_node.kind] }, 0] }, then: [{ return: -1 }] }
+            - decl: [kids, list<i32>, { call: [<.children_of, body.parent_uid] }]
+            - if: { condition: { eq: [kids.len, 0] }, then: [{ return: -1 }] }
+            - return: { call: [<.names_decl, { at: [kids, 0] }] }
+
+      # Constants the function compares its own local variables with: a value
+      # returned by a stub is usually stored in one and tested there.
+      - def:
+          name: local_constants
+          args: [[fn_uid, i32]]
+          return: list<i64>
+          body:
+            - decl: [out, list<i64>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.info.decls.len] }
+                body:
+                  - decl: [var, IrDecl, { at: [<.info.decls, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^Var$", var.kind] }, 0] }, { eq: [var.parent_uid, fn_uid] }] }
+                      then:
+                        - decl: [found, list<i64>, { call: [<.param_constants, var.uid] }]
+                        - decl: [fid, i32, 0]
+                        - while:
+                            condition: { lt: [fid, found.len] }
+                            body:
+                              - call: [out.push, { at: [found, fid] }]
+                              - set: [fid, { "+": [fid, 1] }]
+            - return: out
+
+      - def:
+          name: function_of_scope
+          args: []
+          return: i32
+          body:
+            - if: { condition: { eq: [<.scope.len, 0] }, then: [{ return: -1 }] }
+            - decl: [first, IrNode, { at: [<.info.nodes, { at: [<.scope, 0] }] }]
+            - return: first.function_uid

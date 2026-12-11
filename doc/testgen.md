@@ -115,6 +115,29 @@ is not supported (section 9).
 | enum | `enum: [all enumerators, max + 1]` (one invalid value) |
 | pointer to (const) integer | `buffers: [null, [], [0], [1, 2, 3], [max, max, max]]` |
 | integer named `len`, `length`, `size`, `count`, `num`, `n` or `*_len`, `*_size`, `*_count`, next to a buffer | `length_of: <buffer>`, no own axis |
+| `float`, `double` | `bounds: [-max, -1.0, -0.0, 0.0, tiny, 1.0, max, nan, inf, -inf]`, `branches`, `random` |
+| `const char *` | `strings: [null, "", "a", "hello", <72 characters>, "\u00e4\u00f6\u00fc", literals]` |
+| struct by value | one leaf per field, named `param.field` (nested `param.inner.field`, up to 3 levels) |
+| pointer to struct | `pointer: [object, null]` plus one leaf per field; not const: the fields are outputs too |
+| pointer to scalar, not const | `pointer: [object, null]`; the pointee is an output (`out`) |
+| fixed array field of up to 8 scalars | one leaf per element (`window.samples[0]`) |
+| function pointer | `pointer: [object]`; a stub `function.param` whose return value is an axis |
+
+Every parameter is a group of scalar **leaves**; each leaf is one axis of the
+matrix. A pointer leaf gets `null` only when the function tests the pointer
+against null; otherwise a valid pointer is taken as a precondition and only
+`object` is tried. Unions, pointers to pointers and arrays longer than 8 are
+not split into leaves (the field stays zero).
+
+- Floating `branches` are written `c-`, `c`, `c+`: the next representable value
+  below c, c, and the next above, for every constant c the parameter is
+  compared with.
+- String `literals`: the string literals the parameter is compared with through
+  `strcmp`, `strncmp`, `strcasecmp`, `strncasecmp`.
+- **Globals**: every global variable of scalar type the function uses (outside
+  system headers) is a leaf under `globals:`, set before the call and read
+  back after it as an output. A global the unit only declares (`extern`) is
+  defined by the harness.
 
 - `branches`: for every comparison or `switch` case of the parameter against a
   constant c in the function body, the values c-1, c, c+1 (inside the type's
@@ -127,6 +150,11 @@ is not supported (section 9).
 
 So an `int32` parameter gets about 3 + branches + 20 values, never its 2^32 values.
 
+**Outputs** are read after each call: `returns` (a struct return gives
+`returns.<field>`, a pointer return `object` or `NULL`), the fields behind a
+writable struct pointer, the pointee of a writable scalar pointer, and the
+globals. Each output is one tensor in `expect`.
+
 ### 4.2 Stubs
 
 Callees that are declared but not defined in the unit and not in a system
@@ -134,7 +162,10 @@ header (here `hal_read`, `hal_led`) get a stub in the harness. A stub with a
 return value is an **axis** of the matrix (`stubs:`), its values derived like a
 parameter's (bounds, plus branches from constants its result is compared with).
 Every stub counts its calls; the `calls:` list names the stubs whose call
-counts are checked.
+counts are checked. The branch values of a stub's axis come from the constants
+the function compares the local holding the stub result with. A function
+pointer parameter gets a static stub in the harness (`oc_fp_<function>_<param>`)
+that is passed as the argument.
 
 ### 4.3 Combination
 
@@ -196,6 +227,35 @@ functions:
       returns: [0, 0, 0, 6, 253]
 ```
 
+The same format for the shapes of section 4.1 (from
+`tests/testgen/expected_controller.yaml`, shortened):
+
+```yaml
+  ctl_update:
+    params:
+      config: { pointer: [object, null] }
+      config.kp: { bounds: [-max, -1.0, -0.0, 0.0, tiny, 1.0, max, nan, inf, -inf], random: { count: 20, seed: 1683511013 } }
+      config.mode: { enum: [MODE_OFF, MODE_HEAT, MODE_COOL, 3] }
+      error: { bounds: [-max, ...], random: { count: 20, seed: 2127722327 } }
+      out: { pointer: [object, null] }
+    globals:
+      ctl_error_count: { bounds: [-2147483648, 0, 2147483647], random: { count: 20, seed: 858036112 } }
+  ctl_parse_mode:
+    params:
+      name: { strings: [null, "", "a", "hello", "...", "\u00e4\u00f6\u00fc", "heat", "cool", "off"] }
+      mode: { pointer: [object] }
+  ctl_sample:
+    params:
+      filter: { pointer: [object] }
+      raw: { bounds: [-2147483648, 0, 2147483647], random: { count: 20, seed: 3880775207 } }
+    stubs:
+      filter: { bounds: [-2147483648, 0, 2147483647], branches: [-1, 1, 999, 1000, 1001] }
+    calls: [filter]
+```
+
+The harness includes the unit by its base name; build the test binary with
+`-I <directory of the source>`.
+
 ### 5.1 Expectation tensors
 
 An expectation is a tensor with one dimension per axis (params, then stubs);
@@ -212,6 +272,10 @@ otherwise) and not configurable.
 Tensors in `expect`:
 
 - `returns`: the return value per cell (enums as enumerator names).
+- `outputs.<name>`: every other output (section 4.1) per cell.
+- `tolerance: t`: floating outputs match when they differ by at most t.
+  Without it the comparison is exact (bit for bit, NaN equals NaN, -0.0 is not
+  0.0).
 - `calls.<stub>`: the call count of the stub per cell.
 - `returns_in: [lo, hi]`: a property for every cell, independent of the oracle.
 - `oracle: recorded | specified`: `--record` rewrites `recorded` blocks only; a
@@ -265,7 +329,7 @@ the dimensions a real project has to configure, ordered by cost:
 | Oracle (recorded vs. specified, review process) | high | recorded and specified |
 | Value choice (random count, seeds, branch values) | medium | config + suite |
 | Combination and case budget | medium | `combine`, `max_cases` |
-| Types (structs, floats, strings, out params) | medium | ints, bool, enum, int buffers |
+| Types (structs, floats, strings, out params) | medium | C: scalars, floats, strings, structs, out pointers, globals, function pointers, small fixed arrays |
 | Build integration (compile flags per unit, includes) | medium | from `compile_commands.json` |
 | Coverage tool and thresholds | low | clang source-based coverage |
 | Result formats (JSON, HTML, JUnit) | low | JSON, HTML report |
@@ -284,10 +348,20 @@ Sample `tests/testgen/sample/sensor.c` (6 functions, 2 stubs), checked by
 - A mutant (`TEMP_MAX` 125 → 126) fails the check (exit 1).
 - The harness compiles with `-Wall -Wextra -Werror` under clang and gcc.
 
+Sample `tests/testgen/sample_c/controller.c` (8 functions: float and double,
+structs by value and by pointer, a struct return, out pointers, an extern and a
+static global, strings compared with `strcmp`, a function pointer, a fixed
+array), generated from a file list:
+
+- 8 functions with a matrix, 0 skipped; 706 cells, 0 crashed.
+- A mutant of the clamp in `ctl_sample` (1000 → 1001) fails the check.
+
 Not supported yet:
 
-- C++; parameters of struct, float, `char *` string, function pointer type;
-  out parameters; global state as an axis.
+- C++ (stage 2 and 3 of the plan: classes, references, overloads, templates).
+- Unions, pointers to pointers, arrays longer than 8 elements, structs as
+  whole instances (every field is its own axis; a struct with many fields
+  makes a large pairwise matrix that `max_cases` cuts).
 - One stub value per cell (no sequences of return values).
 - Branch values only from direct comparisons and `case` labels of a parameter
   (or of a local holding a stub result), no data flow.

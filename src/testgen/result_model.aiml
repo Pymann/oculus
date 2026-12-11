@@ -8,20 +8,20 @@
     name: ResultAxis
     fields:
       - [name, string, ""]
-      # "param" or "stub"
+      # "param", "global" or "stub"
       - [role, string, ""]
       - [values, list<string>]
 
 # One cell: its index on each axis; state passed, failed, crashed, unchecked or
-# recorded; the returned and the expected value ("" none); the call count of
-# each stub of `calls`; why it failed.
+# recorded; per output of the function the observed and the expected value
+# ("" none); the call count of each stub of `calls`; why it failed.
 - model:
     name: ResultCell
     fields:
       - [index, list<i32>]
       - [state, string, ""]
-      - [returns, string, ""]
-      - [expected, string, ""]
+      - [values, list<string>]
+      - [expected, list<string>]
       - [calls, list<i64>]
       - [problem, string, ""]
 
@@ -33,7 +33,6 @@
       - [combine, string, ""]
       # recorded, specified or none
       - [oracle, string, ""]
-      - [returns_void, bool, false]
       - [cells, i32, 0]
       - [passed, i32, 0]
       - [failed, i32, 0]
@@ -41,5 +40,7 @@
       - [unchecked, i32, 0]
       - [dropped, i32, 0]
       - [axes, list<ResultAxis>]
+      # returns, returns.<field>, out parameters, globals
+      - [outputs, list<string>]
       - [calls, list<string>]
       - [cell_list, list<ResultCell>]

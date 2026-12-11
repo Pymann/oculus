@@ -47,6 +47,8 @@
           then:
             - decl: [top, string, axis.element_max]
             - return: "{ buffers: [null, [], [0], [1, 2, 3], [${top}, ${top}, ${top}]] }"
+      - if: { condition: { eq: [axis.kind, AxisKind.text] }, then: [{ return: "{ strings: ${{ call: [suite_list, axis.texts] }} }" }] }
+      - if: { condition: { eq: [axis.kind, AxisKind.pointer] }, then: [{ return: "{ pointer: ${{ call: [suite_list, axis.bounds] }} }" }] }
       - decl: [bounds, string, { call: [suite_list, axis.bounds] }]
       - decl: [text, string, "{ bounds: ${bounds}"]
       - if:
@@ -54,8 +56,27 @@
           then:
             - decl: [branches, string, { call: [suite_numbers, axis.branches] }]
             - set: [text, "${text}, branches: ${branches}"]
+      - if: { condition: { gt: [axis.real_branches.len, 0] }, then: [{ set: [text, "${text}, branches: ${{ call: [suite_list, axis.real_branches] }}"] }] }
       - if: { condition: { gt: [axis.random_count, 0] }, then: [{ set: [text, "${text}, random: { count: ${axis.random_count}, seed: ${axis.seed} }"] }] }
       - return: "${text} }"
+
+# The leaves of one section (0 params, 1 globals) under `key:`, none: nothing.
+- def:
+    name: suite_section
+    args: [[leaves, list<TestAxis>], [section, i32], [key, string], [out, list<string>]]
+    return: void
+    body:
+      - decl: [rows, list<string>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, leaves.len] }
+          body:
+            - decl: [axis, TestAxis, { at: [leaves, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - if: { condition: { eq: [axis.section, section] }, then: [{ call: [rows.push, "      ${axis.name}: ${{ call: [suite_axis, axis] }}"] }] }
+      - if: { condition: { eq: [rows.len, 0] }, then: [{ return: null }] }
+      - call: [out.push, "    ${key}:"]
+      - call: [out.extend, rows]
 
 - def:
     name: suite_function
@@ -69,18 +90,8 @@
           then:
             - call: [out.push, "    skipped: \"${func.skipped}\""]
             - return: null
-      - if:
-          condition: { gt: [func.params.len, 0] }
-          then:
-            - call: [out.push, "    params:"]
-            - decl: [idx, i32, 0]
-            - while:
-                condition: { lt: [idx, func.params.len] }
-                body:
-                  - decl: [axis, TestAxis, { at: [func.params, idx] }]
-                  - decl: [flow, string, { call: [suite_axis, axis] }]
-                  - call: [out.push, "      ${axis.name}: ${flow}"]
-                  - set: [idx, { "+": [idx, 1] }]
+      - call: [suite_section, func.params, 0, "params", out]
+      - call: [suite_section, func.params, 1, "globals", out]
       - if:
           condition: { gt: [func.stubs.len, 0] }
           then:

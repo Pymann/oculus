@@ -27,6 +27,53 @@
       - if: { condition: { "||": [{ lt: [pick, 0] }, { gte: [pick, one.values.len] }] }, then: [{ return: "" }] }
       - return: { at: [one.values, pick] }
 
+# The output the grid shows: `returns`, else the first output, else -1.
+- def:
+    name: tensor_main_output
+    args: [[func, ref<ResultFunction>]]
+    return: i32
+    body:
+      - decl: [oix, i32, 0]
+      - while:
+          condition: { lt: [oix, func.outputs.len] }
+          body:
+            - if: { condition: { eq: [{ call: [regex.search, "^returns$", { at: [func.outputs, oix] }] }, 0] }, then: [{ return: oix }] }
+            - set: [oix, { "+": [oix, 1] }]
+      - if: { condition: { gt: [func.outputs.len, 0] }, then: [{ return: 0 }] }
+      - return: -1
+
+# "returns: 3, res: 7": the outputs of a cell.
+- def:
+    name: tensor_outputs
+    args: [[func, ref<ResultFunction>], [cell, ref<ResultCell>]]
+    return: string
+    body:
+      - decl: [parts, list<string>]
+      - decl: [oix, i32, 0]
+      - while:
+          condition: { "&&": [{ lt: [oix, func.outputs.len] }, { lt: [oix, cell.values.len] }] }
+          body:
+            - call: [parts.push, "${{ at: [func.outputs, oix] }}: ${{ at: [cell.values, oix] }}"]
+            - set: [oix, { "+": [oix, 1] }]
+      - return: { call: [parts.join, ", "] }
+
+# One output of a cell as a table cell: the value, and when the expectation
+# differs the expected value, marked.
+- def:
+    name: tensor_output_cell
+    args: [[cell, ref<ResultCell>], [oix, i32]]
+    return: string
+    body:
+      - decl: [got, string, ""]
+      - decl: [want, string, ""]
+      - if: { condition: { lt: [oix, cell.values.len] }, then: [{ set: [got, { at: [cell.values, oix] }] }] }
+      - if: { condition: { lt: [oix, cell.expected.len] }, then: [{ set: [want, { at: [cell.expected, oix] }] }] }
+      - if:
+          condition: { "&&": [{ gt: [want.len, 0] }, { neq: [got, want] }, { eq: [{ call: [regex.search, "^failed$", cell.state] }, 0] }] }
+          then:
+            - return: "<td class=\"st-failed\"><code>${{ call: [html_text, got] }}</code> (expected <code>${{ call: [html_text, want] }}</code>)</td>"
+      - return: "<td><code>${{ call: [html_text, got] }}</code></td>"
+
 # "raw: 125, error: 0": the arguments and stub values of a cell.
 - def:
     name: tensor_args
@@ -88,8 +135,9 @@
             - if: { condition: { eq: [cell.index.len, 2] }, then: [{ call: [where.set, "${{ at: [cell.index, 0] }},${{ at: [cell.index, 1] }}", cix] }] }
             - set: [cix, { "+": [cix, 1] }]
       - decl: [out, list<string>]
-      - decl: [what, string, "returns"]
-      - if: { condition: func.returns_void, then: [{ set: [what, "state"] }] }
+      - decl: [shown_output, i32, { call: [tensor_main_output, func] }]
+      - decl: [what, string, "state"]
+      - if: { condition: { gte: [shown_output, 0] }, then: [{ set: [what, { at: [func.outputs, shown_output] }] }] }
       - call: [out.push, "<p class=\"muted\">Tensor <code>${what}</code>: rows <b>${{ call: [html_text, rows_axis.name] }}</b>, columns <b>${{ call: [html_text, cols_axis.name] }}</b>; ${func.cell_list.len} of ${{ \"*\": [rows_axis.values.len, cols_axis.values.len] }} cells run.</p>\n"]
       - call: [out.push, "<div class=\"scroll\"><table class=\"tensor\"><thead><tr><th></th>"]
       - decl: [col, i32, 0]
@@ -114,10 +162,15 @@
                       then: [{ call: [out.push, "<td class=\"t-none\"></td>"] }]
                       else:
                         - decl: [hit, ref<ResultCell>, { at: [func.cell_list, at_cell] }]
-                        - decl: [shown, string, hit.returns]
-                        - if: { condition: { eq: [shown.len, 0] }, then: [{ set: [shown, hit.state] }] }
+                        - decl: [shown, string, hit.state]
                         - decl: [tip, string, { call: [tensor_args, func, hit] }]
-                        - if: { condition: { gt: [hit.expected.len, 0] }, then: [{ set: [tip, "${tip}; expected ${hit.expected}"] }] }
+                        - if:
+                            condition: { "&&": [{ gte: [shown_output, 0] }, { lt: [shown_output, hit.values.len] }] }
+                            then:
+                              - decl: [value_text, string, { at: [hit.values, shown_output] }]
+                              - if: { condition: { gt: [value_text.len, 0] }, then: [{ set: [shown, value_text] }] }
+                        - decl: [outs, string, { call: [tensor_outputs, func, hit] }]
+                        - if: { condition: { gt: [outs.len, 0] }, then: [{ set: [tip, "${tip} -> ${outs}"] }] }
                         - if: { condition: { gt: [hit.problem.len, 0] }, then: [{ set: [tip, "${tip}; ${hit.problem}"] }] }
                         - call: [out.push, "<td class=\"t-${{ call: [tensor_state_class, hit.state] }}\" title=\"${{ call: [html_text, tip] }}\">${{ call: [html_text, shown] }}</td>"]
                   - set: [col, { "+": [col, 1] }]
@@ -141,7 +194,12 @@
             - decl: [one, ref<ResultAxis>, { at: [func.axes, aix] }]
             - call: [names.push, one.name]
             - set: [aix, { "+": [aix, 1] }]
-      - if: { condition: { eq: [func.returns_void, false] }, then: [{ call: [names.push, "Returns"] }, { call: [names.push, "Expected"] }] }
+      - decl: [oix, i32, 0]
+      - while:
+          condition: { lt: [oix, func.outputs.len] }
+          body:
+            - call: [names.push, { at: [func.outputs, oix] }]
+            - set: [oix, { "+": [oix, 1] }]
       - decl: [kix, i32, 0]
       - while:
           condition: { lt: [kix, func.calls.len] }
@@ -171,14 +229,12 @@
                 body:
                   - set: [row, "${row}<td><code>${{ call: [html_text, { call: [tensor_value, func, cell, aix] }] }}</code></td>"]
                   - set: [aix, { "+": [aix, 1] }]
-            - if:
-                condition: { eq: [func.returns_void, false] }
-                then:
-                  - decl: [differs, string, ""]
-                  - decl: [got, string, cell.returns]
-                  - decl: [want, string, cell.expected]
-                  - if: { condition: { "&&": [{ gt: [want.len, 0] }, { neq: [got, want] }] }, then: [{ set: [differs, " class=\"st-failed\""] }] }
-                  - set: [row, "${row}<td${differs}><code>${{ call: [html_text, cell.returns] }}</code></td><td><code>${{ call: [html_text, cell.expected] }}</code></td>"]
+            - set: [oix, 0]
+            - while:
+                condition: { lt: [oix, func.outputs.len] }
+                body:
+                  - set: [row, "${row}${{ call: [tensor_output_cell, cell, oix] }}"]
+                  - set: [oix, { "+": [oix, 1] }]
             - set: [kix, 0]
             - while:
                 condition: { lt: [kix, func.calls.len] }

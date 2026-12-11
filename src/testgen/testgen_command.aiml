@@ -79,6 +79,16 @@
       - decl: [target, path, { call: [path.from_string, "${to_dir}/${name}"] }]
       - return: { eq: [{ call: [io.write_file, target, { call: [io.read_file, source] }] }, 0] }
 
+# The name the harness includes the unit by: its file name alone, so the same
+# harness builds against any copy of the source; the build adds
+# -I <directory of the source> (doc/testgen.md section 2).
+- def:
+    name: testgen_include
+    args: [[cmd, CompileCommand]]
+    return: string
+    body:
+      - return: { call: [testgen_base_name, cmd.file] }
+
 # Generates the suite and harness of one unit; the summary line or a problem.
 - def:
     name: testgen_unit
@@ -119,7 +129,7 @@
             - return: false
       - decl: [harness_path, path, { call: [path.from_string, "${out_dir}/${stem}_harness.c"] }]
       - if:
-          condition: { neq: [{ call: [io.write_file, harness_path, { call: [render_harness, model, cmd.file] }] }, 0] }
+          condition: { neq: [{ call: [io.write_file, harness_path, { call: [render_harness, model, { call: [testgen_include, cmd] }] }] }, 0] }
           then:
             - call: [said.push, "cannot write ${out_dir}/${stem}_harness.c"]
             - return: false

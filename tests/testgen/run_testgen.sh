@@ -11,6 +11,11 @@
 #   6. `oculus testgen report` makes the HTML report of both runs (exit 0 and 1),
 #      with the coverage as LCOV when there is one.  TESTGEN_REPORT=FILE.html keeps
 #      the report (and FILE_mutant.html).
+#   7. tests/testgen/sample_c (floating point, strings, structs by value and by
+#      pointer, out pointers, globals, a function pointer, a fixed array) from a
+#      file list: the suite equals expected_controller.yaml, the harness builds
+#      with -Werror, record and check pass without a crash, and a mutant of the
+#      clamp in ctl_sample is caught.
 # Usage: tests/testgen/run_testgen.sh OCULUS   (exit 0 when all checks pass)
 set -u
 OCULUS="$(realpath "$1")"
@@ -84,5 +89,27 @@ fi
 "$OCULUS" testgen report "${lcov[@]}" -o "$WORK/report.html" "$WORK/one/result.json" || fail "report: exit $?"
 grep -q '<b>202</b>cells' "$WORK/report.html" || fail "report: not 202 cells"
 [ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/report.html" "$TESTGEN_REPORT" && cp "$WORK/mutant.html" "${TESTGEN_REPORT%.html}_mutant.html"
+# 7. The C sample with every parameter shape of doc/testgen.md section 4.
+SAMPLE_C="$HERE/sample_c"
+"$OCULUS" testgen --std c99 -I "$SAMPLE_C" -o "$WORK/ctl" "$SAMPLE_C/controller.c" 2>/dev/null || fail "controller: generate: exit $?"
+diff -u "$HERE/expected_controller.yaml" "$WORK/ctl/controller.yaml" || fail "controller: suite differs from expected_controller.yaml"
+build_c() { # build_c OUT_DIR SOURCE_DIR
+    "$CC" -std=c99 -Wall -Wextra -Werror -I"$1" -I"$2" "${cover[@]}" \
+        "$1/controller_harness.c" "$1/oc_testrt.c" -o "$1/controller_test"
+}
+build_c "$WORK/ctl" "$SAMPLE_C" || fail "controller: build"
+(cd "$WORK/ctl" && ./controller_test --suite controller.yaml --record --quiet) || fail "controller: record: exit $?"
+(cd "$WORK/ctl" && ./controller_test --suite controller.yaml --result result.json --quiet) || fail "controller: check: exit $?"
+grep -q '"crashed": [1-9]' "$WORK/ctl/result.json" && fail "controller: crashed cells"
+mkdir -p "$WORK/ctl_mutant" "$WORK/ctl_mutant_out"
+cp "$SAMPLE_C"/*.h "$WORK/ctl_mutant/"
+sed 's/value > 1000 ? 1000 : value/value > 1001 ? 1001 : value/' "$SAMPLE_C/controller.c" > "$WORK/ctl_mutant/controller.c"
+cp "$WORK/ctl/controller_harness.c" "$WORK/ctl/oc_testrt.c" "$WORK/ctl/oc_testrt.h" "$WORK/ctl/controller.yaml" "$WORK/ctl_mutant_out/"
+build_c "$WORK/ctl_mutant_out" "$WORK/ctl_mutant" || fail "controller: build mutant"
+(cd "$WORK/ctl_mutant_out" && ./controller_test --suite controller.yaml --quiet >/dev/null)
+[ $? -eq 1 ] || fail "controller: the mutant clamp 1001 was not caught"
+"$OCULUS" testgen report -o "$WORK/ctl.html" "$WORK/ctl/result.json" || fail "controller: report: exit $?"
+[ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/ctl.html" "${TESTGEN_REPORT%.html}_controller.html"
+
 [ "$fails" -eq 0 ] && echo "testgen: all checks passed"
 exit $((fails > 0))
