@@ -199,7 +199,10 @@
             - if:
                 condition: stub.link_only
                 then:
+                  # -DOC_SKIP_LINK_<n> leaves it out when it does not compile
+                  - call: [out.push, "#ifndef OC_SKIP_LINK_${idx}"]
                   - call: [harness_link_stub, stub, out, model.cplusplus]
+                  - call: [out.push, "#endif"]
                 else:
                 - decl: [kind, string, { call: [harness_kind, stub.return_kind] }]
                 - if: { condition: { "||": [{ eq: [stub.return_kind, AxisKind.pointer] }, { eq: [stub.return_kind, AxisKind.unsupported] }, { eq: [stub.return_kind, AxisKind.buffer] }, { eq: [stub.return_kind, AxisKind.text] }] }, then: [{ set: [kind, "OC_VOID"] }] }
@@ -624,12 +627,17 @@
             - if:
                 condition: { eq: [func.skipped.len, 0] }
                 then:
+                  # -DOC_SKIP_<ident> leaves one function out of the build
+                  - call: [out.push, "#ifndef OC_SKIP_${func.ident}"]
                   - call: [harness_adapter, func, out, model.cplusplus]
+                  - call: [out.push, "#endif"]
                   - decl: [params_name, string, "0"]
                   - if: { condition: { gt: [func.params.len, 0] }, then: [{ set: [params_name, "oc_params_${func.ident}"] }] }
                   - decl: [outputs_name, string, "0"]
                   - if: { condition: { gt: [func.outputs.len, 0] }, then: [{ set: [outputs_name, "oc_outputs_${func.ident}"] }] }
+                  - call: [entries.push, "#ifndef OC_SKIP_${func.ident}"]
                   - call: [entries.push, "    { \"${func.key}\", oc_run_${func.ident}, ${func.params.len}, ${params_name}, ${func.outputs.len}, ${outputs_name} },"]
+                  - call: [entries.push, "#endif"]
       - call: [out.push, "const oc_function oc_functions[] = {"]
       - call: [out.extend, entries]
       - call: [out.push, "    { 0, 0, 0, 0, 0, 0 }"]

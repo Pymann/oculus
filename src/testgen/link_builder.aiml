@@ -80,6 +80,15 @@
                 - if: { condition: { "||": [{ eq: [<.model.cplusplus, false] }, { lt: [class_uid, 0] }] }, then: [{ return: true }] }
                 - decl: [open_pures, list<string>, { call: [<.unresolved_pures, class_uid, 0] }]
                 - if: { condition: { gt: [open_pures.len, 0] }, then: [{ return: false }] }
+                - return: { call: [<.no_argument_constructor, class_uid, "^(public)?$"] }
+
+          # A constructor without arguments of an access matching `access` that is
+          # not deleted, or none declared and no const or reference member.
+          - def:
+              name: no_argument_constructor
+              args: [[class_uid, i32], [access, string]]
+              return: bool
+              body:
                 - decl: [declared, bool, false]
                 - decl: [idx, i32, 0]
                 - while:
@@ -93,7 +102,7 @@
                           condition: { "&&": [{ eq: [ctor.parent_uid, class_uid] }, { eq: [{ call: [regex.search, "^CXXConstructor$", ctor.kind] }, 0] }, { eq: [ctor.copy_or_move, false] }] }
                           then:
                             - set: [declared, true]
-                            - if: { condition: { "&&": [{ eq: [ctor.min_args, 0] }, { eq: [ctor.is_deleted, false] }, { eq: [{ call: [regex.search, "^(public)?$", ctor.access] }, 0] }] }, then: [{ return: true }] }
+                            - if: { condition: { "&&": [{ eq: [ctor.min_args, 0] }, { eq: [ctor.is_deleted, false] }, { eq: [{ call: [regex.search, access, ctor.access] }, 0] }] }, then: [{ return: true }] }
                 - if: { condition: declared, then: [{ return: false }] }
                 - return: { eq: [{ call: [<.needs_initializers, class_uid] }, false] }
 
@@ -189,7 +198,8 @@
                 - while:
                     condition: { lt: [bix, bases.len] }
                     body:
-                      - if: { condition: { eq: [{ call: [<.default_buildable, { at: [bases, bix] }] }, false] }, then: [{ return: true }] }
+                      # a base may be abstract, and its constructor protected
+                      - if: { condition: { eq: [{ call: [<.no_argument_constructor, { at: [bases, bix] }, "^(public|protected)?$"] }, false] }, then: [{ return: true }] }
                       - set: [bix, { "+": [bix, 1] }]
                 - decl: [idx, i32, 0]
                 - while:
@@ -200,7 +210,8 @@
                       - if:
                           condition: { "&&": [{ eq: [field.parent_uid, class_uid] }, { eq: [{ call: [regex.search, "^Field$", field.kind] }, 0] }, { call: [info_has_type, <.info, field.type_uid] }] }
                           then:
-                            - decl: [written, ref<IrType>, { at: [<.info.types, field.type_uid] }]
+                            # the canonical spelling: fully qualified template arguments
+                            - decl: [written, ref<IrType>, { at: [<.info.types, { call: [shape_canonical, <.info, field.type_uid] }] }]
                             - if: { condition: { call: [<.holds_incomplete, written.name, 0] }, then: [{ return: true }] }
                 - return: false
 
@@ -211,6 +222,8 @@
               body:
                 - if: { condition: { gt: [depth, 3] }, then: [{ return: false }] }
                 - decl: [targs, list<string>, { call: [cxx_template_list, type_name] }]
+                # std::unique_ptr<T> destroys a T: T must be complete there
+                - decl: [owning, bool, { eq: [{ call: [regex.search, "^(const )?std::unique_ptr<", type_name] }, 0] }]
                 - decl: [tix, i32, 0]
                 - while:
                     condition: { lt: [tix, targs.len] }
@@ -218,12 +231,18 @@
                       - decl: [arg, string, { at: [targs, tix] }]
                       - set: [tix, { "+": [tix, 1] }]
                       - decl: [arg_uid, i32, { call: [<.type_named, arg] }]
+                      # a type the unit never completes may not even have a record
+                      - if:
+                          condition: { "&&": [owning, { eq: [tix, 1] }, { lt: [arg_uid, 0] }] }
+                          then:
+                            - decl: [bare, string, { call: [regex.replace, "^(const )?(class|struct|union) ", arg, ""] }]
+                            - if: { condition: { lt: [{ call: [<.class_named, bare] }, 0] }, then: [{ return: true }] }
                       - if:
                           condition: { gte: [arg_uid, 0] }
                           then:
                             - decl: [canon_uid, i32, { call: [shape_canonical, <.info, arg_uid] }]
                             - decl: [canon, ref<IrType>, { at: [<.info.types, canon_uid] }]
-                            - if: { condition: { "&&": [canon.is_record, { lt: [{ call: [shape_record_definition, <.info, canon.decl_uid] }, 0] }] }, then: [{ return: true }] }
+                            - if: { condition: { "&&": [owning, { eq: [tix, 1] }, canon.is_record, { lt: [{ call: [shape_record_definition, <.info, canon.decl_uid] }, 0] }] }, then: [{ return: true }] }
                       - if: { condition: { call: [<.holds_incomplete, arg, { "+": [depth, 1] }] }, then: [{ return: true }] }
                 - return: false
 

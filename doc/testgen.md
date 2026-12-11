@@ -36,7 +36,7 @@ Per unit `<stem>.c` it writes:
 | File | Content |
 |---|---|
 | `<stem>.yaml` | the suite: parameter matrices, later the expectation tensors |
-| `<stem>_harness.c` | adapters per function, stubs, enum tables; includes the unit (`<stem>_harness.cpp` for a C++ unit) |
+| `<stem>_harness.c` | adapters per function, stubs, enum tables; includes the unit (`<stem>_harness.cpp` for a C++ unit); `-DOC_SKIP_<function>` leaves the adapter of one function out of the build (the test binary then says so and keeps its suite entry as it is) |
 | `oc_testrt.c`, `oc_testrt.h` | fixed runtime (copied from `out/lib/testgen/`) |
 
 When `<stem>.yaml` exists already, the `expect:` block of every function whose

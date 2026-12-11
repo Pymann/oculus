@@ -2340,14 +2340,16 @@ int main(int argc, char **argv)
         if (oc_get(spec, "skipped") != NULL) {
             continue;
         }
+        if (oc_find_function(functions->keys[idx]) == NULL) {
+            /* left out of this build (-DOC_SKIP_<function>): kept as it is */
+            fprintf(stderr, "oc_testrt: %s: %s is not in this build of the harness\n", suite, functions->keys[idx]);
+            continue;
+        }
         run = &runs[run_count++];
         run->name = functions->keys[idx];
         run->map_index = idx;
         run->spec = spec;
         run->fn = oc_find_function(run->name);
-        if (run->fn == NULL) {
-            oc_die("%s: no adapter for %s in the harness", suite, run->name);
-        }
         oc_prepare(run, max_cases);
         run->seen = (oc_observed *)oc_alloc(sizeof(oc_observed) * (size_t)(run->cells.count > 0 ? run->cells.count : 1));
         for (cell = 0; cell < run->cells.count; cell++) {
