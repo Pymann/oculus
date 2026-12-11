@@ -27,6 +27,9 @@
       # definitions the harness adds for global variables the unit only declares
       # (`extern int g;` defined elsewhere): "int g"
       - [externs, list<string>]
+      # empty definitions of records the unit only declares (a pimpl's
+      # `struct Impl;`), so stub constructors and destructors compile
+      - [completions, list<string>]
       - [fakes, list<TestFake>]
       # the fixture functions (`name`, the class in `base`, the function in
       # `lines`), and the names of all fixtures tried (also those that failed)

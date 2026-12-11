@@ -42,6 +42,18 @@
                       - decl: [rec, IrDecl, { at: [<.info.decls, idx] }]
                       - set: [idx, { "+": [idx, 1] }]
                       - if: { condition: { call: [<.link_candidate, rec] }, then: [{ call: [<.link_stub, rec, defined] }] }
+                # a stub constructor gives the bases that need them their arguments
+                - decl: [six, i32, 0]
+                - while:
+                    condition: { lt: [six, <.model.stubs.len] }
+                    body:
+                      - decl: [stub, ref<TestStub>, { at: [<.model.stubs, six] }]
+                      - set: [six, { "+": [six, 1] }]
+                      - if:
+                          condition: { call: [info_has_decl, <.info, stub.decl_uid] }
+                          then:
+                            - decl: [made, ref<IrDecl>, { at: [<.info.decls, stub.decl_uid] }]
+                            - if: { condition: { eq: [{ call: [regex.search, "^CXXConstructor$", made.kind] }, 0] }, then: [{ set: [stub.init, { call: [<.base_initializers, made.parent_uid] }] }] }
 
           - def:
               name: link_candidate
@@ -141,7 +153,8 @@
                       - if:
                           condition: { "&&": [rec.is_definition, { gte: [{ call: [regex.search, "Record$", rec.kind] }, 0] }, { gte: [{ call: [qualified.index_of, rec.name] }, 0] }] }
                           then:
-                            - if: { condition: { eq: [{ call: [cxx_qualified, <.info, rec.uid] }, qualified] }, then: [{ return: rec.uid }] }
+                            - decl: [named, string, { call: [cxx_qualified, <.info, rec.uid] }]
+                            - if: { condition: { "&&": [{ eq: [named.len, qualified.len] }, { eq: [{ call: [named.index_of, qualified] }, 0] }] }, then: [{ return: rec.uid }] }
                 - return: -1
 
           # The pure virtual methods (by name) a class leaves without a final
@@ -198,8 +211,13 @@
                 - while:
                     condition: { lt: [bix, bases.len] }
                     body:
-                      # a base may be abstract, and its constructor protected
-                      - if: { condition: { eq: [{ call: [<.no_argument_constructor, { at: [bases, bix] }, "^(public|protected)?$"] }, false] }, then: [{ return: true }] }
+                      # a base may be abstract, and its constructor protected; one
+                      # that needs arguments gets them in the stub's initializer
+                      - if:
+                          condition: { eq: [{ call: [<.no_argument_constructor, { at: [bases, bix] }, "^(public|protected)?$"] }, false] }
+                          then:
+                            - decl: [given, string, { call: [<.base_initializer, { at: [bases, bix] }] }]
+                            - if: { condition: { eq: [given.len, 0] }, then: [{ return: true }] }
                       - set: [bix, { "+": [bix, 1] }]
                 - decl: [idx, i32, 0]
                 - while:
@@ -214,6 +232,77 @@
                             - decl: [written, ref<IrType>, { at: [<.info.types, { call: [shape_canonical, <.info, field.type_uid] }] }]
                             - if: { condition: { call: [<.holds_incomplete, written.name, 0] }, then: [{ return: true }] }
                 - return: false
+
+          # The initializer a stub constructor gives a base without a constructor
+          # without arguments: `Base(nullptr, {})` through a public or protected
+          # constructor whose parameters are pointers or scalars; "" if none.
+          # " : Base(nullptr)" for the bases of a class that need arguments.
+          - def:
+              name: base_initializers
+              args: [[class_uid, i32]]
+              return: string
+              body:
+                - decl: [bases, list<i32>, { call: [<.base_classes, class_uid] }]
+                - decl: [inits, list<string>]
+                - decl: [bix, i32, 0]
+                - while:
+                    condition: { lt: [bix, bases.len] }
+                    body:
+                      - decl: [base_uid, i32, { at: [bases, bix] }]
+                      - set: [bix, { "+": [bix, 1] }]
+                      - if:
+                          condition: { eq: [{ call: [<.no_argument_constructor, base_uid, "^(public|protected)?$"] }, false] }
+                          then:
+                            - decl: [given, string, { call: [<.base_initializer, base_uid] }]
+                            - if: { condition: { gt: [given.len, 0] }, then: [{ call: [inits.push, given] }] }
+                - if: { condition: { eq: [inits.len, 0] }, then: [{ return: "" }] }
+                - decl: [joined, string, { call: [inits.join, ", "] }]
+                - return: " : ${joined}"
+
+          - def:
+              name: base_initializer
+              args: [[base_uid, i32]]
+              return: string
+              body:
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { lt: [idx, <.info.decls.len] }
+                    body:
+                      - decl: [ctor, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - if:
+                          condition: { "&&": [{ eq: [ctor.parent_uid, base_uid] }, { eq: [{ call: [regex.search, "^CXXConstructor$", ctor.kind] }, 0] }, { eq: [ctor.copy_or_move, false] }, { eq: [ctor.is_deleted, false] }, { eq: [{ call: [regex.search, "^(public|protected)?$", ctor.access] }, 0] }] }
+                          then:
+                            - decl: [args, list<string>]
+                            - decl: [fine, bool, true]
+                            - decl: [pix, i32, 0]
+                            - while:
+                                condition: { lt: [pix, <.info.decls.len] }
+                                body:
+                                  - decl: [par, ref<IrDecl>, { at: [<.info.decls, pix] }]
+                                  - set: [pix, { "+": [pix, 1] }]
+                                  - if:
+                                      condition: { "&&": [par.is_param, { eq: [par.parent_uid, ctor.uid] }] }
+                                      then:
+                                        - decl: [given, string, { call: [<.base_argument, par.type_uid] }]
+                                        - if: { condition: { eq: [given.len, 0] }, then: [{ set: [fine, false] }] }
+                                        - call: [args.push, given]
+                            - decl: [listed, string, { call: [args.join, ", "] }]
+                            - if: { condition: fine, then: [{ return: "${{ call: [cxx_qualified, <.info, base_uid] }}(${listed})" }] }
+                - return: ""
+
+          # nullptr for a pointer, {} for a scalar, "" otherwise.
+          - def:
+              name: base_argument
+              args: [[type_uid, i32]]
+              return: string
+              body:
+                - decl: [canon_uid, i32, { call: [shape_canonical, <.info, type_uid] }]
+                - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: "" }] }
+                - decl: [canon, ref<IrType>, { at: [<.info.types, canon_uid] }]
+                - if: { condition: canon.is_pointer, then: [{ return: "nullptr" }] }
+                - if: { condition: { "||": [canon.is_integer, canon.is_bool, canon.is_enum, { eq: [{ call: [regex.search, "^(float|double|long double)$", canon.name] }, 0] }] }, then: [{ return: "{}" }] }
+                - return: ""
 
           - def:
               name: holds_incomplete
@@ -236,15 +325,65 @@
                           condition: { "&&": [owning, { eq: [tix, 1] }, { lt: [arg_uid, 0] }] }
                           then:
                             - decl: [bare, string, { call: [regex.replace, "^(const )?(class|struct|union) ", arg, ""] }]
-                            - if: { condition: { lt: [{ call: [<.class_named, bare] }, 0] }, then: [{ return: true }] }
+                            - if:
+                                condition: { lt: [{ call: [<.class_named, bare] }, 0] }
+                                then:
+                                  - if: { condition: { eq: [{ call: [<.complete_opaque, { call: [<.declared_record, bare] }] }, false] }, then: [{ return: true }] }
                       - if:
                           condition: { gte: [arg_uid, 0] }
                           then:
                             - decl: [canon_uid, i32, { call: [shape_canonical, <.info, arg_uid] }]
                             - decl: [canon, ref<IrType>, { at: [<.info.types, canon_uid] }]
-                            - if: { condition: { "&&": [owning, { eq: [tix, 1] }, canon.is_record, { lt: [{ call: [shape_record_definition, <.info, canon.decl_uid] }, 0] }] }, then: [{ return: true }] }
+                            - if:
+                                condition: { "&&": [owning, { eq: [tix, 1] }, canon.is_record, { lt: [{ call: [shape_record_definition, <.info, canon.decl_uid] }, 0] }] }
+                                then:
+                                  - if: { condition: { eq: [{ call: [<.complete_opaque, canon.decl_uid] }, false] }, then: [{ return: true }] }
                       - if: { condition: { call: [<.holds_incomplete, arg, { "+": [depth, 1] }] }, then: [{ return: true }] }
                 - return: false
+
+          # A record only declared (`struct Impl;`, a pimpl) and defined in
+          # another unit: the harness completes it empty (`struct C::Impl {};`), so
+          # a stub constructor and destructor of its owner can be written.  False
+          # for a template or a record the unit cannot name.
+          - def:
+              name: complete_opaque
+              args: [[decl_uid, i32]]
+              return: bool
+              body:
+                - if: { condition: { eq: [{ call: [info_has_decl, <.info, decl_uid] }, false] }, then: [{ return: false }] }
+                - decl: [rec, ref<IrDecl>, { at: [<.info.decls, decl_uid] }]
+                - if: { condition: { "||": [{ gt: [rec.template_state.len, 0] }, { lt: [{ call: [regex.search, "^(struct|class)$", rec.tag] }, 0] }, { eq: [rec.name.len, 0] }] }, then: [{ return: false }] }
+                - decl: [qualified, string, { call: [cxx_qualified, <.info, decl_uid] }]
+                - if: { condition: { gte: [{ call: [regex.search, "[<(]", qualified] }, 0] }, then: [{ return: false }] }
+                - decl: [line, string, "${rec.tag} ${qualified} {};"]
+                - decl: [cix, i32, 0]
+                - while:
+                    condition: { lt: [cix, <.model.completions.len] }
+                    body:
+                      - decl: [one, string, { at: [<.model.completions, cix] }]
+                      - if: { condition: { "&&": [{ eq: [one.len, line.len] }, { eq: [{ call: [one.index_of, line] }, 0] }] }, then: [{ return: true }] }
+                      - set: [cix, { "+": [cix, 1] }]
+                - call: [<.model.completions.push, line]
+                - return: true
+
+          # The declaration (not a definition) of the record `qualified`, else -1.
+          - def:
+              name: declared_record
+              args: [[qualified, string]]
+              return: i32
+              body:
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { lt: [idx, <.info.decls.len] }
+                    body:
+                      - decl: [rec, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - if:
+                          condition: { "&&": [{ gte: [{ call: [regex.search, "Record$", rec.kind] }, 0] }, { gt: [rec.name.len, 0] }, { gte: [{ call: [qualified.index_of, rec.name] }, 0] }] }
+                          then:
+                            - decl: [named, string, { call: [cxx_qualified, <.info, rec.uid] }]
+                            - if: { condition: { "&&": [{ eq: [named.len, qualified.len] }, { eq: [{ call: [named.index_of, qualified] }, 0] }] }, then: [{ return: rec.uid }] }
+                - return: -1
 
           - def:
               name: needs_initializers

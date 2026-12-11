@@ -93,3 +93,20 @@ int heap_unchecked(int value)
     free((void *)cell);
     return out;
 }
+
+/* Returns a block the caller owns (with a second block it points to): no
+ * leak. */
+char *heap_label(int value)
+{
+    char **pair = (char **)malloc(sizeof(char *) * 2);
+    if (pair == NULL) {
+        return NULL;
+    }
+    pair[0] = (char *)malloc(4);
+    pair[1] = NULL;
+    if (pair[0] != NULL) {
+        pair[0][0] = (char)('0' + (value & 7));
+        pair[0][1] = '\0';
+    }
+    return (char *)pair;
+}

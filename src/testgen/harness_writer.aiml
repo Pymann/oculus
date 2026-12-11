@@ -122,7 +122,7 @@
     args: [[stub, TestStub], [out, list<string>], [cplusplus, bool]]
     return: void
     body:
-      - call: [out.push, "${stub.return_type} ${stub.c_name}(${stub.signature})${stub.qualifier}"]
+      - call: [out.push, "${stub.return_type} ${stub.c_name}(${stub.signature})${stub.qualifier}${stub.init}"]
       - call: [out.push, "{"]
       - decl: [aid, i32, 0]
       - while:
@@ -223,7 +223,7 @@
                       - call: [out.push, "};"]
                 - decl: [arg_count, i32, { "/": [records.len, 2] }]
                 - call: [out.push, "static oc_stub ${record} = { \"${stub.name}\", ${kind}, ${stub.return_width}, ${{ call: [harness_table, stub.return_table] }}, ${arg_count}, ${arg_table}, 0, 0 };"]
-                - decl: [head, string, "${stub.return_type} ${stub.c_name}(${stub.signature})${stub.qualifier}"]
+                - decl: [head, string, "${stub.return_type} ${stub.c_name}(${stub.signature})${stub.qualifier}${stub.init}"]
                 - if: { condition: { lt: [stub.decl_uid, 0] }, then: [{ set: [head, "static ${head}"] }] }
                 - call: [out.push, head]
                 - call: [out.push, "{"]
@@ -538,8 +538,13 @@
     body:
       - decl: [call, string, "${func.callee}(${call_args})"]
       - decl: [stmt, string, "${call};"]
+      # a returned pointer (read or not) belongs to the caller: no leak
+      - decl: [dropped_pointer, bool, { "&&": [{ gt: [func.return_dropped.len, 0] }, { gte: [{ call: [regex.search, "\\*$", func.return_type] }, 0] }] }]
+      - decl: [keep, string, ""]
+      - if: { condition: { "||": [{ eq: [func.return_kind, AxisKind.pointer] }, dropped_pointer] }, then: [{ set: [keep, "    oc_mem_keep((const void *)oc_ret);"] }] }
+      - if: { condition: dropped_pointer, then: [{ set: [keep, "${keep}\n    (void)oc_ret;"] }] }
       - if:
-          condition: { neq: [func.return_kind, AxisKind.nothing] }
+          condition: { "||": [{ neq: [func.return_kind, AxisKind.nothing] }, dropped_pointer] }
           then:
             - if:
                 condition: { eq: [func.throws.len, 0] }
@@ -547,6 +552,7 @@
                   - call: [out.push, "    oc_mem_call(1);"]
                   - call: [out.push, "    ${func.return_type} oc_ret = ${call};"]
                   - call: [out.push, "    oc_mem_call(0);"]
+                  - if: { condition: { gt: [keep.len, 0] }, then: [{ call: [out.push, keep] }] }
                   - return: null
             - call: [out.push, "    ${func.return_type} oc_ret{};"]
             - set: [stmt, "oc_ret = ${call};"]
@@ -572,6 +578,7 @@
       - call: [out.push, "        oc_thrown = ${other};"]
       - call: [out.push, "    }"]
       - call: [out.push, "    oc_mem_call(0);"]
+      - if: { condition: { gt: [keep.len, 0] }, then: [{ call: [out.push, keep] }] }
 
 - def:
     name: harness_adapter
@@ -658,6 +665,13 @@
             - call: [out.push, "${{ at: [model.externs, eix] }}; /* declared by the unit, defined elsewhere */"]
             - set: [eix, { "+": [eix, 1] }]
       - if: { condition: { gt: [model.externs.len, 0] }, then: [{ call: [out.push, ""] }] }
+      - decl: [cix, i32, 0]
+      - while:
+          condition: { lt: [cix, model.completions.len] }
+          body:
+            - call: [out.push, "${{ at: [model.completions, cix] }} /* declared by the unit, defined elsewhere */"]
+            - set: [cix, { "+": [cix, 1] }]
+      - if: { condition: { gt: [model.completions.len, 0] }, then: [{ call: [out.push, ""] }] }
       - call: [harness_enums, model, out]
       - call: [harness_stubs, model, out]
       - call: [harness_fakes, model, out]

@@ -700,6 +700,9 @@
             - set: [stub.return_type, { call: [<.return_text, callee.type_key] }]
             - decl: [structor, bool, { eq: [{ call: [regex.search, "^CXX(Constructor|Destructor)$", callee.kind] }, 0] }]
             - if: { condition: structor, then: [{ set: [stub.return_type, ""] }] }
+            # a destructor is noexcept without saying so; written out, Clang
+            # takes it for a different exception specification
+            - if: { condition: { eq: [{ call: [regex.search, "^CXXDestructor$", callee.kind] }, 0] }, then: [{ set: [stub.qualifier, { call: [regex.replace, " *noexcept", stub.qualifier, ""] }] }] }
             - if:
                 condition: { "||": [callee.returns_void, structor] }
                 then:

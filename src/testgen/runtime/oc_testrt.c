@@ -1285,23 +1285,32 @@ typedef struct {
 } oc_observed;
 
 /* The memory mode (oc_memrt.c): weak, so a binary without it still links. */
-extern void oc_mem_start(int fail_at) __attribute__((weak));
-extern void oc_mem_mark(int in_call) __attribute__((weak));
+extern void oc_mem_start(int fail_at, const void *stack_top) __attribute__((weak));
+extern void oc_mem_mark(int in_call, const void *caller_frame) __attribute__((weak));
 extern void oc_mem_stop(int *errors, int *leaks, long long *leaked, char *text, size_t size) __attribute__((weak));
+extern void oc_mem_own(const void *ptr) __attribute__((weak));
 static int oc_memory;
 static int oc_fail_alloc;
+
+void oc_mem_keep(const void *ptr)
+{
+    if (oc_memory && oc_mem_own != NULL) {
+        oc_mem_own(ptr);
+    }
+}
 
 void oc_mem_call(int in_call)
 {
     if (oc_memory && oc_mem_mark != NULL) {
-        oc_mem_mark(in_call);
+        oc_mem_mark(in_call, __builtin_frame_address(0));
     }
 }
 
-static void oc_mem_begin(void)
+/* `stack_top`: a local of the cell's frame, above the adapter's. */
+static void oc_mem_begin(const void *stack_top)
 {
     if (oc_memory) {
-        oc_mem_start(oc_fail_alloc);
+        oc_mem_start(oc_fail_alloc, stack_top);
     }
 }
 
@@ -1412,7 +1421,7 @@ static void oc_run_cell(const oc_function *fn, const oc_arg *args, int use_fork,
             oc_catch_crashes();
             alarm(5);
             memset(&mine, 0, sizeof(mine));
-            oc_mem_begin();
+            oc_mem_begin(&mine);
             fn->run(args, &out);
             oc_mem_end(&mine);
             oc_take(fn, &out, stubs, &mine);
@@ -1442,7 +1451,7 @@ static void oc_run_cell(const oc_function *fn, const oc_arg *args, int use_fork,
         }
         return;
     }
-    oc_mem_begin();
+    oc_mem_begin(&out);
     fn->run(args, &out);
     oc_mem_end(seen);
     oc_take(fn, &out, stubs, seen);

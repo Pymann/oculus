@@ -269,6 +269,17 @@ grep -q 'return Registry::instance();' "$WORK/store/store_harness.cpp" || fail "
 (cd "$WORK/store" && ./store_test --suite store.yaml --result result.json --quiet) || fail "store: check: exit $?"
 grep -q '"crashed": [1-9]' "$WORK/store/result.json" && fail "store: crashed cells"
 grep -q '"name": "Registry::count"' "$WORK/store/result.json" || fail "store: Registry::count was not tested"
+# a pimpl class whose constructor, destructor and Impl are in another unit:
+# Impl is completed empty, the structors are stubbed, the unit links
+"$OCULUS" testgen --std c++17 -I "$SAMPLE_BUILD" -o "$WORK/driver" "$SAMPLE_BUILD/driver.cpp" 2>/dev/null || fail "driver: generate: exit $?"
+grep -q '^struct Engine::Impl {};' "$WORK/driver/driver_harness.cpp" || fail "driver: Engine::Impl is not completed"
+grep -q 'Engine::Engine() : Part(nullptr)' "$WORK/driver/driver_harness.cpp" || fail "driver: the stub constructor does not initialize its base Part"
+"$CC" -std=c99 -Wall -Wextra -Werror -c "$WORK/driver/oc_testrt.c" -o "$WORK/driver/oc_testrt.o" &&
+"$CXX" -std=c++17 -Wall -Wextra -Werror -I"$WORK/driver" -I"$SAMPLE_BUILD" \
+    "$WORK/driver/driver_harness.cpp" "$WORK/driver/oc_testrt.o" -o "$WORK/driver/driver_test" || fail "driver: build"
+(cd "$WORK/driver" && ./driver_test --suite driver.yaml --record --quiet) || fail "driver: record: exit $?"
+(cd "$WORK/driver" && ./driver_test --suite driver.yaml --result result.json --quiet) || fail "driver: check: exit $?"
+grep -q '"name": "drive"' "$WORK/driver/result.json" || fail "driver: drive was not tested"
 
 # 12. The memory mode: linked with oc_memrt.c, --memory finds the overflow, the
 # double free and the leak of heap.c; --fail-alloc 1 lets the first allocation
@@ -291,6 +302,7 @@ grep -q '"crashed": [1-9]' "$WORK/mem/result.json" && fail "heap: crashed cells 
 grep -q '"memory: double free (a block of 8 bytes allocated at heap_twice+' "$WORK/mem/result.json" || fail "heap: the double free is not named"
 grep -q '"memory: memset of 12 bytes at offset 0: overflow (a block of 8 bytes' "$WORK/mem/result.json" || fail "heap: the overflow is not named"
 grep -q '"leak: 1 block(s), 16 bytes not freed (the first allocated at heap_keep+' "$WORK/mem/result.json" || fail "heap: the leak is not named"
+grep -A40 '"name": "heap_label"' "$WORK/mem/result.json" | grep -m1 '"memory_errors"' | grep -q '"leaking_cells": 0' || fail "heap: the block heap_label returns counts as a leak"
 grep -A40 '"name": "heap_sum"' "$WORK/mem/result.json" | grep -m1 '"memory_errors"' | grep -q '"memory_errors": 0, "leaking_cells": 0' || fail "heap: heap_sum is not clean"
 (cd "$WORK/mem" && ./heap_test --suite heap.yaml --fail-alloc 1 --result failing.json --quiet 2>/dev/null)
 grep -A1 '"name": "heap_checked"' "$WORK/mem/failing.json" | grep -q '"failed": [1-9][0-9]*, "crashed": 0' || fail "heap: heap_checked did not return -1 on a failed allocation"

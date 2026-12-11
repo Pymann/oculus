@@ -25,6 +25,9 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <execinfo.h>
+#include <link.h>
+#include <setjmp.h>
+#include <stdlib.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -54,6 +57,7 @@ typedef struct {
     void *site[OC_MEM_FRAMES]; /* the allocating call and its callers */
     int state;
     int in_call;        /* allocated during the call under test */
+    int reached;        /* oc_mem_stop: reachable from a root */
 } oc_mem_slot;
 
 static oc_mem_slot oc_slots[OC_MEM_SLOTS];
@@ -72,6 +76,15 @@ static int oc_call_allocs;
 static __thread int oc_busy;
 static volatile int oc_lock_word;
 
+#define OC_MEM_KEPT 16
+/* State that holds block addresses: left out of the scan for roots. */
+static struct {
+    uintptr_t low;                   /* the span of tracked blocks */
+    uintptr_t high;
+    const void *kept[OC_MEM_KEPT];   /* what the call returned */
+} oc_own = { UINTPTR_MAX, 0, { NULL } };
+static int oc_kept_count;
+static uintptr_t oc_stack_top;   /* the cell's frame, above the adapter */
 static int oc_errors;
 static char oc_first[360];
 
@@ -271,6 +284,14 @@ static void *oc_track(size_t size, const void *site)
         }
         slot->state = SLOT_LIVE;
         slot->in_call = oc_mem_in_call;
+        slot->reached = 0;
+        if (slot->user < oc_own.low) {
+            oc_own.low = slot->user;
+        }
+        /* a pointer just past the end (an empty array after a header) holds too */
+        if (slot->user + size + 1 > oc_own.high) {
+            oc_own.high = slot->user + size + 1;
+        }
         oc_recent[oc_recent_count % OC_MEM_RECENT] = idx;
         oc_recent_count++;
         if (oc_cell_count < OC_MEM_CELL) {
@@ -581,8 +602,9 @@ char *strcpy(char *target, const char *source)
 
 /* ----------------------------------------------- the test runtime's hooks */
 
-void oc_mem_start(int fail_at)
+void oc_mem_start(int fail_at, const void *stack_top)
 {
+    oc_stack_top = (uintptr_t)stack_top;
     oc_lock();
     oc_errors = 0;
     oc_first[0] = '\0';
@@ -590,12 +612,188 @@ void oc_mem_start(int fail_at)
     oc_call_allocs = 0;
     oc_mem_in_call = 0;
     oc_cell_count = 0;
+    oc_kept_count = 0;
     oc_unlock();
     oc_mem_on = 1;
 }
 
-void oc_mem_mark(int in_call)
+/* The adapter keeps what the call returned: the caller owns it, so it and
+ * what it points to are no leak. */
+void oc_mem_own(const void *ptr)
 {
+    if (oc_mem_on && oc_kept_count < OC_MEM_KEPT) {
+        oc_own.kept[oc_kept_count++] = ptr;
+    }
+}
+
+/* ------------------------------------------------- reachability (leaks) */
+
+/* When the call returns, every block it allocated that nothing points to is
+ * a leak: the roots are the stack of the test (the adapter's locals and what
+ * the call returned, the registers spilled by setjmp), the program's globals,
+ * the blocks allocated before the call (a fixture, a factory's object) and the
+ * pointers the adapter kept.  A pointer into a block counts (a refcounted
+ * string's header comes first).  Conservative: any word that looks like an
+ * address of a block keeps it. */
+
+typedef struct {
+    uintptr_t user;
+    size_t size;
+    int idx;
+} oc_span;
+
+typedef struct {
+    oc_span *spans;     /* the live blocks of the cell, by address */
+    int span_count;
+    int *stack;         /* blocks to scan */
+    int count;
+    int room;
+} oc_marks;
+
+
+static int oc_span_order(const void *one, const void *two)
+{
+    uintptr_t left = ((const oc_span *)one)->user;
+    uintptr_t right = ((const oc_span *)two)->user;
+    return left < right ? -1 : (left > right ? 1 : 0);
+}
+
+/* Marks the live block holding `word`, if any. */
+static void oc_mark_word(uintptr_t word, oc_marks *marks)
+{
+    int low = 0;
+    int high = marks->span_count - 1;
+    int found = -1;
+    if (word < oc_own.low || word >= oc_own.high) {
+        return;
+    }
+    while (low <= high) {
+        int mid = low + (high - low) / 2;
+        if (marks->spans[mid].user <= word) {
+            found = mid;
+            low = mid + 1;
+        } else {
+            high = mid - 1;
+        }
+    }
+    if (found < 0 || word > marks->spans[found].user + marks->spans[found].size) {
+        return;
+    }
+    found = marks->spans[found].idx;
+    if (oc_slots[found].reached) {
+        return;
+    }
+    oc_slots[found].reached = 1;
+    if (marks->count == marks->room) {
+        int room = marks->room > 0 ? marks->room * 2 : 1024;
+        int *grown = (int *)__libc_realloc(marks->stack, sizeof(int) * (size_t)room);
+        if (grown == NULL) {
+            return;
+        }
+        marks->stack = grown;
+        marks->room = room;
+    }
+    marks->stack[marks->count++] = found;
+}
+
+static void oc_mark_range(const void *start, size_t bytes, oc_marks *marks)
+{
+    uintptr_t at = ((uintptr_t)start + sizeof(uintptr_t) - 1) & ~(uintptr_t)(sizeof(uintptr_t) - 1);
+    uintptr_t end = (uintptr_t)start + bytes;
+    uintptr_t slots_low = (uintptr_t)oc_slots;
+    uintptr_t slots_high = slots_low + sizeof(oc_slots);
+    uintptr_t own_low = (uintptr_t)&oc_own;
+    uintptr_t own_high = own_low + sizeof(oc_own);
+    for (; at + sizeof(uintptr_t) <= end; at += sizeof(uintptr_t)) {
+        if (at >= slots_low && at < slots_high) {
+            at = slots_high - sizeof(uintptr_t);
+            continue;
+        }
+        if (at >= own_low && at < own_high) {
+            continue;
+        }
+        oc_mark_word(*(const uintptr_t *)at, marks);
+    }
+}
+
+/* The writable segments of the program (its globals) are roots. */
+static int oc_mark_globals(struct dl_phdr_info *info, size_t size, void *data)
+{
+    int idx;
+    (void)size;
+    if (info->dlpi_name != NULL && info->dlpi_name[0] != '\0') {
+        return 0;
+    }
+    for (idx = 0; idx < info->dlpi_phnum; idx++) {
+        const ElfW(Phdr) *seg = &info->dlpi_phdr[idx];
+        if (seg->p_type == PT_LOAD && (seg->p_flags & PF_W) != 0) {
+            oc_mark_range((const void *)(info->dlpi_addr + seg->p_vaddr), seg->p_memsz, (oc_marks *)data);
+        }
+    }
+    return 1;
+}
+
+static void oc_reach(uintptr_t stack_low, const void *regs, size_t regs_size)
+{
+    oc_marks marks;
+    int whole = oc_cell_count > OC_MEM_CELL;
+    int count = whole ? OC_MEM_SLOTS : oc_cell_count;
+    int pos;
+    memset(&marks, 0, sizeof(marks));
+    marks.spans = (oc_span *)__libc_malloc(sizeof(oc_span) * (size_t)(count > 0 ? count : 1));
+    if (marks.spans == NULL) {
+        return;
+    }
+    for (pos = 0; pos < count; pos++) {
+        int idx = whole ? pos : oc_cell_slots[pos];
+        const oc_mem_slot *slot = &oc_slots[idx];
+        if (slot->state == SLOT_LIVE) {
+            marks.spans[marks.span_count].user = slot->user;
+            marks.spans[marks.span_count].size = slot->size;
+            marks.spans[marks.span_count].idx = idx;
+            marks.span_count++;
+        }
+    }
+    qsort(marks.spans, (size_t)marks.span_count, sizeof(oc_span), oc_span_order);
+    for (pos = 0; pos < marks.span_count; pos++) {
+        if (!oc_slots[marks.spans[pos].idx].in_call) {
+            oc_mark_word(marks.spans[pos].user, &marks);
+        }
+    }
+    for (pos = 0; pos < oc_kept_count; pos++) {
+        oc_mark_word((uintptr_t)oc_own.kept[pos], &marks);
+    }
+    if (stack_low != 0 && oc_stack_top > stack_low) {
+        oc_mark_range((const void *)stack_low, oc_stack_top - stack_low, &marks);
+    }
+    oc_mark_range(regs, regs_size, &marks);
+    (void)dl_iterate_phdr(oc_mark_globals, &marks);
+    while (marks.count > 0) {
+        const oc_mem_slot *slot = &oc_slots[marks.stack[--marks.count]];
+        oc_mark_range((const void *)slot->user, slot->size, &marks);
+    }
+    __libc_free(marks.stack);
+    __libc_free(marks.spans);
+}
+
+/* Right after the call (0): what is reachable now is the caller's. */
+__attribute__((noinline)) void oc_mem_mark(int in_call, const void *caller_frame)
+{
+    if (!in_call && oc_mem_in_call && oc_mem_on && !oc_busy) {
+        jmp_buf regs;
+        oc_mem_in_call = 0;
+        oc_busy = 1;
+        /* setjmp leaves the signal mask part as it was: stale words */
+        oc_fill(&regs, 0, sizeof(regs));
+        (void)setjmp(regs);
+        oc_lock();
+        /* from oc_mem_call's frame up: the adapter's frame; not the dead
+         * frames of the call below it, whose stale words would hide a leak */
+        oc_reach((uintptr_t)caller_frame, &regs, sizeof(regs));
+        oc_unlock();
+        oc_busy = 0;
+        return;
+    }
     oc_mem_in_call = in_call;
 }
 
@@ -626,14 +824,15 @@ void oc_mem_stop(int *errors, int *leaks, long long *leaked, char *text, size_t 
                 oc_fill(oc_base(slot), OC_MEM_FRONT, OC_MEM_GUARD);
                 oc_fill(oc_base(slot) + OC_MEM_GUARD + slot->size, OC_MEM_BACK, OC_MEM_GUARD);
             }
-            if (slot->in_call) {
+            if (slot->in_call && !slot->reached) {
                 (*leaks)++;
                 *leaked += (long long)slot->size;
                 if (first_leak < 0) {
                     first_leak = idx;
                 }
-                slot->in_call = 0;
             }
+            slot->in_call = 0;
+            slot->reached = 0;
         } else if (slot->state == SLOT_FREED && !oc_all((const void *)slot->user, OC_MEM_DEAD, slot->size)) {
             oc_report("write after free", slot, NULL);
             oc_fill((void *)slot->user, OC_MEM_DEAD, slot->size);
@@ -646,8 +845,20 @@ void oc_mem_stop(int *errors, int *leaks, long long *leaked, char *text, size_t 
         snprintf(text, size, "%s", oc_first);
     } else if (first_leak >= 0) {
         char made[96];
-        oc_site_text(oc_caller(oc_slots[first_leak].site), made, sizeof(made));
-        snprintf(text, size, "%d block(s), %lld bytes not freed (the first allocated at %s)", *leaks, *leaked, made);
+        char from[96];
+        const void *const *frames = (const void *const *)oc_slots[first_leak].site;
+        const void *site = oc_caller(oc_slots[first_leak].site);
+        int frame = 0;
+        while (frame + 1 < OC_MEM_FRAMES && frames[frame] != site) {
+            frame++;
+        }
+        oc_site_text(site, made, sizeof(made));
+        if (frame + 1 < OC_MEM_FRAMES && frames[frame + 1] != NULL) {
+            oc_site_text(frames[frame + 1], from, sizeof(from));
+            snprintf(text, size, "%d block(s), %lld bytes not freed (the first allocated at %s, called from %s)", *leaks, *leaked, made, from);
+        } else {
+            snprintf(text, size, "%d block(s), %lld bytes not freed (the first allocated at %s)", *leaks, *leaked, made);
+        }
     } else if (size > 0) {
         text[0] = '\0';
     }

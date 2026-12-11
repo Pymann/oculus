@@ -194,6 +194,11 @@ static memory, so no constructor is needed). Not stubbed: templates, deleted,
 defaulted and pure functions, friends, conversion operators, functions in an
 anonymous namespace, constructors of classes with const or reference members,
 and functions of libraries outside the project (they come from the library).
+A stub constructor gives a base without a constructor without arguments its
+arguments (`Engine::Engine() : Part(nullptr)`, pointers null, scalars `{}`). A
+class that holds a `std::unique_ptr` to a record the unit only declares (the
+pimpl `struct Impl;`) gets that record completed empty in the harness
+(`struct Engine::Impl {};`), so its constructor and destructor can be stubbed.
 Template instantiations are tested only from headers of the project, not from
 those of libraries.
 

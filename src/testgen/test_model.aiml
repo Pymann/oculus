@@ -106,3 +106,5 @@
       # only there so the harness links (a function the unit declares but no
       # tested function calls): a plain body, no record, no axis
       - [link_only, bool, false]
+      # a constructor's initializers for bases that need arguments (" : B(nullptr)")
+      - [init, string, ""]
