@@ -458,7 +458,7 @@ a quarantine of 2048 blocks before it really goes back. `memcpy`, `memmove`,
 | double free | free or realloc of a block in the quarantine | `memory: double free ...`, fails the run (the free is not passed on, so there is no crash) |
 | bad free | free of a pointer inside a block | `memory: ...`, fails the run |
 | write after free | a quarantined block no longer all 0xDD at the end of the cell | `memory: write after free ...`, fails the run |
-| leak | a block allocated during the call (between the adapter's `oc_mem_call(1)` and `oc_mem_call(0)`) still live at the end of the cell | `leak: N block(s), B bytes not freed (the first allocated at ...)`, counted, does not fail |
+| leak | a block the calling thread allocated during the call (between the adapter's `oc_mem_call(1)` and `oc_mem_call(0)`) that nothing reaches when the call returns | `leak: N block(s), B bytes not freed (the first allocated at ..., called from ...)`, counted, does not fail |
 
 Findings go into the `failures` of the result (problem `memory: ...` or
 `leak: ...`) and to stderr (`MEMORY f(args): ...`, `LEAK f(args): ...`); each
@@ -467,8 +467,18 @@ summary line `memory: E cells with errors, L cells leaked B bytes`. The place is
 the first frame outside the runtime and the C and C++ libraries:
 `heap_keep+0x19` (`box_leak(int)+0x19` for C++) when the binary is linked with
 `-rdynamic`, else `heap_test+0x2786` for `addr2line -f -e heap_test 0x2786`.
-A block the function returns and the harness keeps counts as a leak, so does a
-cache the code fills on first use.
+With `--memory` every block is tracked from the start of the program (a
+constructor of `oc_memrt.c` reads the arguments), so what the unit builds
+before the first cell can be followed too. Reachable means: some word of the
+adapter's stack frame (its locals, the returned value) or registers, of the
+globals and `thread_local` variables of the program and its libraries, of the
+environment, of the thread's pthread keys, of a block from before the call (a
+fixture, a factory's object, a global table), or of a block reached from those
+holds an address in the block (a pointer into it counts: a refcounted string's header comes first). A
+returned object, a cache a global holds and a buffer stdio keeps are therefore
+no leak; a block only another thread's stack holds would be one, so blocks
+other threads allocate during the call (a sound server's) are not counted. The
+scan is conservative: a stale word that looks like an address hides a leak.
 
 `--fail-alloc N` (implies `--memory`) makes the Nth allocation of each call
 return null (operator new then throws `std::bad_alloc`): a function that checks

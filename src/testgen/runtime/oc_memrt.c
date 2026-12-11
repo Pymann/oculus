@@ -26,12 +26,14 @@
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <link.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <stdlib.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 extern void *__libc_malloc(size_t size);
 extern void *__libc_calloc(size_t count, size_t size);
@@ -70,7 +72,9 @@ static int oc_cell_slots[OC_MEM_CELL];
 static int oc_cell_count;
 
 static volatile int oc_mem_on;      /* between oc_mem_start and oc_mem_stop */
+static volatile int oc_tracking;    /* the binary runs with --memory: track every block */
 static volatile int oc_mem_in_call; /* between oc_mem_call(1) and oc_mem_call(0) */
+static pthread_t oc_call_thread;     /* the thread that makes the call */
 static int oc_fail_at;
 static int oc_call_allocs;
 static __thread int oc_busy;
@@ -283,7 +287,8 @@ static void *oc_track(size_t size, const void *site)
             }
         }
         slot->state = SLOT_LIVE;
-        slot->in_call = oc_mem_in_call;
+        /* what other threads allocate meanwhile (a sound server's) is theirs */
+        slot->in_call = oc_mem_in_call && pthread_equal(pthread_self(), oc_call_thread);
         slot->reached = 0;
         if (slot->user < oc_own.low) {
             oc_own.low = slot->user;
@@ -353,6 +358,35 @@ static int oc_watching(void)
     return oc_mem_on && !oc_busy;
 }
 
+/* Blocks are tracked from the start when the binary runs with --memory, so
+ * a global the unit built before the first cell (a cache's table) is a block
+ * the leak scan can follow. */
+static int oc_tracks(void)
+{
+    return oc_tracking && !oc_busy;
+}
+
+/* glibc passes argc and argv to the constructors of the program. */
+/* The size of glibc's thread descriptor (its pthread keys), 0 if unknown. */
+static size_t oc_thread_size;
+
+__attribute__((constructor(101))) static void oc_mem_arguments(int argc, char **argv)
+{
+    const unsigned int *size;
+    int idx;
+    oc_busy = 1;
+    size = (const unsigned int *)dlsym(RTLD_DEFAULT, "_thread_db_sizeof_pthread");
+    oc_busy = 0;
+    if (size != NULL) {
+        oc_thread_size = *size;
+    }
+    for (idx = 1; argv != NULL && idx < argc; idx++) {
+        if (strcmp(argv[idx], "--memory") == 0 || strcmp(argv[idx], "--fail-alloc") == 0) {
+            oc_tracking = 1;
+        }
+    }
+}
+
 static void oc_free_at(void *ptr, const void *where)
 {
     int idx;
@@ -394,7 +428,7 @@ static int oc_fails_now(void)
 void *malloc(size_t size)
 {
     void *out;
-    if (!oc_watching()) {
+    if (!oc_tracks()) {
         return __libc_malloc(size);
     }
     if (oc_fails_now()) {
@@ -409,7 +443,7 @@ void *malloc(size_t size)
 void *calloc(size_t count, size_t size)
 {
     void *out;
-    if (!oc_watching()) {
+    if (!oc_tracks()) {
         return __libc_calloc(count, size);
     }
     if (size != 0 && count > (size_t)-1 / size) {
@@ -444,7 +478,7 @@ void *realloc(void *ptr, size_t size)
     void *out;
     const void *where = __builtin_return_address(0);
     if (ptr == NULL) {
-        if (!oc_watching()) {
+        if (!oc_tracks()) {
             return __libc_malloc(size);
         }
         if (oc_fails_now()) {
@@ -478,7 +512,7 @@ void *realloc(void *ptr, size_t size)
         oc_busy = 0;
         return NULL;
     }
-    if (oc_mem_on && oc_fails_now()) {
+    if (oc_fails_now()) {
         oc_busy = 0;
         return NULL;
     }
@@ -630,8 +664,9 @@ void oc_mem_own(const void *ptr)
 
 /* When the call returns, every block it allocated that nothing points to is
  * a leak: the roots are the stack of the test (the adapter's locals and what
- * the call returned, the registers spilled by setjmp), the program's globals,
- * the blocks allocated before the call (a fixture, a factory's object) and the
+ * the call returned, the registers spilled by setjmp), the globals and
+ * thread_local variables of the program and its libraries, the blocks
+ * allocated before the call (a fixture, a factory's object) and the
  * pointers the adapter kept.  A pointer into a block counts (a refcounted
  * string's header comes first).  Conservative: any word that looks like an
  * address of a block keeps it. */
@@ -716,21 +751,44 @@ static void oc_mark_range(const void *start, size_t bytes, oc_marks *marks)
     }
 }
 
-/* The writable segments of the program (its globals) are roots. */
+/* The writable segments of the program and of every library loaded (their
+ * globals: a stdio buffer, a library dlopen loaded) are roots. */
 static int oc_mark_globals(struct dl_phdr_info *info, size_t size, void *data)
 {
     int idx;
     (void)size;
-    if (info->dlpi_name != NULL && info->dlpi_name[0] != '\0') {
-        return 0;
-    }
     for (idx = 0; idx < info->dlpi_phnum; idx++) {
         const ElfW(Phdr) *seg = &info->dlpi_phdr[idx];
         if (seg->p_type == PT_LOAD && (seg->p_flags & PF_W) != 0) {
             oc_mark_range((const void *)(info->dlpi_addr + seg->p_vaddr), seg->p_memsz, (oc_marks *)data);
         }
+        /* this thread's thread_local variables of the object */
+        if (seg->p_type == PT_TLS && info->dlpi_tls_data != NULL) {
+            oc_mark_range(info->dlpi_tls_data, seg->p_memsz, (oc_marks *)data);
+        }
     }
-    return 1;
+    return 0;
+}
+
+static void oc_drain(oc_marks *marks)
+{
+    while (marks->count > 0) {
+        const oc_mem_slot *slot = &oc_slots[marks->stack[--marks->count]];
+        oc_mark_range((const void *)slot->user, slot->size, marks);
+    }
+}
+
+/* A block of the call nothing reached yet. */
+static int oc_unreached(const oc_marks *marks)
+{
+    int pos;
+    for (pos = 0; pos < marks->span_count; pos++) {
+        const oc_mem_slot *slot = &oc_slots[marks->spans[pos].idx];
+        if (slot->in_call && !slot->reached) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static void oc_reach(uintptr_t stack_low, const void *regs, size_t regs_size)
@@ -768,9 +826,26 @@ static void oc_reach(uintptr_t stack_low, const void *regs, size_t regs_size)
     }
     oc_mark_range(regs, regs_size, &marks);
     (void)dl_iterate_phdr(oc_mark_globals, &marks);
-    while (marks.count > 0) {
-        const oc_mem_slot *slot = &oc_slots[marks.stack[--marks.count]];
-        oc_mark_range((const void *)slot->user, slot->size, &marks);
+    /* the environment (setenv keeps the strings it is given) and the
+     * thread's pthread keys (pthread_setspecific, OpenSSL's state) */
+    for (pos = 0; environ != NULL && environ[pos] != NULL; pos++) {
+        oc_mark_word((uintptr_t)environ[pos], &marks);
+    }
+    if (oc_thread_size > 0) {
+        oc_mark_range((const void *)pthread_self(), oc_thread_size, &marks);
+    }
+    oc_drain(&marks);
+    if (oc_unreached(&marks)) {
+        /* still candidates: the blocks from before the cell (the unit's
+         * globals built at start, the harness') are roots too */
+        int idx;
+        for (idx = 0; idx < OC_MEM_SLOTS; idx++) {
+            const oc_mem_slot *slot = &oc_slots[idx];
+            if (slot->state == SLOT_LIVE && !slot->in_call) {
+                oc_mark_range((const void *)slot->user, slot->size, &marks);
+            }
+        }
+        oc_drain(&marks);
     }
     __libc_free(marks.stack);
     __libc_free(marks.spans);
@@ -793,6 +868,9 @@ __attribute__((noinline)) void oc_mem_mark(int in_call, const void *caller_frame
         oc_unlock();
         oc_busy = 0;
         return;
+    }
+    if (in_call) {
+        oc_call_thread = pthread_self();
     }
     oc_mem_in_call = in_call;
 }
