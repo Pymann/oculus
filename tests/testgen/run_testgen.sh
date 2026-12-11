@@ -16,6 +16,11 @@
 #      file list: the suite equals expected_controller.yaml, the harness builds
 #      with -Werror, record and check pass without a crash, and a mutant of the
 #      clamp in ctl_sample is caught.
+#   8. tests/testgen/sample_cpp (C++: namespaces, overloads, references, methods
+#      with an object built through the constructor, a fake for an abstract
+#      class, exceptions as `throws`): the suite equals expected_meter.yaml, the
+#      C++ harness builds with -Werror, record and check pass without a crash, and
+#      a mutant of the clamp in meter::poll is caught.
 # Usage: tests/testgen/run_testgen.sh OCULUS   (exit 0 when all checks pass)
 set -u
 OCULUS="$(realpath "$1")"
@@ -110,6 +115,31 @@ build_c "$WORK/ctl_mutant_out" "$WORK/ctl_mutant" || fail "controller: build mut
 [ $? -eq 1 ] || fail "controller: the mutant clamp 1001 was not caught"
 "$OCULUS" testgen report -o "$WORK/ctl.html" "$WORK/ctl/result.json" || fail "controller: report: exit $?"
 [ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/ctl.html" "${TESTGEN_REPORT%.html}_controller.html"
+
+# 8. The C++ sample: the harness is C++, the runtime stays C.
+SAMPLE_CPP="$HERE/sample_cpp"
+CXX="${CXX:-$(command -v clang++ || command -v c++)}"
+"$OCULUS" testgen --std c++17 -I "$SAMPLE_CPP" -o "$WORK/cpp" "$SAMPLE_CPP/meter.cpp" 2>/dev/null || fail "meter: generate: exit $?"
+diff -u "$HERE/expected_meter.yaml" "$WORK/cpp/meter.yaml" || fail "meter: suite differs from expected_meter.yaml"
+build_cpp() { # build_cpp OUT_DIR SOURCE_DIR
+    "$CC" -std=c99 -Wall -Wextra -Werror -c "$1/oc_testrt.c" -o "$1/oc_testrt.o" &&
+    "$CXX" -std=c++17 -Wall -Wextra -Werror -I"$1" -I"$2" "${cover[@]}" \
+        "$1/meter_harness.cpp" "$1/oc_testrt.o" -o "$1/meter_test"
+}
+build_cpp "$WORK/cpp" "$SAMPLE_CPP" || fail "meter: build"
+(cd "$WORK/cpp" && ./meter_test --suite meter.yaml --record --quiet) || fail "meter: record: exit $?"
+(cd "$WORK/cpp" && ./meter_test --suite meter.yaml --result result.json --quiet) || fail "meter: check: exit $?"
+grep -q '"crashed": [1-9]' "$WORK/cpp/result.json" && fail "meter: crashed cells"
+grep -q 'std::overflow_error' "$WORK/cpp/meter.yaml" || fail "meter: the overflow_error of checked_div was not recorded"
+mkdir -p "$WORK/cpp_mutant" "$WORK/cpp_mutant_out"
+cp "$SAMPLE_CPP"/*.hpp "$WORK/cpp_mutant/"
+sed 's/value > 100 ? 100 : value/value > 101 ? 101 : value/' "$SAMPLE_CPP/meter.cpp" > "$WORK/cpp_mutant/meter.cpp"
+cp "$WORK/cpp/meter_harness.cpp" "$WORK/cpp/oc_testrt.c" "$WORK/cpp/oc_testrt.h" "$WORK/cpp/meter.yaml" "$WORK/cpp_mutant_out/"
+build_cpp "$WORK/cpp_mutant_out" "$WORK/cpp_mutant" || fail "meter: build mutant"
+(cd "$WORK/cpp_mutant_out" && ./meter_test --suite meter.yaml --quiet >/dev/null)
+[ $? -eq 1 ] || fail "meter: the mutant clamp 101 was not caught"
+"$OCULUS" testgen report -o "$WORK/cpp.html" "$WORK/cpp/result.json" || fail "meter: report: exit $?"
+[ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/cpp.html" "${TESTGEN_REPORT%.html}_meter.html"
 
 [ "$fails" -eq 0 ] && echo "testgen: all checks passed"
 exit $((fails > 0))

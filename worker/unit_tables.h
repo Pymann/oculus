@@ -238,6 +238,8 @@ struct DeclRec {
     bool copy_or_move = false;      // constructors: a copy or move constructor
     Pos pointer_pos;                // the * of a declarator whose written type is a pointer
     std::string ref_qualifier;      // member functions: "", "&" or "&&"
+    std::string access;             // class members: "public", "protected" or "private"
+    std::string virtuality;         // member functions: "virtual" or "pure"
     std::string returns_kind;       // functions: "reference" or "pointer" when the return type is one
     bool is_referenced = false;     // variables and parameters: named somewhere (Clang's isReferenced)
     bool maybe_unused = false;      // [[maybe_unused]] or __attribute__((unused))
@@ -861,6 +863,9 @@ public:
             rec.group_uid = known->second;
         }
         rec.odr_definition = odr_definition(decl);
+        if (isa<CXXRecordDecl>(decl->getDeclContext()) && decl->getAccess() != AS_none) {
+            rec.access = decl->getAccess() == AS_public ? "public" : decl->getAccess() == AS_protected ? "protected" : "private";
+        }
         if (rec.external_linkage || rec.internal_linkage) fill_link_facts(decl, rec);
         rec.template_state = template_state(decl);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) rec.flow = flow_.function_flow(fn);
@@ -873,6 +878,7 @@ public:
             if (const auto *method = dyn_cast<CXXMethodDecl>(fn)) {
                 rec.ref_qualifier = method->getRefQualifier() == RQ_LValue ? "&"
                                   : method->getRefQualifier() == RQ_RValue ? "&&" : "";
+                rec.virtuality = method->isPureVirtual() ? "pure" : method->isVirtual() ? "virtual" : "";
             }
             if (const auto *ctor = dyn_cast<CXXConstructorDecl>(fn)) {
                 rec.is_explicit = ctor->isExplicit();

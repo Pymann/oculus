@@ -29,7 +29,7 @@
           body:
             - decl: [line, string, { at: [lines, idx] }]
             - set: [idx, { "+": [idx, 1] }]
-            - decl: [head, list<string>, { call: [regex.find, "^  ([A-Za-z_][A-Za-z0-9_]*):\\s*$", line] }]
+            - decl: [head, list<string>, { call: [regex.find, "^  ([A-Za-z_~][^ ].*):\\s*$", line] }]
             - if:
                 condition: { gt: [head.len, 1] }
                 then:
@@ -65,7 +65,7 @@
           body:
             - decl: [line, string, { at: [lines, idx] }]
             - if:
-                condition: { eq: [{ call: [regex.search, "^  [A-Za-z_][A-Za-z0-9_]*:\\s*$", line] }, 0] }
+                condition: { eq: [{ call: [regex.search, "^  [A-Za-z_~][^ ].*:\\s*$", line] }, 0] }
                 then:
                   - set: [heading, false]
                 else:

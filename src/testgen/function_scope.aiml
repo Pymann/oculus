@@ -6,6 +6,7 @@
 - import: "src/ir/ir.aiml"
 - import: "src/testgen/test_unit.aiml"
 - import: "src/testgen/axis_values.aiml"
+- import: "src/testgen/type_shapes.aiml"
 
 - class:
     name: FunctionScope
@@ -354,3 +355,34 @@
             - if: { condition: { eq: [<.scope.len, 0] }, then: [{ return: -1 }] }
             - decl: [first, IrNode, { at: [<.info.nodes, { at: [<.scope, 0] }] }]
             - return: first.function_uid
+
+      # The types of the exceptions the function throws (`throw T(..)`), each once,
+      # in the order written.
+      - def:
+          name: thrown_types
+          args: []
+          return: list<string>
+          body:
+            - decl: [out, list<string>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.scope.len] }
+                body:
+                  - decl: [at_idx, i32, { at: [<.scope, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
+                  - if:
+                      condition: { eq: [{ call: [regex.search, "^CXXThrowExpr$", one.kind] }, 0] }
+                      then:
+                        - decl: [kids, list<i32>, { call: [<.children_of, at_idx] }]
+                        - if:
+                            condition: { gt: [kids.len, 0] }
+                            then:
+                              - decl: [thrown, IrNode, { at: [<.info.nodes, { at: [kids, 0] }] }]
+                              - decl: [canon_uid, i32, { call: [shape_canonical, <.info, thrown.type_uid] }]
+                              - if:
+                                  condition: { gte: [canon_uid, 0] }
+                                  then:
+                                    - decl: [named, IrType, { at: [<.info.types, canon_uid] }]
+                                    - if: { condition: { eq: [{ call: [name_listed, out, named.name] }, false] }, then: [{ call: [out.push, named.name] }] }
+            - return: out

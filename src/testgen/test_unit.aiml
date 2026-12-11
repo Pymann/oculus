@@ -18,6 +18,8 @@
       - [source_name, string, ""]
       - [stem, string, ""]
       - [has_main, bool, false]
+      # the unit is C++: the harness is C++ (<stem>_harness.cpp)
+      - [cplusplus, bool, false]
       - [max_cases, i32, 64]
       - [functions, list<TestFunction>]
       - [stubs, list<TestStub>]
@@ -25,6 +27,7 @@
       # definitions the harness adds for global variables the unit only declares
       # (`extern int g;` defined elsewhere): "int g"
       - [externs, list<string>]
+      - [fakes, list<TestFake>]
       - [problem, string, ""]
 
 # A constant the IR proves for an expression (src/testgen/model_builder.aiml):

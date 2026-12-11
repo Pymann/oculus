@@ -83,7 +83,7 @@
     args: [[func, TestFunction], [out, list<string>]]
     return: void
     body:
-      - call: [out.push, "  ${func.name}:"]
+      - call: [out.push, "  ${func.key}:"]
       - call: [out.push, "    line: ${func.line}"]
       - if:
           condition: { gt: [func.skipped.len, 0] }

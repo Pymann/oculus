@@ -17,9 +17,13 @@
 #                   harness takes the calls
 #   global          a global variable the function uses: one leaf, set before
 #                   the call; not const: an output after the call
+#   scalar_ref      a reference to a non-const scalar (C++): one leaf, the value
+#                   an output after the call
+#   fake            a reference or pointer to an abstract class (C++): an object
+#                   of a fake subclass of the harness (a pointer: a pointer leaf)
 - enum:
     name: ParamShape
-    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global]
+    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake]
 
 # `ctype` is the type of the local the adapter builds (the struct, the pointed-to
 # scalar), `fields` the member path of each field leaf (".mode", ".sub.a").
@@ -50,3 +54,12 @@
       - [enum_table, string, ""]
       - [expr, string, ""]
       - [guard, i32, -1]
+
+# A subclass of an abstract class, defined by the harness: every pure virtual
+# method forwards to the stub of the method (`Base::method`, the link seam).
+- model:
+    name: TestFake
+    fields:
+      - [name, string, ""]
+      - [base, string, ""]
+      - [lines, list<string>]

@@ -297,7 +297,7 @@ static oc_node *oc_parse_flow(oc_flow *flow)
             char *key;
             oc_skip_space(flow);
             start = flow->pos;
-            while (*flow->pos != '\0' && *flow->pos != ':') {
+            while (*flow->pos != '\0' && !(flow->pos[0] == ':' && (flow->pos[1] == ' ' || flow->pos[1] == '\0'))) {
                 flow->pos++;
             }
             if (*flow->pos != ':') {
@@ -373,6 +373,20 @@ static int oc_next_line(const oc_doc *doc, int from)
 static oc_node *oc_parse_block(const oc_doc *doc, int *at, int indent, int *last);
 
 /* The value of `key:` whose rest of line is empty: a deeper block, or null. */
+/* The colon that ends a mapping key: one followed by a space or the end of
+ * the line, so that keys such as "meter::clamp" keep their colons. */
+static const char *oc_key_colon(const char *text)
+{
+    const char *at = text;
+    while ((at = strchr(at, ':')) != NULL) {
+        if (at[1] == ' ' || at[1] == '\0') {
+            return at;
+        }
+        at++;
+    }
+    return NULL;
+}
+
 static oc_node *oc_parse_nested(const oc_doc *doc, int *at, int indent, int *last)
 {
     int next = oc_next_line(doc, *at);
@@ -409,7 +423,7 @@ static oc_node *oc_parse_block(const oc_doc *doc, int *at, int indent, int *last
             line = oc_next_line(doc, line + 1);
             continue;
         } else {
-            const char *colon = strchr(text, ':');
+            const char *colon = oc_key_colon(text);
             char *key;
             oc_node *value;
             int after;

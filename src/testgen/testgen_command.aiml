@@ -6,7 +6,7 @@
 # the analysis; its test model gives
 #
 #   OUT_DIR/<stem>.yaml          the parameter matrix of each function
-#   OUT_DIR/<stem>_harness.c     stubs and adapters for the test binary
+#   OUT_DIR/<stem>_harness.c     stubs and adapters for the test binary (.cpp for C++)
 #   OUT_DIR/oc_testrt.[ch]       the fixed test runtime
 #
 # An existing suite keeps the `expect` block of every function whose axes did not
@@ -16,7 +16,7 @@
 - import: "src/config/config_io.aiml"
 - import: "src/scan/compile_db.aiml"
 - import: "src/frontend/clang_frontend.aiml"
-- import: "src/testgen/model_builder.aiml"
+- import: "src/testgen/build_group.aiml"
 - import: "src/testgen/suite_writer.aiml"
 - import: "src/testgen/harness_writer.aiml"
 - import: "src/testgen/suite_merge.aiml"
@@ -97,12 +97,12 @@
     body:
       - decl: [source_name, string, { call: [testgen_base_name, cmd.file] }]
       - decl: [stem, string, { call: [testgen_stem, source_name] }]
-      - decl: [builder, ptr<TestModelBuilder>, { new: TestModelBuilder }]
-      - set: [builder.settings, settings]
-      - set: [builder.model.source_name, source_name]
-      - set: [builder.model.stem, stem]
-      - decl: [model, TestUnit, { call: [builder.build, unit] }]
-      - free: [builder]
+      - decl: [build, ptr<TestgenBuild>, { new: TestgenBuild }]
+      - set: [build.builder.settings, settings]
+      - set: [build.builder.model.source_name, source_name]
+      - set: [build.builder.model.stem, stem]
+      - decl: [model, TestUnit, { call: [build.builder.build, unit] }]
+      - free: [build]
       - if:
           condition: { gt: [model.problem.len, 0] }
           then:
@@ -127,11 +127,13 @@
           then:
             - call: [said.push, "cannot write ${out_dir}/${stem}.yaml"]
             - return: false
-      - decl: [harness_path, path, { call: [path.from_string, "${out_dir}/${stem}_harness.c"] }]
+      - decl: [harness_name, string, "${stem}_harness.c"]
+      - if: { condition: model.cplusplus, then: [{ set: [harness_name, "${stem}_harness.cpp"] }] }
+      - decl: [harness_path, path, { call: [path.from_string, "${out_dir}/${harness_name}"] }]
       - if:
           condition: { neq: [{ call: [io.write_file, harness_path, { call: [render_harness, model, { call: [testgen_include, cmd] }] }] }, 0] }
           then:
-            - call: [said.push, "cannot write ${out_dir}/${stem}_harness.c"]
+            - call: [said.push, "cannot write ${out_dir}/${harness_name}"]
             - return: false
       - decl: [skipped, i32, 0]
       - decl: [idx, i32, 0]
@@ -143,7 +145,7 @@
                 condition: { gt: [func.skipped.len, 0] }
                 then:
                   - set: [skipped, { "+": [skipped, 1] }]
-                  - call: [said.push, "${stem}.yaml: ${func.name} skipped: ${func.skipped}"]
+                  - call: [said.push, "${stem}.yaml: ${func.key} skipped: ${func.skipped}"]
             - set: [idx, { "+": [idx, 1] }]
       - decl: [tested, i32, { "-": [model.functions.len, skipped] }]
       - call: [said.push, "${out_dir}/${stem}.yaml: ${tested} function(s) with a matrix, ${skipped} skipped, ${model.stubs.len} stub(s)"]

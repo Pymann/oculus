@@ -168,3 +168,11 @@
             - if: { condition: { eq: [{ at: [names, idx] }, name] }, then: [{ return: true }] }
             - set: [idx, { "+": [idx, 1] }]
       - return: false
+
+# A kind whose value fits one output cell: integers, bool, enum, floating.
+- def:
+    name: axis_scalar
+    args: [[kind, i32]]
+    return: bool
+    body:
+      - return: { "||": [{ eq: [kind, AxisKind.signed_int] }, { eq: [kind, AxisKind.unsigned_int] }, { eq: [kind, AxisKind.boolean] }, { eq: [kind, AxisKind.enumeration] }, { eq: [kind, AxisKind.floating] }] }

@@ -33,6 +33,15 @@
       - if: { condition: { lte: [total, 0] }, then: [{ return: "-" }] }
       - return: "${hit} / ${total} (${{ call: [report_percent, hit, total] }})"
 
+# The id of a function's section: "fn-0-meter_clamp_int_int_int".
+- def:
+    name: report_anchor
+    args: [[rix, i32], [name, string]]
+    return: string
+    body:
+      - decl: [plain, string, { call: [regex.replace, "[^A-Za-z0-9_]+", name, "_"] }]
+      - return: "fn-${rix}-${plain}"
+
 # The axes of a function as "value 22 × full 23"; a stub's return value
 # as "read_adc() 8".
 - def:
@@ -283,7 +292,7 @@
                                   then:
                                     - set: [lines, { call: [report_percent, { cast: [{ at: [span, 1] }, i32] }, { cast: [{ at: [span, 0] }, i32] }] }]
                                     - set: [forks, { call: [report_percent, { cast: [{ at: [span, 3] }, i32] }, { cast: [{ at: [span, 2] }, i32] }] }]
-                        - decl: [anchor, string, "fn-${rix}-${func.name}"]
+                        - decl: [anchor, string, { call: [report_anchor, rix, func.name] }]
                         - decl: [row, string, "<tr><td>${{ call: [html_text, res.source] }}</td><td><a href=\"#${anchor}\">${{ call: [html_text, func.name] }}</a></td><td class=\"num\">${func.line}</td>"]
                         - set: [row, "${row}<td>${{ call: [html_text, { call: [report_shape, func] }] }}</td><td>${{ call: [html_text, func.combine] }}</td><td>${{ call: [html_text, func.oracle] }}</td>"]
                         - set: [row, "${row}<td class=\"num\">${func.cells}</td><td class=\"num st-passed\">${func.passed}</td><td class=\"num st-failed\">${func.failed}</td><td class=\"num st-crashed\">${func.crashed}</td><td class=\"num\">${func.unchecked}</td>"]
@@ -348,7 +357,7 @@
                         - decl: [note, string, "${func.cells} cells, combine ${func.combine}, oracle ${func.oracle}"]
                         - if: { condition: { gt: [func.dropped, 0] }, then: [{ set: [note, "${note}, ${func.dropped} cells dropped by max_cases"] }] }
                         - if: { condition: { gt: [func.calls.len, 0] }, then: [{ set: [note, "${note}, call counts of ${{ call: [func.calls.join, \", \"] }}"] }] }
-                        - call: [out.push, "<h2 id=\"fn-${rix}-${{ call: [html_text, func.name] }}\">${{ call: [html_text, func.name] }} <span class=\"muted\">${{ call: [html_text, res.source] }}:${func.line}</span></h2>\n"]
+                        - call: [out.push, "<h2 id=\"${{ call: [report_anchor, rix, func.name] }}\">${{ call: [html_text, func.name] }} <span class=\"muted\">${{ call: [html_text, res.source] }}:${func.line}</span></h2>\n"]
                         - call: [out.push, "<p class=\"muted\">${{ call: [html_text, note] }}</p>\n<h3>Axes</h3>\n"]
                         - call: [out.push, { call: [tensor_axes, func] }]
                         - if: { condition: { eq: [func.axes.len, 2] }, then: [{ call: [out.push, "<h3>Result tensor</h3>\n"] }, { call: [out.push, { call: [tensor_grid, func] }] }] }

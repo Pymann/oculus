@@ -11,6 +11,7 @@
 - import: "src/testgen/axis_values.aiml"
 - import: "src/testgen/type_shapes.aiml"
 - import: "src/testgen/function_scope.aiml"
+- import: "src/testgen/cxx_names.aiml"
 
 - class:
     name: TestModelBuilder
@@ -25,46 +26,6 @@
       - [walk_leaves, list<TestAxis>, null]
       - [walk_paths, list<string>, null]
     methods:
-      - def:
-          name: build
-          args: [[unit, IrUnit]]
-          return: TestUnit
-          body:
-            - set: [<.info, unit.info]
-            - set: [<.fscope.info, unit.info]
-            - set: [<.model.source, unit.file_name]
-            - set: [<.model.max_cases, <.settings.max_cases]
-            - if:
-                condition: { gt: [<.info.problem.len, 0] }
-                then:
-                  - set: [<.model.problem, <.info.problem]
-                  - return: <.model
-            - decl: [idx, i32, 0]
-            - while:
-                condition: { lt: [idx, <.info.decls.len] }
-                body:
-                  - decl: [rec, IrDecl, { at: [<.info.decls, idx] }]
-                  - set: [idx, { "+": [idx, 1] }]
-                  - call: [<.consider_decl, rec]
-            - return: <.model
-
-      # A function definition of the main file becomes a TestFunction; `main`
-      # only marks the unit (the harness renames it).
-      - def:
-          name: consider_decl
-          args: [[rec, IrDecl]]
-          return: void
-          body:
-            - if: { condition: { neq: [{ call: [regex.search, "^Function$", rec.kind] }, 0] }, then: [{ return: null }] }
-            - if: { condition: { "||": [{ eq: [rec.is_definition, false] }, rec.origin.in_system_header] }, then: [{ return: null }] }
-            - if: { condition: { eq: [{ call: [<.in_main_file, rec.pos.expansion.file_uid] }, false] }, then: [{ return: null }] }
-            - if:
-                condition: rec.is_main
-                then:
-                  - set: [<.model.has_main, true]
-                  - return: null
-            - call: [<.model.functions.push, { call: [<.build_function, rec] }]
-
       - def:
           name: in_main_file
           args: [[file_uid, i32]]
@@ -98,48 +59,9 @@
                   - decl: [one, IrType, { at: [<.info.types, idx] }]
                   - if: { condition: { eq: [one.name, text] }, then: [{ return: idx }] }
                   - set: [idx, { "+": [idx, 1] }]
+            # "struct meter::Reading" in a C++ type key is the type "meter::Reading"
+            - if: { condition: { eq: [{ call: [regex.search, "^(struct|class|union|enum) ", text] }, 0] }, then: [{ return: { call: [<.type_named, { call: [regex.replace, "^(struct|class|union|enum) ", text, ""] }] } }] }
             - return: -1
-
-      - def:
-          name: build_function
-          args: [[rec, IrDecl]]
-          return: TestFunction
-          body:
-            - decl: [func, TestFunction]
-            - set: [func.name, rec.name]
-            - set: [func.line, rec.pos.expansion.line]
-            - set: [func.return_type, { call: [<.return_text, rec.type_key] }]
-            - call: [<.fscope.collect_scope, rec.uid]
-            - if:
-                condition: rec.returns_void
-                then:
-                  - set: [func.return_kind, AxisKind.nothing]
-                else:
-                  - decl: [why, string, { call: [<.return_outputs, func, rec] }]
-                  - if:
-                      condition: { gt: [why.len, 0] }
-                      then:
-                        - set: [func.skipped, why]
-                        - return: func
-            # the parameters, in order: each a group of leaves
-            - decl: [idx, i32, 0]
-            - while:
-                condition: { lt: [idx, <.info.decls.len] }
-                body:
-                  - decl: [par, IrDecl, { at: [<.info.decls, idx] }]
-                  - set: [idx, { "+": [idx, 1] }]
-                  - if:
-                      condition: { "&&": [par.is_param, { eq: [par.parent_uid, rec.uid] }, { eq: [func.skipped.len, 0] }] }
-                      then:
-                        - decl: [problem, string, { call: [<.add_param, func, par] }]
-                        - if: { condition: { gt: [problem.len, 0] }, then: [{ set: [func.skipped, "parameter ${par.name}: ${problem}"] }] }
-            - if: { condition: { gt: [func.skipped.len, 0] }, then: [{ return: func }] }
-            - call: [<.link_lengths, func]
-            - call: [<.add_globals, func, rec.uid]
-            # the stubs it calls, and their return values as axes
-            - call: [<.collect_calls, func]
-            - set: [func.combine, { call: [<.choose_combine, func] }]
-            - return: func
 
       # The outputs of the return value: `returns` for a scalar or a pointer (null
       # or not), `returns.<field>` for each field of a returned struct.  The
@@ -215,114 +137,6 @@
             - call: [leaf.bounds.push, "object"]
             - if: { condition: { call: [<.fscope.null_checked, par.uid] }, then: [{ call: [leaf.bounds.push, "null"] }] }
             - return: leaf
-
-      # Adds the group and leaves of one parameter; the reason when its type is
-      # not supported, else "".
-      - def:
-          name: add_param
-          args: [[func, ref<TestFunction>], [par, IrDecl]]
-          return: string
-          body:
-            - decl: [group, TestParam]
-            - set: [group.name, par.name]
-            - set: [group.first, func.params.len]
-            - decl: [canon_uid, i32, { call: [shape_canonical, <.info, par.type_uid] }]
-            - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: "type not known" }] }
-            - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
-            - decl: [written, IrType, { at: [<.info.types, par.type_uid] }]
-            - set: [group.ctype, written.name]
-            - if: { condition: { eq: [par.name.len, 0] }, then: [{ return: "a parameter without a name" }] }
-            # struct by value: one leaf per field
-            - if:
-                condition: canon.is_record
-                then:
-                  - set: [group.shape, ParamShape.record]
-                  - set: [group.ctype, { call: [shape_plain, written.name] }]
-                  - decl: [paths, list<string>]
-                  - decl: [fine, bool, { call: [<.record_leaves, canon_uid, par.name, func.name, func.params, paths] }]
-                  - if: { condition: { eq: [fine, false] }, then: [{ return: "type ${written.name} is not supported yet (a union, or no definition)" }] }
-                  - set: [group.fields, paths]
-                  - set: [group.count, { "-": [func.params.len, group.first] }]
-                  - call: [func.groups.push, group]
-                  - return: ""
-            - if:
-                condition: { eq: [canon.is_pointer, false] }
-                then:
-                  - decl: [axis, TestAxis, { call: [<.param_axis, par, func.name] }]
-                  - if: { condition: { eq: [axis.kind, AxisKind.unsupported] }, then: [{ return: "type ${axis.ctype} is not supported yet" }] }
-                  - set: [group.shape, ParamShape.scalar]
-                  - set: [group.count, 1]
-                  - call: [func.params.push, axis]
-                  - call: [func.groups.push, group]
-                  - return: ""
-            # pointers
-            - decl: [elem_uid, i32, { call: [shape_canonical, <.info, canon.element_uid] }]
-            - if: { condition: { lt: [elem_uid, 0] }, then: [{ return: "type ${written.name} is not supported yet" }] }
-            - decl: [elem, IrType, { at: [<.info.types, elem_uid] }]
-            - decl: [read_only, bool, { call: [shape_pointee_const, canon.name] }]
-            - set: [group.writable, { eq: [read_only, false] }]
-            - set: [group.ctype, { call: [shape_pointee_text, <.info, par.type_uid] }]
-            - if:
-                condition: { "&&": [elem.is_integer, elem.plain_char] }
-                then:
-                  - decl: [text_axis, TestAxis, { call: [<.text_axis, par] }]
-                  - set: [group.shape, ParamShape.text]
-                  - set: [group.count, 1]
-                  - call: [func.params.push, text_axis]
-                  - call: [func.groups.push, group]
-                  - return: ""
-            - if:
-                condition: { eq: [{ call: [regex.search, "^Function", elem.kind] }, 0] }
-                then:
-                  - set: [group.shape, ParamShape.callback]
-                  - set: [group.count, 1]
-                  - set: [group.stub, { call: [<.ensure_callback, func, par, elem.name] }]
-                  - call: [func.params.push, { call: [<.pointer_leaf, par] }]
-                  - call: [func.groups.push, group]
-                  - return: ""
-            - if:
-                condition: elem.is_record
-                then:
-                  - set: [group.shape, ParamShape.record_pointer]
-                  - call: [func.params.push, { call: [<.pointer_leaf, par] }]
-                  - decl: [guard, i32, { "-": [func.params.len, 1] }]
-                  - decl: [paths, list<string>]
-                  - decl: [fine, bool, { call: [<.record_leaves, elem_uid, par.name, func.name, func.params, paths] }]
-                  - if: { condition: { eq: [fine, false] }, then: [{ return: "type ${written.name} is not supported yet (a union, or no definition)" }] }
-                  - set: [group.fields, paths]
-                  - set: [group.count, { "-": [func.params.len, group.first] }]
-                  - if: { condition: group.writable, then: [{ call: [<.field_outputs, func, group, guard] }] }
-                  - call: [func.groups.push, group]
-                  - return: ""
-            - decl: [scalar_elem, bool, { "||": [elem.is_integer, elem.is_bool, elem.is_enum, { gt: [{ call: [shape_real_width, <.info, elem_uid] }, 0] }] }]
-            - if:
-                condition: { "&&": [scalar_elem, group.writable, { eq: [{ call: [<.length_follows, par] }, false] }] }
-                then:
-                  # a pointer to one scalar the function writes (an out parameter)
-                  - set: [group.shape, ParamShape.out_pointer]
-                  - set: [group.count, 1]
-                  - call: [func.params.push, { call: [<.pointer_leaf, par] }]
-                  - decl: [kind_axis, TestAxis, { call: [<.axis_for_type, elem_uid, par.name] }]
-                  - decl: [held, TestOutput]
-                  - set: [held.name, par.name]
-                  - set: [held.kind, kind_axis.kind]
-                  - set: [held.width, kind_axis.width]
-                  - set: [held.enum_table, kind_axis.enum_table]
-                  - set: [held.expr, "oc_p${func.groups.len}"]
-                  - set: [held.guard, { "-": [func.params.len, 1] }]
-                  - call: [func.outputs.push, held]
-                  - call: [func.groups.push, group]
-                  - return: ""
-            - decl: [buffer_axis, TestAxis, { call: [<.param_axis, par, func.name] }]
-            - if:
-                condition: { eq: [buffer_axis.kind, AxisKind.buffer] }
-                then:
-                  - set: [group.shape, ParamShape.buffer]
-                  - set: [group.count, 1]
-                  - call: [func.params.push, buffer_axis]
-                  - call: [func.groups.push, group]
-                  - return: ""
-            - return: "type ${written.name} is not supported yet"
 
       # The leaves of the fields of struct `canon_uid`, named "<prefix>.<field>"
       # (nested structs "<prefix>.<field>.<inner>"), their member paths in
@@ -429,11 +243,14 @@
           args: [[func, ref<TestFunction>], [group, TestParam], [guard, i32]]
           return: void
           body:
+            # a struct pointer has its pointer leaf first
+            - decl: [skip, i32, 0]
+            - if: { condition: { eq: [group.shape, ParamShape.record_pointer] }, then: [{ set: [skip, 1] }] }
             - decl: [lix, i32, 0]
             - while:
                 condition: { lt: [lix, group.fields.len] }
                 body:
-                  - decl: [leaf, TestAxis, { at: [func.params, { "+": [{ "+": [group.first, 1] }, lix] }] }]
+                  - decl: [leaf, TestAxis, { at: [func.params, { "+": [{ "+": [group.first, skip] }, lix] }] }]
                   - decl: [field_out, TestOutput]
                   - set: [field_out.name, leaf.name]
                   - set: [field_out.kind, leaf.kind]
@@ -619,6 +436,8 @@
             - set: [axis.ctype, written.name]
             - decl: [canon_uid, i32, { call: [shape_canonical, <.info, type_uid] }]
             - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+            # C++: the harness is outside the unit's namespaces, so the full name
+            - if: { condition: <.model.cplusplus, then: [{ set: [axis.ctype, canon.name] }] }
             - if:
                 condition: canon.is_bool
                 then:
@@ -745,10 +564,18 @@
           return: void
           body:
             - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
-            - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^CallExpr$", one.kind] }, 0] }, { eq: [{ call: [info_has_decl, <.info, one.ref_uid] }, false] }] }, then: [{ return: null }] }
-            - decl: [callee, IrDecl, { at: [<.info.decls, one.ref_uid] }]
-            - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^Function$", callee.kind] }, 0] }, callee.origin.in_system_header] }, then: [{ return: null }] }
-            - if: { condition: { call: [<.defined_here, callee.name] }, then: [{ return: null }] }
+            - if: { condition: { neq: [{ call: [regex.search, "^(CallExpr|CXXMemberCallExpr)$", one.kind] }, 0] }, then: [{ return: null }] }
+            # a member call names its method in the MemberExpr under it
+            - decl: [callee_uid, i32, one.ref_uid]
+            - if:
+                condition: { "&&": [{ lt: [callee_uid, 0] }, { eq: [{ call: [regex.search, "^CXXMemberCallExpr$", one.kind] }, 0] }] }
+                then:
+                  - decl: [kids, list<i32>, { call: [<.fscope.children_of, at_idx] }]
+                  - if: { condition: { gt: [kids.len, 0] }, then: [{ set: [callee_uid, { call: [<.fscope.names_decl, { at: [kids, 0] }] }] }] }
+            - if: { condition: { eq: [{ call: [info_has_decl, <.info, callee_uid] }, false] }, then: [{ return: null }] }
+            - decl: [callee, IrDecl, { at: [<.info.decls, callee_uid] }]
+            - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^(Function|CXXMethod)$", callee.kind] }, 0] }, callee.origin.in_system_header] }, then: [{ return: null }] }
+            - if: { condition: { call: [<.defined_here, callee] }, then: [{ return: null }] }
             - decl: [stub_idx, i32, { call: [<.ensure_stub, callee] }]
             - decl: [stub, TestStub, { at: [<.model.stubs, stub_idx] }]
             - if: { condition: { call: [name_listed, func.calls, stub.name] }, then: [{ return: null }] }
@@ -764,16 +591,22 @@
 
       - def:
           name: defined_here
-          args: [[name, string]]
+          args: [[callee, IrDecl]]
           return: bool
           body:
+            - decl: [qualified, string, { call: [cxx_qualified, <.info, callee.uid] }]
             - decl: [idx, i32, 0]
             - while:
                 condition: { lt: [idx, <.info.decls.len] }
                 body:
                   - decl: [rec, IrDecl, { at: [<.info.decls, idx] }]
-                  - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^Function$", rec.kind] }, 0] }, rec.is_definition, { eq: [rec.name, name] }] }, then: [{ return: true }] }
                   - set: [idx, { "+": [idx, 1] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^(Function|CXXMethod)$", rec.kind] }, 0] }, rec.is_definition, { eq: [rec.name, callee.name] }] }
+                      then:
+                        # C: one function per name; C++: the same qualified name and type
+                        - if: { condition: { eq: [<.model.cplusplus, false] }, then: [{ return: true }] }
+                        - if: { condition: { "&&": [{ eq: [rec.type_key, callee.type_key] }, { eq: [{ call: [cxx_qualified, <.info, rec.uid] }, qualified] }] }, then: [{ return: true }] }
             - return: false
 
       # The index of the stub of `callee` in the unit's stubs, added once.  (An
@@ -789,11 +622,14 @@
                 condition: { lt: [idx, <.model.stubs.len] }
                 body:
                   - decl: [known, TestStub, { at: [<.model.stubs, idx] }]
-                  - if: { condition: { eq: [known.name, callee.name] }, then: [{ return: idx }] }
+                  - if: { condition: { eq: [known.name, { call: [cxx_qualified, <.info, callee.uid] }] }, then: [{ return: idx }] }
                   - set: [idx, { "+": [idx, 1] }]
             - decl: [stub, TestStub]
-            - set: [stub.name, callee.name]
-            - set: [stub.c_name, callee.name]
+            # C++: defined under its qualified name (a member function too, with
+            # its const), the link seam of the declaration the unit includes
+            - set: [stub.name, { call: [cxx_qualified, <.info, callee.uid] }]
+            - set: [stub.c_name, stub.name]
+            - if: { condition: { gte: [{ call: [regex.search, "\\) const$", callee.type_key] }, 0] }, then: [{ set: [stub.qualifier, " const"] }] }
             - set: [stub.decl_uid, callee.uid]
             - set: [stub.return_type, { call: [<.return_text, callee.type_key] }]
             - if:
@@ -856,8 +692,8 @@
           return: i32
           body:
             - decl: [stub, TestStub]
-            - set: [stub.name, "${func.name}.${par.name}"]
-            - set: [stub.c_name, "oc_fp_${func.name}_${par.name}"]
+            - set: [stub.name, "${func.key}.${par.name}"]
+            - set: [stub.c_name, "oc_fp_${func.ident}_${par.name}"]
             - set: [stub.decl_uid, -1]
             - set: [stub.return_type, { call: [shape_function_return, fn_type] }]
             - if:

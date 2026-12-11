@@ -87,7 +87,7 @@
                 condition: { lt: [fix, file.functions.len] }
                 body:
                   - decl: [func, ref<LcovFunction>, { at: [file.functions, fix] }]
-                  - if: { condition: { eq: [{ call: [regex.search, "^${name}$", func.name] }, 0] }, then: [{ set: [func.hits, { "+": [func.hits, { cast: [{ call: [count_text.parse_f64] }, i64] }] }] }] }
+                  - if: { condition: { eq: [name, func.name] }, then: [{ set: [func.hits, { "+": [func.hits, { cast: [{ call: [count_text.parse_f64] }, i64] }] }] }] }
                   - set: [fix, { "+": [fix, 1] }]
             - return: null
       - if:
@@ -108,7 +108,7 @@
                 condition: { lt: [fix, file.functions.len] }
                 body:
                   - decl: [known, ref<LcovFunction>, { at: [file.functions, fix] }]
-                  - if: { condition: { eq: [{ call: [regex.search, "^${func.name}$", known.name] }, 0] }, then: [{ set: [seen, true] }] }
+                  - if: { condition: { eq: [func.name, known.name] }, then: [{ set: [seen, true] }] }
                   - set: [fix, { "+": [fix, 1] }]
             - if: { condition: { eq: [seen, false] }, then: [{ call: [file.functions.push, func] }] }
 

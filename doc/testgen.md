@@ -36,7 +36,7 @@ Per unit `<stem>.c` it writes:
 | File | Content |
 |---|---|
 | `<stem>.yaml` | the suite: parameter matrices, later the expectation tensors |
-| `<stem>_harness.c` | adapters per function, stubs, enum tables; includes the unit |
+| `<stem>_harness.c` | adapters per function, stubs, enum tables; includes the unit (`<stem>_harness.cpp` for a C++ unit) |
 | `oc_testrt.c`, `oc_testrt.h` | fixed runtime (copied from `out/lib/testgen/`) |
 
 When `<stem>.yaml` exists already, the `expect:` block of every function whose
@@ -52,6 +52,13 @@ clang -std=c99 -fprofile-instr-generate -fcoverage-mapping \
 ./sensor_test --suite sensor.yaml --result res.json # check: exit 0 pass, 1 failures, 2 error
 llvm-profdata merge -o sensor.profdata *.profraw
 llvm-cov report ./sensor_test -instr-profile=sensor.profdata sensor.c
+```
+
+A C++ unit: the runtime stays C, the harness is C++:
+
+```
+cc -std=c99 -c oc_testrt.c
+c++ -std=c++17 -I. -I<source dir> meter_harness.cpp oc_testrt.o -o meter_test
 ```
 
 Runtime options: `--suite FILE` (required), `--record`, `--result FILE`
@@ -89,7 +96,7 @@ recorded, 1 failed or crashed cells, 2 error.
 
 ```
 compile_commands.json -> Frontend -> RuleInformation (IR)
-    -> TestModelBuilder  (src/testgen/model_builder.aiml)   TestUnit / TestFunction / TestAxis / TestStub
+    -> TestgenBuild      (src/testgen/build_group.aiml)     TestUnit / TestFunction / TestAxis / TestStub
     -> suite_writer + suite_merge                           <stem>.yaml
     -> harness_writer                                       <stem>_harness.c
 test binary = unit + harness + oc_testrt.c
@@ -167,7 +174,38 @@ the function compares the local holding the stub result with. A function
 pointer parameter gets a static stub in the harness (`oc_fp_<function>_<param>`)
 that is passed as the argument.
 
-### 4.3 Combination
+### 4.3 C++
+
+A C++ unit (from the frontend's language) gets a C++ harness. What changes:
+
+- **Names**: the suite key is the qualified name (`meter::Gauge::read`); an
+  overloaded function adds its signature (`meter::clamp(int, int, int)`).
+  Stubs are named the same way (`meter::hal::read_adc`).
+- **Which functions**: free functions and public methods defined in the main
+  file. Constructors, destructors and private methods are tested through the
+  public ones. Templates come with stage 3.
+- **References**: no null value; `const T &` is passed like `T`; `T &` to a
+  scalar or struct is also an output after the call.
+- **Methods**: the harness builds the object with the first public constructor
+  that is not a copy or move constructor; its parameters are leaves
+  `object.<param>` before the method's own. A class without a declared
+  constructor is value-initialised. After a method that is not `const`, every
+  public `const` getter without parameters is an output (`object.count()`).
+  A static method is called without an object.
+- **Exceptions**: a function with `throw T(..)` in its body has the output
+  `throws`, an enum of `none`, the thrown types and `other`; the harness calls
+  it in `try` and catches each type. An exception from a function that does
+  not throw itself ends the cell as crashed.
+- **Stubs**: a function or method declared but not defined in the unit is
+  defined by the harness under its qualified name (the link seam), a `const`
+  method with its `const`.
+- **Fakes**: a reference or pointer parameter to an abstract class (one with
+  pure virtual methods) gets an object of a fake subclass `oc_fake_<class>`.
+  Each pure virtual method is overridden and forwards to the stub of the
+  method (`meter::Sensor::read`), so its return value is an axis like any
+  stub's. Pure methods inherited from a base class are not overridden yet.
+
+### 4.4 Combination
 
 The matrix is the product of its axes; `combine` says which cells run:
 
@@ -329,7 +367,7 @@ the dimensions a real project has to configure, ordered by cost:
 | Oracle (recorded vs. specified, review process) | high | recorded and specified |
 | Value choice (random count, seeds, branch values) | medium | config + suite |
 | Combination and case budget | medium | `combine`, `max_cases` |
-| Types (structs, floats, strings, out params) | medium | C: scalars, floats, strings, structs, out pointers, globals, function pointers, small fixed arrays |
+| Types (structs, floats, strings, out params) | medium | C: scalars, floats, strings, structs, out pointers, globals, function pointers, small fixed arrays; C++: references, objects, fakes, exceptions |
 | Build integration (compile flags per unit, includes) | medium | from `compile_commands.json` |
 | Coverage tool and thresholds | low | clang source-based coverage |
 | Result formats (JSON, HTML, JUnit) | low | JSON, HTML report |
@@ -356,9 +394,22 @@ array), generated from a file list:
 - 8 functions with a matrix, 0 skipped; 706 cells, 0 crashed.
 - A mutant of the clamp in `ctl_sample` (1000 → 1001) fails the check.
 
+Sample `tests/testgen/sample_cpp/meter.cpp` (12 functions: overloads,
+references, a class with a constructor, getter and static method, an abstract
+interface, a link seam stub, two exception types):
+
+- 12 functions with a matrix, 0 skipped; 0 crashed. `checked_div` records
+  `std::invalid_argument` for a zero divisor and `std::overflow_error` for
+  `INT_MIN / -1`.
+- The harness compiles with `-Wall -Wextra -Werror` under clang++ and g++.
+- A mutant of the clamp in `meter::poll` (100 → 101) fails the check.
+
 Not supported yet:
 
-- C++ (stage 2 and 3 of the plan: classes, references, overloads, templates).
+- Templates and std types (`std::string`, `std::vector`, ...): stage 3.
+- C++: pure virtual methods inherited from a base class, classes whose only
+  public constructors take types the generator cannot build, and coverage per
+  function in the report (LLVM names C++ functions by their mangled names).
 - Unions, pointers to pointers, arrays longer than 8 elements, structs as
   whole instances (every field is its own axis; a struct with many fields
   makes a large pairwise matrix that `max_cases` cuts).

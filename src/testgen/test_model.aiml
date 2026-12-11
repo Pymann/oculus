@@ -47,6 +47,17 @@
     name: TestFunction
     fields:
       - [name, string, ""]
+      # the suite key ("meter::clamp", with the signature for an overload), a C
+      # identifier for the harness, and the expression that names the callee
+      - [key, string, ""]
+      - [ident, string, ""]
+      - [callee, string, ""]
+      # methods: the class whose object the harness builds ("" for a function),
+      # and how many leading groups are the constructor's arguments
+      - [receiver, string, ""]
+      - [object_args, i32, 0]
+      # the exception types the function throws (its `throws` output)
+      - [throws, list<string>]
       - [line, i32, 0]
       - [return_type, string, ""]
       - [return_kind, i32, 0]
@@ -74,4 +85,6 @@
       - [return_kind, i32, 0]
       - [return_width, i32, 32]
       - [signature, string, ""]
+      # C++ member functions: " const" after the parameter list
+      - [qualifier, string, ""]
       - [arg_names, list<string>]
