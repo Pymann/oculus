@@ -105,7 +105,7 @@ test binary = unit + harness + oc_testrt.c
 
 Code layout: `src/testgen/` (settings, model, builder, writers, command),
 `src/testgen/runtime/` (the C runtime, shipped to `out/lib/testgen/` by
-`worker/build.sh`), tests in `tests/testgen/`.
+the build hook `worker/llvm_hook.aiml`), tests in `tests/testgen/`.
 
 ## 4. What the generator derives
 

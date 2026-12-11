@@ -89,9 +89,10 @@ jobs:
           echo "LLVM_CONFIG=/usr/lib/llvm-$ver/bin/llvm-config" >> "$GITHUB_ENV"
           echo "installed LLVM $ver"
 
-      # First: the oculus binary links out/lib/liboculus_clang.so.
+      # First: the oculus binary links out/lib/liboculus_clang.so.  The hook
+      # worker/llvm_hook.aiml takes the flags from $LLVM_CONFIG.
       - name: Build the Clang shim and worker
-        run: worker/build.sh
+        run: aiml build -c worker/exodus.shim.json -c worker/exodus.worker.json
 
       # The shim must export its C interface and nothing of LLVM.
       - name: Check the shim exports

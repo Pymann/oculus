@@ -368,7 +368,7 @@
       - if:
           condition: { neq: [abi, ClangShimAbi.version] }
           then:
-            - set: [info.problem, "liboculus_clang.so speaks interface ${abi}, oculus expects ${ClangShimAbi.version}: rebuild with worker/build.sh"]
+            - set: [info.problem, "liboculus_clang.so speaks interface ${abi}, oculus expects ${ClangShimAbi.version}: rebuild with aiml build -c worker/exodus.shim.json"]
             - return: info
       - decl: [args, list<string>, cmd.arguments]
       - decl: [argv_text, string, { call: [args.join, "\n"] }]

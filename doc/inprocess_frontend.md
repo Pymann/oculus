@@ -83,9 +83,10 @@ process are safe only if neither side can see the other's symbols:
   instances (`SmallVector`, `cast`, ...). The dynamic loader would bind a shared
   LLVM 22 to them. That breaks the one-definition rule and is undefined behaviour.
 
-Therefore `worker/build.sh` links the shim like this:
+Therefore `worker/exodus.shim.json` links the shim like this:
 
-- LLVM and Clang **static** (`libclang*.a` plus `llvm-config --link-static --libs`).
+- LLVM and Clang **static** (`libclang*.a` plus `llvm-config --link-static --libs`, written
+  into `out/gen/llvm_shim_link.rsp` by the hook `worker/llvm_hook.aiml`).
 - `-fvisibility=hidden`, `--exclude-libs,ALL` and `-Bsymbolic`.
 - The version script `worker/oculus_shim.map`, which exports `oc_*` and nothing else.
 
@@ -99,10 +100,26 @@ Nothing in AIML had to change. `exodus.json` links `-loculus_clang` (from
 
 ## 3. Build layout
 
-`worker/build.sh` runs **before** `aiml build`, because the binary links the shim:
+The shim and the worker are built **before** the oculus binary, because it links the shim:
 
 ```
-out/gen/oculus_shim.h          generated
+aiml build -c worker/exodus.shim.json -c worker/exodus.worker.json
+aiml build
+```
+
+`worker/exodus.llvm.json` holds what both share (compiler, flags, hook); the
+hook `worker/llvm_hook.aiml` asks `llvm-config` (`$LLVM_CONFIG`) for the LLVM to
+build against and writes the files the configurations name, each only when its
+content changes, and copies the linked files to `out/lib/`. A new C++ file of the
+frontend goes into `sources` of `worker/exodus.shim.json` and `worker/exodus.worker.json`.
+
+```
+out/gen/llvm/clang++           link to the clang++ of that LLVM
+out/gen/llvm_cxx.rsp           compile flags (llvm-config --cxxflags)
+out/gen/llvm_shim_link.rsp     the shim's libraries (static; shared with OCULUS_SHIM_LINK=shared)
+out/gen/llvm_worker_link.rsp   the worker's libraries (libclang-cpp, shared)
+out/gen/oculus_llvm.h          OCULUS_RESOURCE_DIR
+out/gen/oculus_shim.h          generated (tools/gen_shim_header.aiml)
 out/lib/liboculus_clang.so     the shim (static LLVM/Clang, about 45 MB)
 out/lib/oculus-clang           the JSON worker
 out/oculus/oculus              aiml build

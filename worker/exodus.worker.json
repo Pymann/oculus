@@ -1,0 +1,10 @@
+{
+  "$schema": "exodus.project.config-1.0",
+  "extends": "exodus.llvm.json",
+  "name": "oculus-clang",
+  "output_type": "executable",
+  "sources": ["worker/oculus_clang.cpp"],
+  "linker": {
+    "flags": ["@out/gen/llvm_worker_link.rsp"]
+  }
+}
