@@ -177,6 +177,19 @@ the function compares the local holding the stub result with. A function
 pointer parameter gets a static stub in the harness (`oc_fp_<function>_<param>`)
 that is passed as the argument.
 
+Every stub also **records its arguments** per call, for the first 8 calls of a
+cell and up to 6 arguments: integers, `bool`, enums and floating point by value
+(a reference to one too), pointers as `object` or `NULL`; structs and other
+types are not recorded. The arguments of a stub `X` are checked with
+`expect.args."X.<argument>"` (section 5.1). An unnamed argument is called
+`oc_arg<n>`, an argument of a function pointer stub `oc_a<n>`.
+
+A stub axis may give a **sequence** of return values instead of one value per
+cell: `pump_read: { sequence: [[-1, -1, 7], [5]] }` has two values; in the
+first cell the stub returns -1, -1 and then 7 for every later call, in the
+second 5 for every call. The generator writes plain values; sequences are
+written by hand (`tests/testgen/sample_stub/prime_sequence.yaml`).
+
 ### 4.3 C++
 
 A C++ unit (from the frontend's language) gets a C++ harness. What changes:
@@ -341,6 +354,20 @@ Tensors in `expect`:
   Without it the comparison is exact (bit for bit, NaN equals NaN, -0.0 is not
   0.0).
 - `calls.<stub>`: the call count of the stub per cell.
+- `args.<stub>.<argument>`: the values of one stub argument per cell, each a
+  list with one item per call (`[3, 3, 3]` for three calls with 3); the list is
+  as long as the call count, at most 8. `--record` writes it for every stub of
+  `calls` with recorded arguments, and in the sparse form leaves out the cells
+  without a call:
+
+  ```yaml
+  expect:
+    calls:
+      pump_read: [[3, 1, 3]]
+    args:
+      pump_read.channel: [[[3, 3, 3], [3], [3, 3, 3]]]
+      pump_log.text: [[[object], [object], [NULL]]]
+  ```
 - `returns_in: [lo, hi]`: a property for every cell, independent of the oracle.
 - `oracle: recorded | specified`: `--record` rewrites `recorded` blocks only; a
   function marked `specified` is never overwritten, its tensors are the
@@ -442,6 +469,16 @@ in the header, `std::string` and `std::vector` parameters and returns):
   0 crashed.
 - A mutant of a returned text in `stats::label` fails the check.
 
+Sample `tests/testgen/sample_stub/pump.c` (two stubs, one called in a loop):
+
+- 2 functions with a matrix, 0 crashed; the recorded suite holds the
+  arguments of `pump_read` and `pump_log` per call.
+- The hand-written `prime_sequence.yaml` (a `sequence` axis, `args` for every
+  call) passes its 3 cells.
+- A mutant that passes the wrong channel to `pump_read` fails the recorded
+  suite (`pump_read.channel [...]`); one that gives up after two reads fails
+  the sequence suite.
+
 Not supported yet:
 
 - Standard library types other than strings, vectors of integers, smart
@@ -452,10 +489,14 @@ Not supported yet:
 - C++: pure virtual methods inherited from a base class, classes whose only
   public constructors take types the generator cannot build, and coverage per
   function in the report (LLVM names C++ functions by their mangled names).
-- Unions, pointers to pointers, arrays longer than 8 elements, structs as
+- Arrays longer than 8 elements, structs as
   whole instances (every field is its own axis; a struct with many fields
   makes a large pairwise matrix that `max_cases` cuts).
-- One stub value per cell (no sequences of return values).
+- Stub arguments: strings only as null or not (not their text), structs not
+  at all, at most 8 calls and 6 arguments per stub; return sequences only by
+  hand, the generator does not derive them; stubs do not write through pointer
+  arguments (out parameters of a callee stay as the function under test left
+  them).
 - Branch values only from direct comparisons and `case` labels of a parameter
   (or of a local holding a stub result), no data flow.
 - POSIX host only (fork, alarm); no target or simulator runner.

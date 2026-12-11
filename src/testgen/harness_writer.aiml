@@ -92,6 +92,40 @@
             - return: null
       - call: [out.push, "    return (${stub.return_type})oc_stub_enter(&${record});"]
 
+# The recorded arguments of a stub, two lines each: its row of the oc_output
+# table and the oc_stub_arg call of the stub's body.
+- def:
+    name: harness_stub_args
+    args: [[stub, TestStub], [record, string]]
+    return: list<string>
+    body:
+      - decl: [lines, list<string>]
+      - decl: [aid, i32, 0]
+      - while:
+          condition: { "&&": [{ lt: [aid, stub.arg_names.len] }, { lt: [aid, stub.arg_kinds.len] }] }
+          body:
+            - decl: [arg_name, string, { at: [stub.arg_names, aid] }]
+            - decl: [kind, i32, { at: [stub.arg_kinds, aid] }]
+            - decl: [width, i32, { at: [stub.arg_widths, aid] }]
+            - decl: [table, string, { call: [harness_table, { at: [stub.arg_tables, aid] }] }]
+            - set: [aid, { "+": [aid, 1] }]
+            - if:
+                condition: { "&&": [{ neq: [kind, AxisKind.unsupported] }, { lt: [lines.len, 12] }] }
+                then:
+                  - decl: [slot, i32, { "/": [lines.len, 2] }]
+                  - decl: [value, string, "(long long)${arg_name}"]
+                  - if: { condition: { eq: [kind, AxisKind.floating] }, then: [{ set: [value, "oc_bits((double)${arg_name})"] }] }
+                  - if:
+                      condition: { eq: [kind, AxisKind.pointer] }
+                      then:
+                        - set: [value, "(long long)(${arg_name} == 0)"]
+                        - set: [table, "oc_pointer_symbols"]
+                        - set: [width, 1]
+                  - decl: [kind_text, string, { call: [harness_kind, kind] }]
+                  - call: [lines.push, "    { \"${arg_name}\", ${kind_text}, ${width}, ${table} },"]
+                  - call: [lines.push, "    oc_stub_arg(&${record}, ${slot}, ${value});"]
+      - return: lines
+
 - def:
     name: harness_stubs
     args: [[model, TestUnit], [out, list<string>]]
@@ -107,7 +141,22 @@
             - decl: [kind, string, { call: [harness_kind, stub.return_kind] }]
             - if: { condition: { "||": [{ eq: [stub.return_kind, AxisKind.pointer] }, { eq: [stub.return_kind, AxisKind.unsupported] }, { eq: [stub.return_kind, AxisKind.buffer] }, { eq: [stub.return_kind, AxisKind.text] }] }, then: [{ set: [kind, "OC_VOID"] }] }
             - decl: [record, string, "oc_stub_${idx}"]
-            - call: [out.push, "static oc_stub ${record} = { \"${stub.name}\", ${kind}, ${stub.return_width}, 0, 0, 0 };"]
+            - decl: [records, list<string>, { call: [harness_stub_args, stub, record] }]
+            - decl: [arg_table, string, "0"]
+            - if:
+                condition: { gt: [records.len, 0] }
+                then:
+                  - set: [arg_table, "${record}_args"]
+                  - call: [out.push, "static const oc_output ${arg_table}[] = {"]
+                  - decl: [tid, i32, 0]
+                  - while:
+                      condition: { lt: [tid, records.len] }
+                      body:
+                        - call: [out.push, { at: [records, tid] }]
+                        - set: [tid, { "+": [tid, 2] }]
+                  - call: [out.push, "};"]
+            - decl: [arg_count, i32, { "/": [records.len, 2] }]
+            - call: [out.push, "static oc_stub ${record} = { \"${stub.name}\", ${kind}, ${stub.return_width}, 0, ${arg_count}, ${arg_table}, 0, 0 };"]
             - decl: [head, string, "${stub.return_type} ${stub.c_name}(${stub.signature})${stub.qualifier}"]
             - if: { condition: { lt: [stub.decl_uid, 0] }, then: [{ set: [head, "static ${head}"] }] }
             - call: [out.push, head]
@@ -119,6 +168,12 @@
                   - decl: [arg_name, string, { at: [stub.arg_names, aid] }]
                   - call: [out.push, "    (void)${arg_name};"]
                   - set: [aid, { "+": [aid, 1] }]
+            - set: [aid, 1]
+            - while:
+                condition: { lt: [aid, records.len] }
+                body:
+                  - call: [out.push, { at: [records, aid] }]
+                  - set: [aid, { "+": [aid, 2] }]
             - call: [harness_stub_return, stub, record, out]
             - call: [out.push, "}"]
             - call: [out.push, ""]

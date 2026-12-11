@@ -665,6 +665,7 @@
                               - set: [arg_type, written.name]
                         - call: [pieces.push, { call: [shape_declare, arg_type, arg_name] }]
                         - call: [stub.arg_names.push, arg_name]
+                        - call: [<.stub_arg, stub, arg_type]
             - set: [stub.signature, "void"]
             - if: { condition: { gt: [pieces.len, 0] }, then: [{ set: [stub.signature, { call: [pieces.join, ", "] }] }] }
             - call: [<.model.stubs.push, stub]
@@ -690,6 +691,41 @@
             - decl: [ret, TestAxis, { call: [<.axis_for_type, ret_uid, "return"] }]
             - set: [stub.return_kind, ret.kind]
             - set: [stub.return_width, ret.width]
+
+      # How a stub records an argument of the written type `text`: a scalar (a
+      # reference to one too) as its value, a pointer as null or not, anything
+      # else not at all (kind unsupported).
+      - def:
+          name: stub_arg
+          args: [[stub, ref<TestStub>], [text, string]]
+          return: void
+          body:
+            - decl: [kind, i32, AxisKind.unsupported]
+            - decl: [width, i32, 0]
+            - decl: [table, string, ""]
+            - decl: [bare, string, { call: [cxx_referee, text] }]
+            - if: { condition: { eq: [bare.len, 0] }, then: [{ set: [bare, text] }] }
+            - decl: [type_uid, i32, { call: [<.type_named, bare] }]
+            - decl: [canon_uid, i32, { call: [shape_canonical, <.info, type_uid] }]
+            - if:
+                condition: { "&&": [{ gte: [type_uid, 0] }, { gte: [canon_uid, 0] }] }
+                then:
+                  - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+                  - if:
+                      condition: canon.is_pointer
+                      then:
+                        - set: [kind, AxisKind.pointer]
+                      else:
+                        - decl: [axis, TestAxis, { call: [<.axis_for_type, type_uid, "arg"] }]
+                        - if:
+                            condition: { "||": [{ eq: [axis.kind, AxisKind.signed_int] }, { eq: [axis.kind, AxisKind.unsigned_int] }, { eq: [axis.kind, AxisKind.boolean] }, { eq: [axis.kind, AxisKind.enumeration] }, { eq: [axis.kind, AxisKind.floating] }] }
+                            then:
+                              - set: [kind, axis.kind]
+                              - set: [width, axis.width]
+                              - set: [table, axis.enum_table]
+            - call: [stub.arg_kinds.push, kind]
+            - call: [stub.arg_widths.push, width]
+            - call: [stub.arg_tables.push, table]
 
       # The stub behind a function pointer parameter: "function.param", defined
       # as the static function oc_fp_<function>_<param> of the harness.
@@ -718,6 +754,7 @@
                   - decl: [arg_name, string, "oc_a${tix}"]
                   - call: [pieces.push, { call: [shape_declare, { at: [types, tix] }, arg_name] }]
                   - call: [stub.arg_names.push, arg_name]
+                  - call: [<.stub_arg, stub, { at: [types, tix] }]
                   - set: [tix, { "+": [tix, 1] }]
             - set: [stub.signature, "void"]
             - if: { condition: { gt: [pieces.len, 0] }, then: [{ set: [stub.signature, { call: [pieces.join, ", "] }] }] }

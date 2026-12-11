@@ -488,6 +488,13 @@ static oc_doc oc_read_doc(const char *file)
 
 /* ------------------------------------------------------------- the axes */
 
+/* The return values of a stub for its first, second, ... call; the last one
+ * holds for every later call. */
+typedef struct oc_sequence {
+    int count;
+    long long values[OC_MAX_CALLS];
+} oc_sequence;
+
 typedef struct {
     const char *name;     /* parameter or stub */
     int param;            /* index in the adapter's arguments, -1 for a stub */
@@ -499,6 +506,7 @@ typedef struct {
     long long values[OC_MAX_VALUES];
     oc_buffer *buffers;   /* OC_BUFFER */
     char **texts;         /* OC_STRING: values are indices, a null entry is NULL */
+    struct oc_sequence *sequences; /* `sequence` (a stub): values are indices */
     int random[OC_MAX_VALUES];
     int neutral;
 } oc_axis;
@@ -818,6 +826,50 @@ static void oc_buffer_of(const oc_node *node, oc_buffer *buf, const char *name)
 }
 
 /* Builds an axis from its suite entry: bounds, branches, enum, random, buffers. */
+/* A value of a stub's return as the suite writes it. */
+static long long oc_return_value(const oc_axis *axis, const oc_node *node)
+{
+    if (axis->kind == OC_FLOAT) {
+        return oc_bits(oc_real_scalar(node, axis->width, axis->name));
+    }
+    return oc_scalar(node, axis->symbols, axis->name);
+}
+
+/* `sequence: [[100, -1], [4095]]`: each value of the axis is the list of
+ * return values of the stub's calls in one cell (a scalar: a list of one). */
+static void oc_axis_sequences(oc_axis *axis, const oc_node *list)
+{
+    int idx;
+    if (axis->param >= 0) {
+        oc_die("axis %s: only a stub can have a `sequence`", axis->name);
+    }
+    if (list->type != Y_SEQ || list->count == 0) {
+        oc_die("axis %s: `sequence` needs a list of lists", axis->name);
+    }
+    axis->sequences = (oc_sequence *)oc_alloc(sizeof(oc_sequence) * (size_t)list->count);
+    for (idx = 0; idx < list->count && idx < OC_MAX_VALUES; idx++) {
+        const oc_node *item = list->items[idx];
+        oc_sequence *seq = &axis->sequences[idx];
+        if (item->type == Y_SEQ) {
+            int call;
+            if (item->count == 0) {
+                oc_die("axis %s: an empty sequence", axis->name);
+            }
+            for (call = 0; call < item->count && call < OC_MAX_CALLS; call++) {
+                seq->values[call] = oc_return_value(axis, item->items[call]);
+            }
+            seq->count = call;
+        } else {
+            seq->values[0] = oc_return_value(axis, item);
+            seq->count = 1;
+        }
+        axis->values[idx] = idx;
+        axis->random[idx] = 0;
+    }
+    axis->count = idx;
+    axis->neutral = 0;
+}
+
 static void oc_axis_build(oc_axis *axis, const oc_node *spec)
 {
     const oc_node *random = oc_get(spec, "random");
@@ -825,6 +877,10 @@ static void oc_axis_build(oc_axis *axis, const oc_node *spec)
     int idx;
     if (spec == NULL || spec->type != Y_MAP) {
         oc_die("axis %s: expected a mapping", axis->name);
+    }
+    if (oc_get(spec, "sequence") != NULL) {
+        oc_axis_sequences(axis, oc_get(spec, "sequence"));
+        return;
     }
     if (axis->kind == OC_STRING) {
         oc_axis_strings(axis, oc_get(spec, "strings"));
@@ -1158,15 +1214,50 @@ static void oc_sort_cells(oc_cells *cells)
 
 const oc_symbol oc_pointer_symbols[] = { { "object", 0 }, { "NULL", 1 }, { 0, 0 } };
 
+/* Per stub (its index in oc_stubs): the arguments of its calls in the
+ * current cell, and the return sequence of the cell (NULL: `value`). */
+static long long oc_stub_seen[OC_MAX_STUBS][OC_MAX_CALLS][OC_MAX_STUB_ARGS];
+static const oc_sequence *oc_stub_sequence[OC_MAX_STUBS];
+
+static int oc_stub_index(const oc_stub *stub)
+{
+    int idx;
+    for (idx = 0; idx < OC_MAX_STUBS && oc_stubs[idx] != NULL; idx++) {
+        if (oc_stubs[idx] == stub) {
+            return idx;
+        }
+    }
+    return -1;
+}
+
+void oc_stub_arg(oc_stub *stub, int idx, long long value)
+{
+    int which = oc_stub_index(stub);
+    if (which >= 0 && idx >= 0 && idx < OC_MAX_STUB_ARGS && stub->calls >= 0 && stub->calls < OC_MAX_CALLS) {
+        oc_stub_seen[which][stub->calls][idx] = value;
+    }
+}
+
+/* The value of the current call: from the cell's sequence, if it has one. */
+static void oc_stub_next(oc_stub *stub)
+{
+    int which = oc_stub_index(stub);
+    const oc_sequence *seq = which >= 0 ? oc_stub_sequence[which] : NULL;
+    if (seq != NULL && seq->count > 0) {
+        stub->value = seq->values[stub->calls < seq->count ? stub->calls : seq->count - 1];
+    }
+    stub->calls++;
+}
+
 long long oc_stub_enter(oc_stub *stub)
 {
-    stub->calls++;
+    oc_stub_next(stub);
     return stub->value;
 }
 
 double oc_stub_enter_real(oc_stub *stub)
 {
-    stub->calls++;
+    oc_stub_next(stub);
     return oc_real(stub->value);
 }
 
@@ -1175,6 +1266,7 @@ typedef struct {
     long long values[OC_MAX_OUTPUTS];
     char texts[OC_MAX_OUTPUTS][OC_MAX_TEXT_OUT];
     long calls[OC_MAX_STUBS];
+    long long args[OC_MAX_STUBS][OC_MAX_CALLS][OC_MAX_STUB_ARGS];
 } oc_observed;
 
 void oc_out_text(oc_out *out, int idx, const char *text)
@@ -1206,6 +1298,7 @@ static void oc_take(const oc_function *fn, const oc_out *out, int stubs, oc_obse
     for (idx = 0; idx < stubs && idx < OC_MAX_STUBS; idx++) {
         seen->calls[idx] = oc_stubs[idx]->calls;
     }
+    memcpy(seen->args, oc_stub_seen, sizeof(seen->args));
 }
 
 static void oc_run_cell(const oc_function *fn, const oc_arg *args, int use_fork, oc_observed *seen)
@@ -1218,6 +1311,7 @@ static void oc_run_cell(const oc_function *fn, const oc_arg *args, int use_fork,
     for (idx = 0; idx < stubs; idx++) {
         oc_stubs[idx]->calls = 0;
     }
+    memset(oc_stub_seen, 0, sizeof(oc_stub_seen));
     if (use_fork) {
         int pipe_fd[2];
         pid_t child;
@@ -1263,7 +1357,7 @@ static void oc_run_cell(const oc_function *fn, const oc_arg *args, int use_fork,
 
 /* The value of a tensor at `cell`: dense (nested lists) or sparse
  * (`- { at: [...], value: v }`).  NULL when the tensor has no such cell. */
-static const oc_node *oc_tensor_at(const oc_node *tensor, const int *cell, int rank)
+static const oc_node *oc_tensor_node(const oc_node *tensor, const int *cell, int rank)
 {
     int axis;
     if (tensor == NULL || tensor->type != Y_SEQ) {
@@ -1289,6 +1383,15 @@ static const oc_node *oc_tensor_at(const oc_node *tensor, const int *cell, int r
         }
         tensor = tensor->items[cell[axis]];
     }
+    if (rank == 0) {
+        tensor = tensor->count > 0 ? tensor->items[0] : NULL; /* one cell: [v] */
+    }
+    return tensor;
+}
+
+static const oc_node *oc_tensor_at(const oc_node *tensor, const int *cell, int rank)
+{
+    tensor = oc_tensor_node(tensor, cell, rank);
     return tensor != NULL && tensor->type == Y_SCALAR ? tensor : NULL;
 }
 
@@ -1350,15 +1453,8 @@ static void oc_seen_text(char *buf, size_t size, const oc_observed *seen, int id
 
 /* An expected value of the suite against an observed output.  Floating point
  * compares exactly (nan equals nan), or within `tolerance` when it is > 0. */
-static int oc_matches(const oc_node *want, const oc_observed *seen_cell, int idx, const oc_output *out, double tolerance, const char *where)
+static int oc_value_matches(const oc_node *want, long long seen, const oc_output *out, double tolerance, const char *where)
 {
-    long long seen = seen_cell->values[idx];
-    if (out->kind == OC_STRING) {
-        if (want->type == Y_NULL || seen) {
-            return want->type == Y_NULL && seen;
-        }
-        return want->type == Y_SCALAR && strcmp(want->text, seen_cell->texts[idx]) == 0;
-    }
     if (out->kind == OC_FLOAT) {
         double expected = oc_real_scalar(want, out->width, where);
         double actual = oc_real(seen);
@@ -1371,6 +1467,62 @@ static int oc_matches(const oc_node *want, const oc_observed *seen_cell, int idx
         return expected == actual && signbit(expected) == signbit(actual);
     }
     return oc_normal(oc_scalar(want, out->symbols, where), out->kind, out->width) == oc_normal(seen, out->kind, out->width);
+}
+
+static int oc_matches(const oc_node *want, const oc_observed *seen_cell, int idx, const oc_output *out, double tolerance, const char *where)
+{
+    long long seen = seen_cell->values[idx];
+    if (out->kind == OC_STRING) {
+        if (want->type == Y_NULL || seen) {
+            return want->type == Y_NULL && seen;
+        }
+        return want->type == Y_SCALAR && strcmp(want->text, seen_cell->texts[idx]) == 0;
+    }
+    return oc_value_matches(want, seen, out, tolerance, where);
+}
+
+/* The recorded values of argument `arg` of stub `which` as a flow list, one
+ * item per call. */
+static void oc_args_text(char *buf, size_t size, const oc_observed *seen, int which, int arg)
+{
+    const oc_output *one = &oc_stubs[which]->args[arg];
+    long calls = seen->calls[which] < OC_MAX_CALLS ? seen->calls[which] : OC_MAX_CALLS;
+    long call;
+    size_t used = 0;
+    used += (size_t)snprintf(buf, size, "[");
+    for (call = 0; call < calls && used + 2 < size; call++) {
+        char value[64];
+        oc_value_text(value, sizeof(value), seen->args[which][call][arg], one->kind, one->width, one->symbols);
+        used += (size_t)snprintf(buf + used, size - used, "%s%s", call > 0 ? ", " : "", value);
+    }
+    if (used + 2 < size) {
+        snprintf(buf + used, size - used, "]");
+    }
+}
+
+static int oc_find_stub(const char *function, const char *name);
+
+/* `stub.arg` of an `args` key: the stub's index in oc_stubs and the
+ * argument's index in its `args`; -1 when there is no such stub or argument. */
+static int oc_arg_of(const char *function, const char *key, int *arg)
+{
+    const char *dot = strrchr(key, '.');
+    char stub_name[OC_MAX_TEXT];
+    int which;
+    int idx;
+    if (dot == NULL || (size_t)(dot - key) >= sizeof(stub_name)) {
+        return -1;
+    }
+    memcpy(stub_name, key, (size_t)(dot - key));
+    stub_name[dot - key] = '\0';
+    which = oc_find_stub(function, stub_name);
+    for (idx = 0; which >= 0 && idx < oc_stubs[which]->arg_count; idx++) {
+        if (strcmp(oc_stubs[which]->args[idx].name, dot + 1) == 0) {
+            *arg = idx;
+            return which;
+        }
+    }
+    return -1;
 }
 
 /* ----------------------------------------------------------- the suite */
@@ -1529,10 +1681,22 @@ static void oc_arguments(const oc_run *run, const int *cell, oc_arg *args)
     memset(args, 0, sizeof(oc_arg) * OC_MAX_ARGS);
     for (idx = 0; oc_stubs[idx] != NULL; idx++) {
         oc_stubs[idx]->value = 0;
+        if (idx < OC_MAX_STUBS) {
+            oc_stub_sequence[idx] = NULL;
+        }
     }
     for (axis = 0; axis < run->rank; axis++) {
         const oc_axis *one = &run->axes[axis];
         long long value = one->values[cell[axis]];
+        if (one->param < 0 && one->sequences != NULL) {
+            int which = oc_stub_index(one->stub);
+            const oc_sequence *seq = &one->sequences[cell[axis]];
+            if (which >= 0) {
+                oc_stub_sequence[which] = seq;
+            }
+            one->stub->value = seq->values[0];
+            continue;
+        }
         if (one->param < 0) {
             one->stub->value = value;
             continue;
@@ -1553,6 +1717,17 @@ static void oc_arguments(const oc_run *run, const int *cell, oc_arg *args)
 static void oc_axis_value_text(const oc_axis *one, int at, oc_text *out)
 {
     char value[64];
+    if (one->sequences != NULL) {
+        const oc_sequence *seq = &one->sequences[at];
+        int idx;
+        oc_put(out, "[");
+        for (idx = 0; idx < seq->count; idx++) {
+            oc_value_text(value, sizeof(value), seq->values[idx], one->kind, one->width, one->symbols);
+            oc_put(out, "%s%s", idx > 0 ? ", " : "", value);
+        }
+        oc_put(out, "]");
+        return;
+    }
     if (one->kind == OC_BUFFER) {
         const oc_buffer *buf = &one->buffers[at];
         int idx;
@@ -1699,6 +1874,7 @@ static void oc_check(oc_run *run, int at, const oc_node *expect, oc_text *failur
     const oc_observed *seen = &run->seen[at];
     const oc_node *range = oc_get(expect, "returns_in");
     const oc_node *calls = oc_get(expect, "calls");
+    const oc_node *arg_tensors = oc_get(expect, "args");
     int checked = 0;
     int bad = 0;
     int state = 2;
@@ -1750,6 +1926,35 @@ static void oc_check(oc_run *run, int at, const oc_node *expect, oc_text *failur
                 }
             }
         }
+        for (idx = 0; arg_tensors != NULL && arg_tensors->type == Y_MAP && idx < arg_tensors->count; idx++) {
+            const oc_node *want = oc_tensor_node(arg_tensors->items[idx], cell, run->rank);
+            int arg = -1;
+            int which = oc_arg_of(run->name, arg_tensors->keys[idx], &arg);
+            if (which < 0) {
+                oc_die("%s: expect args: no recorded argument %s", run->name, arg_tensors->keys[idx]);
+            }
+            if (want != NULL) {
+                const oc_output *one = &oc_stubs[which]->args[arg];
+                long made = seen->calls[which] < OC_MAX_CALLS ? seen->calls[which] : OC_MAX_CALLS;
+                int same = want->type == Y_SEQ && want->count == made;
+                int call;
+                char got[OC_MAX_CALLS * 72 + 8];
+                for (call = 0; same && call < made; call++) {
+                    same = oc_value_matches(want->items[call], seen->args[which][call][arg], one, run->tolerance, run->name);
+                }
+                checked = 1;
+                if (!same) {
+                    int item;
+                    oc_args_text(got, sizeof(got), seen, which, arg);
+                    oc_put(&why, "%s%s %s, expected [", bad ? "; " : "", arg_tensors->keys[idx], got);
+                    for (item = 0; want->type == Y_SEQ && item < want->count; item++) {
+                        oc_put(&why, "%s%s", item > 0 ? ", " : "", want->items[item]->text != NULL ? want->items[item]->text : "?");
+                    }
+                    oc_put(&why, "]");
+                    bad = 1;
+                }
+            }
+        }
         if (bad) {
             run->failed++;
             state = 1;
@@ -1792,6 +1997,7 @@ static void oc_check(oc_run *run, int at, const oc_node *expect, oc_text *failur
 typedef struct {
     int calls;
     int index;
+    int arg;   /* >= 0: argument `arg` of stub `index` of oc_stubs, per call */
 } oc_what;
 
 static void oc_tensor_value(const oc_run *run, int at, oc_what what, char *buf, size_t size)
@@ -1799,6 +2005,8 @@ static void oc_tensor_value(const oc_run *run, int at, oc_what what, char *buf, 
     const oc_observed *seen = &run->seen[at];
     if (seen->crashed) {
         snprintf(buf, size, "null");
+    } else if (what.arg >= 0) {
+        oc_args_text(buf, size, seen, what.index, what.arg);
     } else if (what.calls) {
         snprintf(buf, size, "%ld", seen->calls[run->stub_of_call[what.index]]);
     } else {
@@ -1849,6 +2057,9 @@ static void oc_sparse(const oc_run *run, oc_text *out, const char *pad, oc_what 
         if (run->seen[idx].crashed) {
             continue;
         }
+        if (what.arg >= 0 && run->seen[idx].calls[what.index] == 0) {
+            continue; /* no call: `calls` says so */
+        }
         oc_tensor_value(run, idx, what, value, sizeof(value));
         oc_put(out, "%s- { at: [", pad);
         for (axis = 0; axis < run->rank; axis++) {
@@ -1864,6 +2075,30 @@ static void oc_tensor(const oc_run *run, oc_text *out, const char *pad, oc_what 
         oc_dense(run, out, pad, what);
     } else {
         oc_sparse(run, out, pad, what);
+    }
+}
+
+/* The recorded arguments of the stubs the function calls: `args:`, one tensor
+ * per `stub.arg`, each value the list of the argument's values per call. */
+static void oc_expect_args(const oc_run *run, oc_text *out)
+{
+    oc_what what;
+    int idx;
+    int head = 0;
+    what.calls = 0;
+    for (idx = 0; idx < run->call_count; idx++) {
+        const oc_stub *stub = oc_stubs[run->stub_of_call[idx]];
+        int arg;
+        for (arg = 0; arg < stub->arg_count && arg < OC_MAX_STUB_ARGS; arg++) {
+            if (!head) {
+                oc_put(out, "      args:\n");
+                head = 1;
+            }
+            what.index = run->stub_of_call[idx];
+            what.arg = arg;
+            oc_put(out, "        %s.%s:", run->call_names[idx], stub->args[arg].name);
+            oc_tensor(run, out, "          ", what);
+        }
     }
 }
 
@@ -1886,6 +2121,7 @@ static void oc_expect_text(const oc_run *run, const oc_doc *doc, oc_text *out)
         oc_put(out, "%s\n", doc->lines[expect->key_line[tolerance]]);
     }
     what.calls = 0;
+    what.arg = -1;
     for (idx = 0; idx < run->fn->output_count; idx++) {
         if (strcmp(run->fn->outputs[idx].name, "returns") == 0) {
             what.index = idx;
@@ -1913,6 +2149,7 @@ static void oc_expect_text(const oc_run *run, const oc_doc *doc, oc_text *out)
             oc_put(out, "        %s:", run->call_names[idx]);
             oc_tensor(run, out, "          ", what);
         }
+        oc_expect_args(run, out);
     }
 }
 

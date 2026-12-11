@@ -28,6 +28,10 @@
 #      of its oculus.json): the suite equals expected_stats.yaml, the harness
 #      builds with -Werror, record and check pass, and a mutant of stats::label
 #      is caught.
+#  10. tests/testgen/sample_stub/pump.c (stub arguments, return sequences): the
+#      suite equals expected_pump.yaml, the recorded suite holds the stubs'
+#      arguments, the hand-written prime_sequence.yaml passes, and a mutant of
+#      the argument and one of the retry loop are caught.
 # Usage: tests/testgen/run_testgen.sh OCULUS   (exit 0 when all checks pass)
 set -u
 OCULUS="$(realpath "$1")"
@@ -194,6 +198,39 @@ build_tpl "$WORK/tpl_mutant_out" "$WORK/tpl_mutant" || fail "stats: build mutant
 [ $? -eq 1 ] || fail "stats: the mutant label \"amp\" was not caught"
 "$OCULUS" testgen report -o "$WORK/tpl.html" "$WORK/tpl/result.json" || fail "stats: report: exit $?"
 [ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/tpl.html" "${TESTGEN_REPORT%.html}_stats.html"
+
+# 10. Stub arguments and return sequences: every stub records its arguments per
+# call (expect `args`), a `sequence` axis returns one value per call.
+SAMPLE_STUB="$HERE/sample_stub"
+"$OCULUS" testgen --std c99 -I "$SAMPLE_STUB" -o "$WORK/stub" "$SAMPLE_STUB/pump.c" 2>/dev/null || fail "pump: generate: exit $?"
+diff -u "$HERE/expected_pump.yaml" "$WORK/stub/pump.yaml" || fail "pump: suite differs from expected_pump.yaml"
+cp "$SAMPLE_STUB/prime_sequence.yaml" "$WORK/stub/"
+build_stub() { # build_stub OUT_DIR SOURCE_DIR
+    "$CC" -std=c99 -Wall -Wextra -Werror -I"$1" -I"$2" "${cover[@]}" \
+        "$1/pump_harness.c" "$1/oc_testrt.c" -o "$1/pump_test"
+}
+build_stub "$WORK/stub" "$SAMPLE_STUB" || fail "pump: build"
+(cd "$WORK/stub" && ./pump_test --suite pump.yaml --record --quiet) || fail "pump: record: exit $?"
+(cd "$WORK/stub" && ./pump_test --suite pump.yaml --result result.json --quiet) || fail "pump: check: exit $?"
+grep -q '"crashed": [1-9]' "$WORK/stub/result.json" && fail "pump: crashed cells"
+grep -q '^        pump_log.level:' "$WORK/stub/pump.yaml" || fail "pump: the arguments of pump_log were not recorded"
+(cd "$WORK/stub" && ./pump_test --suite prime_sequence.yaml --result sequence.json --quiet) || fail "pump: the sequence suite failed"
+grep -q '"passed": 3' "$WORK/stub/sequence.json" || fail "pump: the sequence suite did not pass 3 cells"
+stub_mutant() { # stub_mutant NAME SED SUITE: the mutant must fail SUITE
+    mkdir -p "$WORK/stub_$1" "$WORK/stub_$1_out"
+    cp "$SAMPLE_STUB"/*.h "$WORK/stub_$1/"
+    sed "$2" "$SAMPLE_STUB/pump.c" > "$WORK/stub_$1/pump.c"
+    cp "$WORK/stub/pump_harness.c" "$WORK/stub/oc_testrt.c" "$WORK/stub/oc_testrt.h" "$WORK/stub/$3" "$WORK/stub_$1_out/"
+    build_stub "$WORK/stub_$1_out" "$WORK/stub_$1" || fail "pump: build mutant $1"
+    (cd "$WORK/stub_$1_out" && ./pump_test --suite "$3" --result result.json --quiet >/dev/null)
+}
+stub_mutant channel 's/pump_read(channel)/pump_read(channel ^ 1)/' pump.yaml
+[ $? -eq 1 ] || fail "pump: the mutant channel ^ 1 was not caught"
+grep -q 'pump_read.channel \[' "$WORK/stub_channel_out/result.json" || fail "pump: the wrong channel is not named"
+stub_mutant tries 's/tries < 3/tries < 2/' prime_sequence.yaml
+[ $? -eq 1 ] || fail "pump: the mutant of two tries was not caught by the sequence"
+"$OCULUS" testgen report -o "$WORK/stub.html" "$WORK/stub/result.json" || fail "pump: report: exit $?"
+[ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/stub.html" "${TESTGEN_REPORT%.html}_pump.html"
 
 [ "$fails" -eq 0 ] && echo "testgen: all checks passed"
 exit $((fails > 0))

@@ -90,3 +90,8 @@
       # C++ member functions: " const" after the parameter list
       - [qualifier, string, ""]
       - [arg_names, list<string>]
+      # per argument: its AxisKind (unsupported: not recorded; pointer: null or
+      # not), width and enum table, recorded per call (expect `args`)
+      - [arg_kinds, list<i32>]
+      - [arg_widths, list<i32>]
+      - [arg_tables, list<string>]

@@ -27,6 +27,8 @@ extern "C" {
 #define OC_MAX_OUTPUTS 32
 #define OC_MAX_STUBS 32
 #define OC_MAX_TEXT 256
+#define OC_MAX_CALLS 8      /* stub calls whose arguments are recorded */
+#define OC_MAX_STUB_ARGS 6  /* recorded arguments of one stub */
 
 typedef enum {
     OC_INT,     /* signed integer of `width` bits */
@@ -114,12 +116,16 @@ typedef struct {
 } oc_function;
 
 /* A stub: what it returns in the current cell, and how often it was called.
- * OC_FLOAT stubs keep the bits of a double in `value`. */
+ * OC_FLOAT stubs keep the bits of a double in `value`.  `args` are the
+ * arguments the stub records on each call (oc_stub_arg): scalars by value,
+ * pointers as OC_POINTER (0 object, 1 null). */
 typedef struct {
     const char *name;
     oc_kind ret_kind;
     int ret_width;
     const oc_symbol *ret_symbols;
+    int arg_count;
+    const oc_output *args;
     long long value;
     long calls;
 } oc_stub;
@@ -131,7 +137,11 @@ extern oc_stub *const oc_stubs[];
 /* The names of a pointer output: object (0) and NULL (1). */
 extern const oc_symbol oc_pointer_symbols[];
 
-/* Called by every stub: counts the call and gives the value of the cell. */
+/* Called by a stub before oc_stub_enter, once per recorded argument: keeps
+ * the value of argument `idx` (an index in `args`) of the current call. */
+void oc_stub_arg(oc_stub *stub, int idx, long long value);
+/* Called by every stub: counts the call and gives the value of the cell (with
+ * a `sequence` axis, the value for this call). */
 long long oc_stub_enter(oc_stub *stub);
 /* The same for a stub returning floating point. */
 double oc_stub_enter_real(oc_stub *stub);
