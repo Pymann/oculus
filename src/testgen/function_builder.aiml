@@ -209,6 +209,7 @@
                 - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: "type not known" }] }
                 - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
                 - decl: [written, IrType, { at: [<.info.types, par.type_uid] }]
+                - if: { condition: { gte: [{ call: [regex.search, "\\((lambda|unnamed|anonymous) ", canon.name] }, 0] }, then: [{ return: "type ${canon.name} cannot be written (a lambda or unnamed type)" }] }
                 - set: [group.ctype, written.name]
                 - if: { condition: <.model.cplusplus, then: [{ set: [group.ctype, canon.name] }] }
                 - if: { condition: { eq: [par.name.len, 0] }, then: [{ return: "a parameter without a name" }] }
