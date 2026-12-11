@@ -1406,6 +1406,10 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   (an explicit destructor call), `operator_new_delete` (operator new or delete
   called as a function); a marker node `RawSmartPointer` at the raw pointer
   argument of a std::shared_ptr or std::unique_ptr constructor or reset.
+- `IrDecl.access` (class members: `public`, `protected` or `private`) and
+  `virtuality` (member functions: `virtual` or `pure`) and `template_args`
+  (template specializations: `<int, 4>`), for the test generator
+  (doc/testgen.md).
 
 ## 12. Notes on the AIML side
 

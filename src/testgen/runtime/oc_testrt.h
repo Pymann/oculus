@@ -1,0 +1,142 @@
+/* Oculus test runtime: the interface between a generated harness and the fixed
+ * runtime (oc_testrt.c).  See doc/testgen.md.
+ *
+ * `oculus testgen` writes one harness per unit (<stem>_harness.c or .cpp).  It
+ * includes the unit's source, defines a stub for every function the unit calls
+ * without defining it, and one adapter per function under test.  The adapter
+ * knows the C types of the function; the runtime only sees the tables below.
+ *
+ * Every input is a scalar leaf (a parameter, a field of a struct parameter, a
+ * global variable, the null-or-object choice of a pointer) and every output is a
+ * scalar too (the return value or one of its fields, what an out parameter or a
+ * pointed-to struct holds after the call, a global variable).  The runtime reads
+ * the YAML suite, expands each function's parameter matrix into cells, runs
+ * every cell through the adapter (on POSIX hosts in a child process of its own)
+ * and compares the outputs with the expectation tensors of the suite.
+ *
+ * This file is part of Oculus and copied next to the generated harness. */
+#ifndef OC_TESTRT_H
+#define OC_TESTRT_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define OC_MAX_ITEMS 64
+#define OC_MAX_ARGS 32
+#define OC_MAX_OUTPUTS 32
+#define OC_MAX_STUBS 32
+#define OC_MAX_TEXT 256
+
+typedef enum {
+    OC_INT,     /* signed integer of `width` bits */
+    OC_UINT,    /* unsigned integer of `width` bits */
+    OC_BOOL,
+    OC_ENUM,    /* values by name from `symbols` */
+    OC_BUFFER,  /* pointer to integer elements of `width` bits */
+    OC_LENGTH,  /* the element count of the buffer parameter `length_of` */
+    OC_VOID,
+    OC_FLOAT,   /* floating point of `width` bits (32, 64, or more) */
+    OC_STRING,  /* char string, or null */
+    OC_POINTER  /* 0: the object (or stub function), 1: a null pointer */
+} oc_kind;
+
+/* Where a leaf's values come from in the suite. */
+typedef enum {
+    OC_IN_PARAMS,   /* `params:` */
+    OC_IN_GLOBALS   /* `globals:` */
+} oc_section;
+
+typedef struct {
+    const char *name;
+    long long value;
+} oc_symbol;
+
+typedef struct {
+    const char *name;
+    oc_kind kind;
+    int width;
+    const oc_symbol *symbols; /* OC_ENUM: ends with a null name */
+    int length_of;            /* OC_LENGTH: index of the buffer parameter */
+    oc_section section;
+} oc_param;
+
+typedef struct {
+    int is_null;
+    int count;
+    long long items[OC_MAX_ITEMS];
+} oc_buffer;
+
+/* The value of one leaf in the current cell; which member counts depends on
+ * the leaf's kind. */
+typedef struct {
+    long long value;      /* integers, bool, enum, OC_POINTER */
+    double real;          /* OC_FLOAT */
+    const char *text;     /* OC_STRING, may be null */
+    oc_buffer buffer;     /* OC_BUFFER */
+} oc_arg;
+
+/* One output of a function: `returns` for the return value, `returns.f` for a
+ * field of a returned struct, `p` or `p.f` for what a pointer parameter points
+ * to after the call, the name of a global variable. */
+typedef struct {
+    const char *name;
+    oc_kind kind;
+    int width;
+    const oc_symbol *symbols;
+} oc_output;
+
+/* What the adapter observed: one value per output.  OC_FLOAT outputs hold the
+ * bits of a double (oc_bits); OC_STRING outputs their text (oc_out_text, at
+ * most OC_MAX_TEXT_OUT - 1 bytes). */
+#define OC_MAX_TEXT_OUT 128
+typedef struct {
+    long long values[OC_MAX_OUTPUTS];
+    char texts[OC_MAX_OUTPUTS][OC_MAX_TEXT_OUT];
+} oc_out;
+
+void oc_out_text(oc_out *out, int idx, const char *text);
+
+typedef void (*oc_adapter)(const oc_arg *arg, oc_out *out);
+
+typedef struct {
+    const char *name;
+    oc_adapter run;
+    int param_count;
+    const oc_param *params;
+    int output_count;
+    const oc_output *outputs;
+} oc_function;
+
+/* A stub: what it returns in the current cell, and how often it was called.
+ * OC_FLOAT stubs keep the bits of a double in `value`. */
+typedef struct {
+    const char *name;
+    oc_kind ret_kind;
+    int ret_width;
+    const oc_symbol *ret_symbols;
+    long long value;
+    long calls;
+} oc_stub;
+
+/* Defined by the generated harness; both lists end with a null name/pointer. */
+extern const oc_function oc_functions[];
+extern oc_stub *const oc_stubs[];
+
+/* The names of a pointer output: object (0) and NULL (1). */
+extern const oc_symbol oc_pointer_symbols[];
+
+/* Called by every stub: counts the call and gives the value of the cell. */
+long long oc_stub_enter(oc_stub *stub);
+/* The same for a stub returning floating point. */
+double oc_stub_enter_real(oc_stub *stub);
+
+/* A double as the bits kept in a long long, and back. */
+long long oc_bits(double value);
+double oc_real(long long bits);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

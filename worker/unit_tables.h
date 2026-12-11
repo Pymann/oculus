@@ -243,6 +243,9 @@ struct DeclRec {
     bool copy_or_move = false;      // constructors: a copy or move constructor
     Pos pointer_pos;                // the * of a declarator whose written type is a pointer
     std::string ref_qualifier;      // member functions: "", "&" or "&&"
+    std::string access;             // class members: "public", "protected" or "private"
+    std::string virtuality;         // member functions: "virtual" or "pure"
+    std::string template_args;      // template specializations: "<int, 4>"
     std::string returns_kind;       // functions: "reference" or "pointer" when the return type is one
     bool is_referenced = false;     // variables and parameters: named somewhere (Clang's isReferenced)
     bool maybe_unused = false;      // [[maybe_unused]] or __attribute__((unused))
@@ -866,8 +869,22 @@ public:
             rec.group_uid = known->second;
         }
         rec.odr_definition = odr_definition(decl);
+        if (isa<CXXRecordDecl>(decl->getDeclContext()) && decl->getAccess() != AS_none) {
+            rec.access = decl->getAccess() == AS_public ? "public" : decl->getAccess() == AS_protected ? "protected" : "private";
+        }
         if (rec.external_linkage || rec.internal_linkage) fill_link_facts(decl, rec);
         rec.template_state = template_state(decl);
+        {
+            const TemplateArgumentList *args = nullptr;
+            if (const auto *fn = dyn_cast<FunctionDecl>(decl)) args = fn->getTemplateSpecializationArgs();
+            if (const auto *spec = dyn_cast<ClassTemplateSpecializationDecl>(decl)) args = &spec->getTemplateArgs();
+            if (args != nullptr) {
+                std::string text;
+                llvm::raw_string_ostream os(text);
+                printTemplateArgumentList(os, args->asArray(), context_.getPrintingPolicy());
+                rec.template_args = os.str();
+            }
+        }
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) rec.flow = flow_.function_flow(fn);
         if (const auto *fn = dyn_cast<FunctionDecl>(decl)) {
             rec.is_deleted = fn->isDeleted();
@@ -878,6 +895,7 @@ public:
             if (const auto *method = dyn_cast<CXXMethodDecl>(fn)) {
                 rec.ref_qualifier = method->getRefQualifier() == RQ_LValue ? "&"
                                   : method->getRefQualifier() == RQ_RValue ? "&&" : "";
+                rec.virtuality = method->isPureVirtual() ? "pure" : method->isVirtual() ? "virtual" : "";
             }
             if (const auto *ctor = dyn_cast<CXXConstructorDecl>(fn)) {
                 rec.is_explicit = ctor->isExplicit();
@@ -16497,6 +16515,13 @@ public:
             if (lookup->getName().isIdentifier()) rec.detail = lookup->getName().getAsString();
         } else if (const auto *literal = dyn_cast<IntegerLiteral>(stmt)) {
             rec.detail = llvm::toString(literal->getValue(), 10, false);
+        } else if (const auto *real = dyn_cast<FloatingLiteral>(stmt)) {
+            // the value, read back exactly (testgen: branch values of floating point)
+            char text[64];
+            snprintf(text, sizeof(text), "%.17g", real->getValueAsApproximateDouble());
+            rec.detail = text;
+        } else if (const auto *character = dyn_cast<CharacterLiteral>(stmt)) {
+            rec.detail = std::to_string(character->getValue());
         } else if (const auto *text = dyn_cast<StringLiteral>(stmt)) {
             rec.detail = built_name_pattern(text);
         } else if (const auto *fresh = dyn_cast<CXXNewExpr>(stmt)) {

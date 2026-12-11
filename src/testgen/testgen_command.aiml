@@ -1,0 +1,284 @@
+# `oculus testgen -p BUILD_DIR [-o OUT_DIR] [PATHS ...]`, or with a file list as
+# for the analysis `oculus testgen [-I DIR] [-D NAME] [--std STD] FILES ...`
+# (doc/testgen.md): the
+# second backend on the same IR.  Each unit of the compilation database (or only
+# those whose file ends with one of PATHS) is parsed by the Clang frontend as for
+# the analysis; its test model gives
+#
+#   OUT_DIR/<stem>.yaml          the parameter matrix of each function
+#   OUT_DIR/<stem>_harness.c     stubs and adapters for the test binary (.cpp for C++)
+#   OUT_DIR/oc_testrt.[ch]       the fixed test runtime
+#
+# An existing suite keeps the `expect` block of every function whose axes did not
+# change; the expectation of a function with changed axes is dropped and named.
+# OUT_DIR is the -o option, else `testgen.output` of oculus.json ("testgen").
+
+- import: "src/config/config_io.aiml"
+- import: "src/scan/compile_db.aiml"
+- import: "src/frontend/clang_frontend.aiml"
+- import: "src/testgen/build_group.aiml"
+- import: "src/testgen/suite_writer.aiml"
+- import: "src/testgen/harness_writer.aiml"
+- import: "src/testgen/suite_merge.aiml"
+- import: "src/testgen/test_report.aiml"
+
+# The directory of oc_testrt.c and oc_testrt.h: ../lib/testgen next to the
+# executable (the build layout), else the sources (src/testgen/runtime).
+- def:
+    name: testgen_runtime_dir
+    args: []
+    return: string
+    body:
+      - decl: [exe, path, { call: [path.from_string, { call: [sys.exe_path] }] }]
+      - decl: [dir, path, { call: [exe.parent] }]
+      - decl: [top, path, { call: [dir.parent] }]
+      - decl: [lib, path, { call: [top.join, "lib/testgen"] }]
+      - decl: [lib_file, path, { call: [lib.join, "oc_testrt.c"] }]
+      - if: { condition: { call: [io.is_file, lib_file] }, then: [{ return: { call: [lib.to_string] } }] }
+      - decl: [repo, path, { call: [top.parent] }]
+      - decl: [sources, path, { call: [repo.join, "src/testgen/runtime"] }]
+      - return: { call: [sources.to_string] }
+
+# The file name of a path without its directory, and without its suffix.
+- def:
+    name: testgen_base_name
+    args: [[file, string]]
+    return: string
+    body:
+      - return: { call: [regex.replace, "^.*/", file, ""] }
+
+- def:
+    name: testgen_stem
+    args: [[name, string]]
+    return: string
+    body:
+      - return: { call: [regex.replace, "\\.[A-Za-z0-9+]+$", name, ""] }
+
+- def:
+    name: testgen_wanted
+    args: [[cmd, CompileCommand], [paths, list<string>]]
+    return: bool
+    body:
+      - if: { condition: { eq: [paths.len, 0] }, then: [{ return: true }] }
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, paths.len] }
+          body:
+            - decl: [wanted, string, { at: [paths, idx] }]
+            - if: { condition: { gt: [{ call: [cmd.file.ends_with, wanted] }, 0] }, then: [{ return: true }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - return: false
+
+- def:
+    name: testgen_copy
+    args: [[from_dir, string], [to_dir, string], [name, string]]
+    return: bool
+    body:
+      - decl: [source, path, { call: [path.from_string, "${from_dir}/${name}"] }]
+      - if: { condition: { eq: [{ call: [io.is_file, source] }, false] }, then: [{ return: false }] }
+      - decl: [target, path, { call: [path.from_string, "${to_dir}/${name}"] }]
+      - return: { eq: [{ call: [io.write_file, target, { call: [io.read_file, source] }] }, 0] }
+
+# The name the harness includes the unit by: its file name alone, so the same
+# harness builds against any copy of the source; the build adds
+# -I <directory of the source> (doc/testgen.md section 2).
+- def:
+    name: testgen_include
+    args: [[cmd, CompileCommand]]
+    return: string
+    body:
+      - return: { call: [testgen_base_name, cmd.file] }
+
+# Generates the suite and harness of one unit; the summary line or a problem.
+- def:
+    name: testgen_unit
+    args: [[cmd, CompileCommand], [unit, IrUnit], [settings, TestgenSettings], [out_dir, string], [said, list<string>]]
+    return: bool
+    body:
+      - decl: [source_name, string, { call: [testgen_base_name, cmd.file] }]
+      - decl: [stem, string, { call: [testgen_stem, source_name] }]
+      - decl: [build, ptr<TestgenBuild>, { new: TestgenBuild }]
+      - set: [build.builder.settings, settings]
+      - set: [build.builder.model.source_name, source_name]
+      - set: [build.builder.model.stem, stem]
+      - set: [build.builder.unit_name, source_name]
+      - decl: [model, TestUnit, { call: [build.builder.build, unit] }]
+      - free: [build]
+      - if:
+          condition: { gt: [model.problem.len, 0] }
+          then:
+            - call: [said.push, "${cmd.file}: ${model.problem}"]
+            - return: false
+      - decl: [suite_text, string, { call: [render_suite, model] }]
+      - decl: [suite_path, path, { call: [path.from_string, "${out_dir}/${stem}.yaml"] }]
+      - if:
+          condition: { call: [io.is_file, suite_path] }
+          then:
+            - decl: [dropped, list<string>]
+            - set: [suite_text, { call: [merge_expect, { call: [io.read_file, suite_path] }, suite_text, dropped] }]
+            - decl: [did, i32, 0]
+            - while:
+                condition: { lt: [did, dropped.len] }
+                body:
+                  - decl: [gone, string, { at: [dropped, did] }]
+                  - call: [said.push, "${stem}.yaml: the axes of ${gone} changed; its expect block was dropped, record it again"]
+                  - set: [did, { "+": [did, 1] }]
+      - if:
+          condition: { neq: [{ call: [io.write_file, suite_path, suite_text] }, 0] }
+          then:
+            - call: [said.push, "cannot write ${out_dir}/${stem}.yaml"]
+            - return: false
+      - decl: [harness_name, string, "${stem}_harness.c"]
+      - if: { condition: model.cplusplus, then: [{ set: [harness_name, "${stem}_harness.cpp"] }] }
+      - decl: [harness_path, path, { call: [path.from_string, "${out_dir}/${harness_name}"] }]
+      - if:
+          condition: { neq: [{ call: [io.write_file, harness_path, { call: [render_harness, model, { call: [testgen_include, cmd] }] }] }, 0] }
+          then:
+            - call: [said.push, "cannot write ${out_dir}/${harness_name}"]
+            - return: false
+      - decl: [skipped, i32, 0]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, model.functions.len] }
+          body:
+            - decl: [func, TestFunction, { at: [model.functions, idx] }]
+            - if:
+                condition: { gt: [func.skipped.len, 0] }
+                then:
+                  - set: [skipped, { "+": [skipped, 1] }]
+                  - call: [said.push, "${stem}.yaml: ${func.key} skipped: ${func.skipped}"]
+            - set: [idx, { "+": [idx, 1] }]
+      - decl: [tested, i32, { "-": [model.functions.len, skipped] }]
+      - call: [said.push, "${out_dir}/${stem}.yaml: ${tested} function(s) with a matrix, ${skipped} skipped, ${model.stubs.len} stub(s)"]
+      - return: true
+
+# The command to parse a unit with: the unit's own, or, for a C++ unit when
+# testgen.instantiate lists explicit instantiations, the same command on a
+# wrapper OUT_DIR/<stem>_instances.cpp that includes the unit and adds them.
+- def:
+    name: testgen_parse_command
+    args: [[cmd, CompileCommand], [settings, TestgenSettings], [out_dir, string]]
+    return: CompileCommand
+    body:
+      - if: { condition: { "||": [{ eq: [settings.instantiate.len, 0] }, { lt: [{ call: [regex.search, "\\.(cpp|cc|cxx|C|c\\+\\+)$", cmd.file] }, 0] }] }, then: [{ return: cmd }] }
+      - decl: [source, string, cmd.file]
+      - if: { condition: { neq: [{ call: [regex.search, "^/", source] }, 0] }, then: [{ set: [source, "${cmd.directory}/${cmd.file}"] }] }
+      - decl: [resolved, string, { call: [io.realpath, source] }]
+      - if: { condition: { gt: [resolved.len, 0] }, then: [{ set: [source, resolved] }] }
+      - decl: [lines, list<string>, ["// Generated by oculus testgen: the unit and the instantiations of testgen.instantiate.", "#include \"${source}\""]]
+      - decl: [wanted, list<string>, settings.instantiate]
+      - call: [lines.extend, wanted]
+      - decl: [stem, string, { call: [testgen_stem, { call: [testgen_base_name, cmd.file] }] }]
+      - decl: [wrapper_text, string, "${out_dir}/${stem}_instances.cpp"]
+      - decl: [wrapper, path, { call: [path.from_string, wrapper_text] }]
+      - decl: [body, string, { call: [lines.join, "\n"] }]
+      - if: { condition: { neq: [{ call: [io.write_file, wrapper, "${body}\n"] }, 0] }, then: [{ return: cmd }] }
+      - decl: [full, string, { call: [io.realpath, wrapper_text] }]
+      - decl: [out, CompileCommand, cmd]
+      - set: [out.file, full]
+      - decl: [args, list<string>]
+      - decl: [aix, i32, 0]
+      - while:
+          condition: { lt: [aix, cmd.arguments.len] }
+          body:
+            - decl: [one, string, { at: [cmd.arguments, aix] }]
+            - set: [aix, { "+": [aix, 1] }]
+            - if:
+                condition: { "||": [{ eq: [one, cmd.file] }, { eq: [one, source] }] }
+                then:
+                  - call: [args.push, full]
+                else:
+                  - call: [args.push, one]
+      - set: [out.arguments, args]
+      - set: [out.command, { call: [cmd.command.replace, cmd.file, full] }]
+      - return: out
+
+- def:
+    name: testgen_command
+    args: [[cli, CliArgs]]
+    return: i32
+    body:
+      # `oculus testgen report ...` (src/testgen/test_report.aiml)
+      - if:
+          condition: { "&&": [{ gt: [cli.positional.len, 1] }, { eq: [{ call: [regex.search, "^report$", { at: [cli.positional, 1] }] }, 0] }] }
+          then: [{ return: { call: [testgen_report_command, cli] } }]
+      - decl: [problem, list<string>]
+      - decl: [loader, ptr<ConfigIO>, { new: ConfigIO }]
+      - decl: [project, ProjectConfig, { call: [loader.load_project, cli, problem] }]
+      - free: [loader]
+      - decl: [settings, TestgenSettings, project.testgen]
+      - decl: [out_dir, string, settings.output]
+      - if: { condition: { gt: [cli.output.len, 0] }, then: [{ set: [out_dir, cli.output] }] }
+      - if: { condition: { "&&": [{ eq: [cli.build_dir.len, 0] }, { lt: [cli.positional.len, 2] }] }, then: [{ call: [problem.push, "usage: oculus testgen (-p BUILD_DIR [PATHS ...] | [-I DIR] [-D NAME[=VALUE]] [--std STD] FILES ...) [-o OUT_DIR]"] }] }
+      - if:
+          condition: { gt: [problem.len, 0] }
+          then:
+            - decl: [usage, string, { call: [problem.join, "\noculus: "] }]
+            - call: [io.write, io.stderr, "oculus: ${usage}\n"]
+            - return: 2
+      - decl: [paths, list<string>, cli.positional]
+      - call: [paths.remove, 0]
+      - decl: [cdb, CompileDb]
+      - if:
+          condition: { gt: [cli.build_dir.len, 0] }
+          then:
+            - set: [cdb, { call: [load_compile_db, cli.build_dir] }]
+            - if: { condition: { gt: [cdb.problem.len, 0] }, then: [{ call: [problem.push, cdb.problem] }] }
+          else:
+            # a file list as for the analysis: the fallback flags of oculus.json
+            # plus -I, -D and --std of the command line (src/config/fallback.aiml)
+            - decl: [flags, FallbackFlags, project.fallback]
+            - decl: [cli_dirs, list<string>, cli.include_dirs]
+            - call: [flags.include_dirs.extend, cli_dirs]
+            - decl: [cli_defs, list<string>, cli.defines]
+            - call: [flags.defines.extend, cli_defs]
+            - if: { condition: { gt: [cli.standard.len, 0] }, then: [{ set: [flags.standard, cli.standard] }] }
+            - decl: [fid, i32, 0]
+            - while:
+                condition: { lt: [fid, paths.len] }
+                body:
+                  - decl: [one, string, { at: [paths, fid] }]
+                  - if: { condition: { eq: [{ call: [io.is_file, { call: [path.from_string, one] }] }, false] }, then: [{ call: [problem.push, "no such file: ${one}"] }] }
+                  - call: [cdb.commands.push, { call: [command_for_path, one, flags] }]
+                  - set: [fid, { "+": [fid, 1] }]
+            # every listed file is a unit to generate for
+            - set: [paths, []]
+      - if:
+          condition: { gt: [problem.len, 0] }
+          then:
+            - decl: [why, string, { call: [problem.join, "\noculus: "] }]
+            - call: [io.write, io.stderr, "oculus: ${why}\n"]
+            - return: 2
+      - decl: [target, path, { call: [path.from_string, out_dir] }]
+      - if: { condition: { eq: [{ call: [io.is_dir, target] }, false] }, then: [{ call: [io.mkdir_all, target] }] }
+      - decl: [runtime_dir, string, { call: [testgen_runtime_dir] }]
+      - decl: [copied, bool, { "&&": [{ call: [testgen_copy, runtime_dir, out_dir, "oc_testrt.c"] }, { call: [testgen_copy, runtime_dir, out_dir, "oc_testrt.h"] }] }]
+      - if:
+          condition: { eq: [copied, false] }
+          then:
+            - call: [io.write, io.stderr, "oculus: testgen: the test runtime (oc_testrt.c, oc_testrt.h) is not in ${runtime_dir}\n"]
+            - return: 2
+      - decl: [frontend, ptr<ClangFrontend>, { new: ClangFrontend }]
+      - set: [frontend.use_json, { eq: [{ call: [regex.search, "^json$", cli.frontend] }, 0] }]
+      - decl: [code, i32, 0]
+      - decl: [said, list<string>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, cdb.commands.len] }
+          body:
+            - decl: [cmd, CompileCommand, { at: [cdb.commands, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - if:
+                condition: { call: [testgen_wanted, cmd, paths] }
+                then:
+                              - decl: [unit, IrUnit, { call: [frontend.parse_unit, { call: [testgen_parse_command, cmd, settings, out_dir] }] }]
+                              - if: { condition: { eq: [{ call: [testgen_unit, cmd, unit, settings, out_dir, said] }, false] }, then: [{ set: [code, 2] }] }
+      - free: [frontend]
+      - decl: [sid, i32, 0]
+      - while:
+          condition: { lt: [sid, said.len] }
+          body:
+            - decl: [line, string, { at: [said, sid] }]
+            - call: [io.write, io.stderr, "oculus: testgen: ${line}\n"]
+            - set: [sid, { "+": [sid, 1] }]
+      - return: code

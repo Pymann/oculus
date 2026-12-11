@@ -1,0 +1,178 @@
+# Values of integer axes (src/testgen/model_builder.aiml): the limits of a
+# type, the fixed seed of an axis, and the branch values c-1, c, c+1 of the
+# constants a function compares a value with.
+
+- import: "src/testgen/test_model.aiml"
+
+# The limits of an integer type as text: [min, 0, max] (unsigned: [0, max]).
+- def:
+    name: axis_limits
+    args: [[signed, bool], [width, i32]]
+    return: list<string>
+    body:
+      - decl: [out, list<string>]
+      - if:
+          condition: { gte: [width, 64] }
+          then:
+            - if:
+                condition: signed
+                then:
+                  - call: [out.push, "-9223372036854775808"]
+                  - call: [out.push, "0"]
+                  - call: [out.push, "9223372036854775807"]
+                else:
+                  - call: [out.push, "0"]
+                  - call: [out.push, "18446744073709551615"]
+            - return: out
+      - decl: [span, i64, 1]
+      - decl: [bit, i32, 0]
+      - decl: [bits, i32, width]
+      - if: { condition: signed, then: [{ set: [bits, { "-": [width, 1] }] }] }
+      - while:
+          condition: { lt: [bit, bits] }
+          body:
+            - set: [span, { "*": [span, 2] }]
+            - set: [bit, { "+": [bit, 1] }]
+      - if:
+          condition: signed
+          then:
+            - decl: [low, i64, { "-": [0, span] }]
+            - call: [out.push, "${low}"]
+      - call: [out.push, "0"]
+      - decl: [high, i64, { "-": [span, 1] }]
+      - call: [out.push, "${high}"]
+      - return: out
+
+# A fixed seed per function and parameter: the CRC-32 of "function.param".
+# The same names give the same random values in every run, and a new function
+# does not move the values of the others.
+- def:
+    name: axis_seed
+    args: [[text, string]]
+    return: i64
+    body:
+      - decl: [crc, i64, { cast: [{ call: [hash.crc32, text] }, i64] }]
+      - if: { condition: { lt: [crc, 0] }, then: [{ set: [crc, { "+": [crc, 4294967296] }] }] }
+      - return: crc
+
+# --- the nodes of the function in `scope` ---
+
+# c-1, c, c+1 of each constant, inside the axis' limits, without the limits
+# themselves and without repeats, in ascending order.
+- def:
+    name: axis_near_values
+    args: [[constants, list<i64>], [axis, TestAxis]]
+    return: list<i64>
+    body:
+      - decl: [found, list<i64>]
+      - decl: [low, i64, 0]
+      - decl: [high, i64, 0]
+      - decl: [bounded, bool, { lt: [axis.width, 64] }]
+      - if:
+          condition: bounded
+          then:
+            - decl: [low_text, string, { at: [axis.bounds, 0] }]
+            - decl: [high_text, string, { at: [axis.bounds, { "-": [axis.bounds.len, 1] }] }]
+            - set: [low, { cast: [{ call: [low_text.parse_f64] }, i64] }]
+            - set: [high, { cast: [{ call: [high_text.parse_f64] }, i64] }]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, constants.len] }
+          body:
+            - decl: [base, i64, { at: [constants, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - decl: [delta, i64, -1]
+            - while:
+                condition: { lte: [delta, 1] }
+                body:
+                  - decl: [value, i64, { "+": [base, delta] }]
+                  - set: [delta, { "+": [delta, 1] }]
+                  - decl: [inside, bool, true]
+                  - if: { condition: { "&&": [bounded, { "||": [{ lt: [value, low] }, { gt: [value, high] }] }] }, then: [{ set: [inside, false] }] }
+                  - if: { condition: { "&&": [{ eq: [axis.kind, AxisKind.unsigned_int] }, { lt: [value, 0] }] }, then: [{ set: [inside, false] }] }
+                  - if: { condition: { "&&": [inside, { call: [axis_bound_value, axis, value] }] }, then: [{ set: [inside, false] }] }
+                  - if: { condition: { "&&": [inside, { eq: [{ call: [axis_has_value, found, value] }, false] }] }, then: [{ call: [found.push, value] }] }
+      - return: { call: [axis_sorted, found] }
+
+- def:
+    name: axis_bound_value
+    args: [[axis, TestAxis], [value, i64]]
+    return: bool
+    body:
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, axis.bounds.len] }
+          body:
+            - if: { condition: { eq: [{ at: [axis.bounds, idx] }, "${value}"] }, then: [{ return: true }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - return: false
+
+- def:
+    name: axis_has_value
+    args: [[values, list<i64>], [value, i64]]
+    return: bool
+    body:
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, values.len] }
+          body:
+            - if: { condition: { eq: [{ at: [values, idx] }, value] }, then: [{ return: true }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - return: false
+
+- def:
+    name: axis_sorted
+    args: [[values, list<i64>]]
+    return: list<i64>
+    body:
+      - decl: [rest, list<i64>, values]
+      - decl: [out, list<i64>]
+      - while:
+          condition: { gt: [rest.len, 0] }
+          body:
+            - decl: [best, i32, 0]
+            - decl: [idx, i32, 1]
+            - while:
+                condition: { lt: [idx, rest.len] }
+                body:
+                  - if: { condition: { lt: [{ at: [rest, idx] }, { at: [rest, best] }] }, then: [{ set: [best, idx] }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - call: [out.push, { at: [rest, best] }]
+            - call: [rest.remove, best]
+      - return: out
+
+# `value` is one of `values`.
+- def:
+    name: axis_has_index
+    args: [[values, list<i32>], [value, i32]]
+    return: bool
+    body:
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, values.len] }
+          body:
+            - if: { condition: { eq: [{ at: [values, idx] }, value] }, then: [{ return: true }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - return: false
+
+# `name` is one of `names`.
+- def:
+    name: name_listed
+    args: [[names, list<string>], [name, string]]
+    return: bool
+    body:
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, names.len] }
+          body:
+            - if: { condition: { eq: [{ at: [names, idx] }, name] }, then: [{ return: true }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - return: false
+
+# A kind whose value fits one output cell: integers, bool, enum, floating.
+- def:
+    name: axis_scalar
+    args: [[kind, i32]]
+    return: bool
+    body:
+      - return: { "||": [{ eq: [kind, AxisKind.signed_int] }, { eq: [kind, AxisKind.unsigned_int] }, { eq: [kind, AxisKind.boolean] }, { eq: [kind, AxisKind.enumeration] }, { eq: [kind, AxisKind.floating] }] }

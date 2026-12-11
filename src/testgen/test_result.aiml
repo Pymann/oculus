@@ -1,0 +1,35 @@
+# One result file of a test binary (src/testgen/result_model.aiml) and the
+# reading of it.
+
+- import: "src/testgen/result_model.aiml"
+
+- model:
+    name: TestResult
+    fields:
+      # the suite file as given to the binary, the source file it tests
+      - [suite, string, ""]
+      - [source, string, ""]
+      # check or record
+      - [mode, string, ""]
+      - [functions, list<ResultFunction>]
+      # set by read_test_result: the file it came from, or why it cannot be read
+      - [file, string, ""]
+      - [problem, string, ""]
+
+- def:
+    name: read_test_result
+    args: [[file, string]]
+    return: TestResult
+    body:
+      - decl: [result, TestResult]
+      - decl: [where, path, { call: [path.from_string, file] }]
+      - if:
+          condition: { eq: [{ call: [io.is_file, where] }, false] }
+          then:
+            - set: [result.problem, "no such result file: ${file}"]
+            - return: result
+      - set: [result, { call: [sys.deserialize, { call: [io.read_file, where] }, "TestResult"] }]
+      - decl: [bad_json, string, { call: [sys.json_error] }]
+      - if: { condition: { gt: [bad_json.len, 0] }, then: [{ set: [result.problem, "${file}: ${bad_json}"] }] }
+      - set: [result.file, file]
+      - return: result

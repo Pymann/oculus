@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# End-to-end check of `oculus testgen` (doc/testgen.md) on tests/testgen/sample:
+#   1. the generated suite equals tests/testgen/expected_sensor.yaml, and a second
+#      run into a fresh directory writes the same bytes (deterministic);
+#   2. the harness and the runtime build into a test binary (with coverage when
+#      clang and llvm-profdata are there);
+#   3. --record fills the expectation tensors, a second --record changes nothing,
+#      and the normal run passes every cell;
+#   4. running testgen again keeps the recorded expectations;
+#   5. a changed limit in a copy of the sample makes the run fail (exit 1);
+#   6. `oculus testgen report` makes the HTML report of both runs (exit 0 and 1),
+#      with the coverage as LCOV when there is one.  TESTGEN_REPORT=FILE.html keeps
+#      the report (and FILE_mutant.html).
+#   7. tests/testgen/sample_c (floating point, strings, structs by value and by
+#      pointer, out pointers, globals, a function pointer, a fixed array) from a
+#      file list: the suite equals expected_controller.yaml, the harness builds
+#      with -Werror, record and check pass without a crash, and a mutant of the
+#      clamp in ctl_sample is caught.
+#   8. tests/testgen/sample_cpp (C++: namespaces, overloads, references, methods
+#      with an object built through the constructor, a fake for an abstract
+#      class, exceptions as `throws`): the suite equals expected_meter.yaml, the
+#      C++ harness builds with -Werror, record and check pass without a crash, and
+#      a mutant of the clamp in meter::poll is caught.
+#   9. tests/testgen/sample_tpl (templates and std types, with the instantiations
+#      of its oculus.json): the suite equals expected_stats.yaml, the harness
+#      builds with -Werror, record and check pass, and a mutant of stats::label
+#      is caught.
+# Usage: tests/testgen/run_testgen.sh OCULUS   (exit 0 when all checks pass)
+set -u
+OCULUS="$(realpath "$1")"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SAMPLE="$HERE/sample"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+CC="${CC:-$(command -v clang || command -v cc)}"
+fails=0
+fail() { echo "FAIL testgen: $*"; fails=$((fails + 1)); }
+
+db() { # db DIR SOURCE_DIR: a compilation database for sensor.c in SOURCE_DIR
+    mkdir -p "$1"
+    printf '[\n  { "directory": "%s", "file": "sensor.c", "arguments": ["cc", "-std=c99", "-c", "sensor.c"] }\n]\n' "$2" > "$1/compile_commands.json"
+}
+db "$WORK/build" "$SAMPLE"
+
+"$OCULUS" testgen -p "$WORK/build" -o "$WORK/one" 2>"$WORK/said.txt" || fail "generate: exit $? ($(cat "$WORK/said.txt"))"
+"$OCULUS" testgen -p "$WORK/build" -o "$WORK/two" 2>/dev/null || fail "generate again: exit $?"
+diff -u "$HERE/expected_sensor.yaml" "$WORK/one/sensor.yaml" || fail "suite differs from expected_sensor.yaml"
+cmp -s "$WORK/one/sensor.yaml" "$WORK/two/sensor.yaml" || fail "suite not deterministic"
+cmp -s "$WORK/one/sensor_harness.c" "$WORK/two/sensor_harness.c" || fail "harness not deterministic"
+# A file list instead of a compilation database, as for the analysis.
+"$OCULUS" testgen --std c99 -I "$SAMPLE" -o "$WORK/list" "$SAMPLE/sensor.c" 2>/dev/null || fail "generate from a file list: exit $?"
+cmp -s "$WORK/one/sensor.yaml" "$WORK/list/sensor.yaml" || fail "the suite from a file list differs"
+
+cover=()
+if "$CC" --version 2>/dev/null | grep -q clang && command -v llvm-profdata >/dev/null; then
+    cover=(-fprofile-instr-generate -fcoverage-mapping)
+fi
+build() { # build OUT_DIR SOURCE_DIR
+    "$CC" -std=c99 -Wall -Wextra -Werror -I"$1" -I"$2" "${cover[@]}" \
+        "$1/sensor_harness.c" "$1/oc_testrt.c" -o "$1/sensor_test"
+}
+build "$WORK/one" "$SAMPLE" || { fail "build"; exit 1; }
+
+cd "$WORK/one" || exit 1
+export LLVM_PROFILE_FILE="$WORK/prof/run-%p.profraw"
+./sensor_test --suite sensor.yaml --record --quiet || fail "record: exit $?"
+cp sensor.yaml recorded.yaml
+./sensor_test --suite sensor.yaml --record --quiet || fail "record again: exit $?"
+cmp -s sensor.yaml recorded.yaml || fail "a second --record changed the suite"
+./sensor_test --suite sensor.yaml --result result.json --quiet || fail "check: exit $?"
+grep -q '"failed": [1-9]' result.json && fail "check: failed cells in result.json"
+
+"$OCULUS" testgen -p "$WORK/build" -o "$WORK/one" 2>/dev/null || fail "regenerate: exit $?"
+cmp -s sensor.yaml recorded.yaml || fail "regenerating dropped the recorded expectations"
+
+# A mutant: the upper limit 125 becomes 126.  The recorded tensors must catch it.
+mkdir -p "$WORK/mutant"
+cp "$SAMPLE"/*.h "$WORK/mutant/"
+sed 's/#define TEMP_MAX 125/#define TEMP_MAX 126/' "$SAMPLE/sensor.c" > "$WORK/mutant/sensor.c"
+mkdir -p "$WORK/mutant_out"
+cp "$WORK/one/sensor_harness.c" "$WORK/one/oc_testrt.c" "$WORK/one/oc_testrt.h" "$WORK/mutant_out/"
+cp recorded.yaml "$WORK/mutant_out/sensor.yaml"
+build "$WORK/mutant_out" "$WORK/mutant" || fail "build mutant"
+(cd "$WORK/mutant_out" && ./sensor_test --suite sensor.yaml --result result.json --quiet >/dev/null)
+[ $? -eq 1 ] || fail "the mutant TEMP_MAX 126 was not caught"
+"$OCULUS" testgen report -o "$WORK/mutant.html" "$WORK/mutant_out/result.json"
+[ $? -eq 1 ] || fail "report: the failed cells of the mutant must give exit 1"
+grep -q 'outside\|expected 125' "$WORK/mutant.html" || fail "report: the mutant's failures are not listed"
+
+# The HTML report of the check run, with the coverage when there is one.
+lcov=()
+if [ ${#cover[@]} -gt 0 ]; then
+    llvm-profdata merge -o "$WORK/all.profdata" "$WORK"/prof/run-*.profraw
+    llvm-cov report "$WORK/one/sensor_test" -instr-profile="$WORK/all.profdata" "$SAMPLE/sensor.c" | tail -1
+    llvm-cov export -format=lcov "$WORK/one/sensor_test" -instr-profile="$WORK/all.profdata" "$SAMPLE/sensor.c" > "$WORK/cover.info"
+    lcov=(--coverage "$WORK/cover.info")
+fi
+"$OCULUS" testgen report "${lcov[@]}" -o "$WORK/report.html" "$WORK/one/result.json" || fail "report: exit $?"
+grep -q '<b>202</b>cells' "$WORK/report.html" || fail "report: not 202 cells"
+[ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/report.html" "$TESTGEN_REPORT" && cp "$WORK/mutant.html" "${TESTGEN_REPORT%.html}_mutant.html"
+# 7. The C sample with every parameter shape of doc/testgen.md section 4.
+SAMPLE_C="$HERE/sample_c"
+"$OCULUS" testgen --std c99 -I "$SAMPLE_C" -o "$WORK/ctl" "$SAMPLE_C/controller.c" 2>/dev/null || fail "controller: generate: exit $?"
+diff -u "$HERE/expected_controller.yaml" "$WORK/ctl/controller.yaml" || fail "controller: suite differs from expected_controller.yaml"
+build_c() { # build_c OUT_DIR SOURCE_DIR
+    "$CC" -std=c99 -Wall -Wextra -Werror -I"$1" -I"$2" "${cover[@]}" \
+        "$1/controller_harness.c" "$1/oc_testrt.c" -o "$1/controller_test"
+}
+build_c "$WORK/ctl" "$SAMPLE_C" || fail "controller: build"
+(cd "$WORK/ctl" && ./controller_test --suite controller.yaml --record --quiet) || fail "controller: record: exit $?"
+(cd "$WORK/ctl" && ./controller_test --suite controller.yaml --result result.json --quiet) || fail "controller: check: exit $?"
+grep -q '"crashed": [1-9]' "$WORK/ctl/result.json" && fail "controller: crashed cells"
+mkdir -p "$WORK/ctl_mutant" "$WORK/ctl_mutant_out"
+cp "$SAMPLE_C"/*.h "$WORK/ctl_mutant/"
+sed 's/value > 1000 ? 1000 : value/value > 1001 ? 1001 : value/' "$SAMPLE_C/controller.c" > "$WORK/ctl_mutant/controller.c"
+cp "$WORK/ctl/controller_harness.c" "$WORK/ctl/oc_testrt.c" "$WORK/ctl/oc_testrt.h" "$WORK/ctl/controller.yaml" "$WORK/ctl_mutant_out/"
+build_c "$WORK/ctl_mutant_out" "$WORK/ctl_mutant" || fail "controller: build mutant"
+(cd "$WORK/ctl_mutant_out" && ./controller_test --suite controller.yaml --quiet >/dev/null)
+[ $? -eq 1 ] || fail "controller: the mutant clamp 1001 was not caught"
+"$OCULUS" testgen report -o "$WORK/ctl.html" "$WORK/ctl/result.json" || fail "controller: report: exit $?"
+[ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/ctl.html" "${TESTGEN_REPORT%.html}_controller.html"
+
+# 8. The C++ sample: the harness is C++, the runtime stays C.
+SAMPLE_CPP="$HERE/sample_cpp"
+CXX="${CXX:-$(command -v clang++ || command -v c++)}"
+"$OCULUS" testgen --std c++17 -I "$SAMPLE_CPP" -o "$WORK/cpp" "$SAMPLE_CPP/meter.cpp" 2>/dev/null || fail "meter: generate: exit $?"
+diff -u "$HERE/expected_meter.yaml" "$WORK/cpp/meter.yaml" || fail "meter: suite differs from expected_meter.yaml"
+build_cpp() { # build_cpp OUT_DIR SOURCE_DIR
+    "$CC" -std=c99 -Wall -Wextra -Werror -c "$1/oc_testrt.c" -o "$1/oc_testrt.o" &&
+    "$CXX" -std=c++17 -Wall -Wextra -Werror -I"$1" -I"$2" "${cover[@]}" \
+        "$1/meter_harness.cpp" "$1/oc_testrt.o" -o "$1/meter_test"
+}
+build_cpp "$WORK/cpp" "$SAMPLE_CPP" || fail "meter: build"
+(cd "$WORK/cpp" && ./meter_test --suite meter.yaml --record --quiet) || fail "meter: record: exit $?"
+(cd "$WORK/cpp" && ./meter_test --suite meter.yaml --result result.json --quiet) || fail "meter: check: exit $?"
+grep -q '"crashed": [1-9]' "$WORK/cpp/result.json" && fail "meter: crashed cells"
+grep -q 'std::overflow_error' "$WORK/cpp/meter.yaml" || fail "meter: the overflow_error of checked_div was not recorded"
+mkdir -p "$WORK/cpp_mutant" "$WORK/cpp_mutant_out"
+cp "$SAMPLE_CPP"/*.hpp "$WORK/cpp_mutant/"
+sed 's/value > 100 ? 100 : value/value > 101 ? 101 : value/' "$SAMPLE_CPP/meter.cpp" > "$WORK/cpp_mutant/meter.cpp"
+cp "$WORK/cpp/meter_harness.cpp" "$WORK/cpp/oc_testrt.c" "$WORK/cpp/oc_testrt.h" "$WORK/cpp/meter.yaml" "$WORK/cpp_mutant_out/"
+build_cpp "$WORK/cpp_mutant_out" "$WORK/cpp_mutant" || fail "meter: build mutant"
+(cd "$WORK/cpp_mutant_out" && ./meter_test --suite meter.yaml --quiet >/dev/null)
+[ $? -eq 1 ] || fail "meter: the mutant clamp 101 was not caught"
+"$OCULUS" testgen report -o "$WORK/cpp.html" "$WORK/cpp/result.json" || fail "meter: report: exit $?"
+[ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/cpp.html" "${TESTGEN_REPORT%.html}_meter.html"
+
+# 9. Templates and std types, instantiations from testgen.instantiate.
+SAMPLE_TPL="$HERE/sample_tpl"
+"$OCULUS" testgen --config "$SAMPLE_TPL/oculus.json" --std c++17 -I "$SAMPLE_TPL" -o "$WORK/tpl" "$SAMPLE_TPL/stats.cpp" 2>/dev/null || fail "stats: generate: exit $?"
+diff -u "$HERE/expected_stats.yaml" "$WORK/tpl/stats.yaml" || fail "stats: suite differs from expected_stats.yaml"
+grep -q '^  stats::Accumulator<double>::add:' "$WORK/tpl/stats.yaml" || fail "stats: the configured instantiation Accumulator<double> is missing"
+build_tpl() { # build_tpl OUT_DIR SOURCE_DIR
+    "$CC" -std=c99 -Wall -Wextra -Werror -c "$1/oc_testrt.c" -o "$1/oc_testrt.o" &&
+    "$CXX" -std=c++17 -Wall -Wextra -Werror -I"$1" -I"$2" "${cover[@]}" \
+        "$1/stats_harness.cpp" "$1/oc_testrt.o" -o "$1/stats_test"
+}
+build_tpl "$WORK/tpl" "$SAMPLE_TPL" || fail "stats: build"
+(cd "$WORK/tpl" && ./stats_test --suite stats.yaml --record --quiet) || fail "stats: record: exit $?"
+(cd "$WORK/tpl" && ./stats_test --suite stats.yaml --result result.json --quiet) || fail "stats: check: exit $?"
+grep -q '"crashed": [1-9]' "$WORK/tpl/result.json" && fail "stats: crashed cells"
+grep -q '"ampere"' "$WORK/tpl/stats.yaml" || fail "stats: the text output of stats::label was not recorded"
+mkdir -p "$WORK/tpl_mutant" "$WORK/tpl_mutant_out"
+cp "$SAMPLE_TPL"/*.hpp "$WORK/tpl_mutant/"
+sed 's/return "ampere";/return "amp";/' "$SAMPLE_TPL/stats.cpp" > "$WORK/tpl_mutant/stats.cpp"
+cp "$WORK/tpl/stats_harness.cpp" "$WORK/tpl/oc_testrt.c" "$WORK/tpl/oc_testrt.h" "$WORK/tpl/stats.yaml" "$WORK/tpl_mutant_out/"
+build_tpl "$WORK/tpl_mutant_out" "$WORK/tpl_mutant" || fail "stats: build mutant"
+(cd "$WORK/tpl_mutant_out" && ./stats_test --suite stats.yaml --quiet >/dev/null)
+[ $? -eq 1 ] || fail "stats: the mutant label \"amp\" was not caught"
+"$OCULUS" testgen report -o "$WORK/tpl.html" "$WORK/tpl/result.json" || fail "stats: report: exit $?"
+[ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/tpl.html" "${TESTGEN_REPORT%.html}_stats.html"
+
+[ "$fails" -eq 0 ] && echo "testgen: all checks passed"
+exit $((fails > 0))

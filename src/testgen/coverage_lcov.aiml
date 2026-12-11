@@ -1,0 +1,199 @@
+# The coverage of a test binary for `oculus testgen report --coverage FILE`: an
+# LCOV trace file, as `llvm-cov export -format=lcov` (or gcov tools) writes it.
+# Read are SF (file), FN and FNDA (functions and their call counts), DA (hits per
+# line) and BRDA (branches per line); the totals are counted here.
+
+- model:
+    name: LcovFunction
+    fields:
+      - [name, string, ""]
+      - [line, i32, 0]
+      - [hits, i64, 0]
+
+# One source file: hits per line and branches per line, keyed by the line number
+# as text; `lines` lists the lines with a DA record in file order.
+- model:
+    name: LcovFile
+    fields:
+      - [path, string, ""]
+      - [lines, list<i32>]
+      - [hits, map<string:i64>]
+      - [branches, map<string:i32>]
+      - [branches_hit, map<string:i32>]
+      - [functions, list<LcovFunction>]
+      - [line_total, i32, 0]
+      - [line_covered, i32, 0]
+      - [branch_total, i32, 0]
+      - [branch_covered, i32, 0]
+
+- model:
+    name: LcovReport
+    fields:
+      - [files, list<LcovFile>]
+      - [problem, string, ""]
+
+# The function name without the "file.c:" llvm-cov puts before a static function.
+- def:
+    name: lcov_plain_name
+    args: [[name, string]]
+    return: string
+    body:
+      - return: { call: [regex.replace, "^.*:", name, ""] }
+
+# The number after "KEY:" up to the first comma, or the whole rest.
+- def:
+    name: lcov_field
+    args: [[row, string], [part, i32]]
+    return: string
+    body:
+      - decl: [colon, i32, { call: [row.index_of, ":"] }]
+      - decl: [rest, string, { call: [row.substr, { "+": [colon, 1] }, { "-": [row.len, { "+": [colon, 1] }] }] }]
+      - decl: [parts, list<string>, { call: [rest.split, ","] }]
+      - if: { condition: { gte: [part, parts.len] }, then: [{ return: "" }] }
+      - decl: [one, string, { at: [parts, part] }]
+      - return: { call: [one.trim] }
+
+# Adds one record line to the current file.
+- def:
+    name: lcov_record
+    args: [[file, ref<LcovFile>], [row, string]]
+    return: void
+    body:
+      - if:
+          condition: { call: [row.starts_with, "DA:"] }
+          then:
+            - decl: [line_text, string, { call: [lcov_field, row, 0] }]
+            - decl: [count_text, string, { call: [lcov_field, row, 1] }]
+            - decl: [count, i64, { cast: [{ call: [count_text.parse_f64] }, i64] }]
+            - if: { condition: { eq: [{ call: [file.hits.has, line_text] }, 0] }, then: [{ call: [file.lines.push, { call: [line_text.parse_i32] }] }] }
+            - call: [file.hits.set, line_text, { "+": [{ call: [file.hits.get, line_text, 0] }, count] }]
+            - return: null
+      - if:
+          condition: { call: [row.starts_with, "BRDA:"] }
+          then:
+            - decl: [line_text, string, { call: [lcov_field, row, 0] }]
+            - decl: [taken, string, { call: [lcov_field, row, 3] }]
+            - call: [file.branches.set, line_text, { "+": [{ call: [file.branches.get, line_text, 0] }, 1] }]
+            - decl: [was_taken, bool, { "&&": [{ neq: [{ call: [regex.search, "^[0-9]+$", taken] }, -1] }, { neq: [{ call: [regex.search, "^0$", taken] }, 0] }] }]
+            - if: { condition: was_taken, then: [{ call: [file.branches_hit.set, line_text, { "+": [{ call: [file.branches_hit.get, line_text, 0] }, 1] }] }] }
+            - return: null
+      - if:
+          condition: { call: [row.starts_with, "FNDA:"] }
+          then:
+            - decl: [count_text, string, { call: [lcov_field, row, 0] }]
+            - decl: [name, string, { call: [lcov_plain_name, { call: [lcov_field, row, 1] }] }]
+            - decl: [fix, i32, 0]
+            - while:
+                condition: { lt: [fix, file.functions.len] }
+                body:
+                  - decl: [func, ref<LcovFunction>, { at: [file.functions, fix] }]
+                  - if: { condition: { eq: [name, func.name] }, then: [{ set: [func.hits, { "+": [func.hits, { cast: [{ call: [count_text.parse_f64] }, i64] }] }] }] }
+                  - set: [fix, { "+": [fix, 1] }]
+            - return: null
+      - if:
+          condition: { call: [row.starts_with, "FN:"] }
+          then:
+            - decl: [func, LcovFunction]
+            - decl: [line_text, string, { call: [lcov_field, row, 0] }]
+            - set: [func.line, { call: [line_text.parse_i32] }]
+            # FN:line,name or (LCOV 2) FN:line,end,name
+            - decl: [second, string, { call: [lcov_field, row, 1] }]
+            - decl: [third, string, { call: [lcov_field, row, 2] }]
+            - set: [func.name, { call: [lcov_plain_name, second] }]
+            - if: { condition: { gt: [third.len, 0] }, then: [{ set: [func.name, { call: [lcov_plain_name, third] }] }] }
+            # a file in several records (one per test binary) lists its functions again
+            - decl: [seen, bool, false]
+            - decl: [fix, i32, 0]
+            - while:
+                condition: { lt: [fix, file.functions.len] }
+                body:
+                  - decl: [known, ref<LcovFunction>, { at: [file.functions, fix] }]
+                  - if: { condition: { eq: [func.name, known.name] }, then: [{ set: [seen, true] }] }
+                  - set: [fix, { "+": [fix, 1] }]
+            - if: { condition: { eq: [seen, false] }, then: [{ call: [file.functions.push, func] }] }
+
+# The totals of a file, from its maps (a file can come in several records).
+- def:
+    name: lcov_totals
+    args: [[file, ref<LcovFile>]]
+    return: void
+    body:
+      - set: [file.line_total, file.lines.len]
+      - set: [file.line_covered, 0]
+      - set: [file.branch_total, 0]
+      - set: [file.branch_covered, 0]
+      - decl: [lix, i32, 0]
+      - while:
+          condition: { lt: [lix, file.lines.len] }
+          body:
+            - decl: [key, string, "${{ at: [file.lines, lix] }}"]
+            - if: { condition: { gt: [{ call: [file.hits.get, key, 0] }, 0] }, then: [{ set: [file.line_covered, { "+": [file.line_covered, 1] }] }] }
+            - set: [file.branch_total, { "+": [file.branch_total, { call: [file.branches.get, key, 0] }] }]
+            - set: [file.branch_covered, { "+": [file.branch_covered, { call: [file.branches_hit.get, key, 0] }] }]
+            - set: [lix, { "+": [lix, 1] }]
+
+# The index of the file `name` in the report, -1 if none.
+- def:
+    name: lcov_file_index
+    args: [[report, LcovReport], [name, string]]
+    return: i32
+    body:
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, report.files.len] }
+          body:
+            - decl: [one, ref<LcovFile>, { at: [report.files, fix] }]
+            - decl: [known, string, one.path]
+            - if: { condition: { eq: [{ call: [known.ends_with, name] }, true] }, then: [{ return: fix }] }
+            - set: [fix, { "+": [fix, 1] }]
+      - return: -1
+
+- def:
+    name: read_lcov
+    args: [[file_name, string]]
+    return: LcovReport
+    body:
+      - decl: [report, LcovReport]
+      - decl: [where, path, { call: [path.from_string, file_name] }]
+      - if:
+          condition: { eq: [{ call: [io.is_file, where] }, false] }
+          then:
+            - set: [report.problem, "no such coverage file: ${file_name}"]
+            - return: report
+      - decl: [text, string, { call: [io.read_file, where] }]
+      - decl: [rows, list<string>, { call: [text.split, "\n"] }]
+      - decl: [current, i32, -1]
+      - decl: [rix, i32, 0]
+      - while:
+          condition: { lt: [rix, rows.len] }
+          body:
+            - decl: [raw, string, { at: [rows, rix] }]
+            - decl: [row, string, { call: [raw.trim] }]
+            - set: [rix, { "+": [rix, 1] }]
+            - if:
+                condition: { call: [row.starts_with, "SF:"] }
+                then:
+                  - decl: [name, string, { call: [row.substr, 3, { "-": [row.len, 3] }] }]
+                  - set: [current, { call: [lcov_file_index, report, name] }]
+                  - if:
+                      condition: { lt: [current, 0] }
+                      then:
+                        - decl: [fresh, LcovFile]
+                        - set: [fresh.path, name]
+                        - call: [report.files.push, fresh]
+                        - set: [current, { "-": [report.files.len, 1] }]
+                else:
+                  - if:
+                      condition: { gte: [current, 0] }
+                      then:
+                        - decl: [into, ref<LcovFile>, { at: [report.files, current] }]
+                        - call: [lcov_record, into, row]
+      - decl: [tix, i32, 0]
+      - while:
+          condition: { lt: [tix, report.files.len] }
+          body:
+            - decl: [done, ref<LcovFile>, { at: [report.files, tix] }]
+            - call: [lcov_totals, done]
+            - set: [tix, { "+": [tix, 1] }]
+      - if: { condition: { eq: [report.files.len, 0] }, then: [{ set: [report.problem, "${file_name}: no SF record, not an LCOV trace file"] }] }
+      - return: report

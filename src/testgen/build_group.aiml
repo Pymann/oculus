@@ -1,0 +1,14 @@
+# The test model builder as a class group (aiml spec/58), so that its methods
+# can live in more than one file: src/testgen/model_builder.aiml (C and the
+# common part), src/testgen/function_builder.aiml (functions and parameters)
+# and src/testgen/cxx_builder.aiml (C++).
+
+- import: "src/testgen/model_builder.aiml"
+- import: "src/testgen/function_builder.aiml"
+- import: "src/testgen/cxx_builder.aiml"
+
+- classgroup:
+    name: TestgenBuild
+    instances:
+      - class: TestModelBuilder
+        instance: builder

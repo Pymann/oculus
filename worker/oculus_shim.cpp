@@ -235,6 +235,9 @@ OC_EXPORT char *oc_decl_text(void *unit, int32_t index, int32_t field) {
     case ClangDeclText_type_key: return fresh(decl->type_key);
     case ClangDeclText_template_state: return fresh(decl->template_state);
     case ClangDeclText_flow: return fresh(decl->flow);
+    case ClangDeclText_access: return fresh(decl->access);
+    case ClangDeclText_virtuality: return fresh(decl->virtuality);
+    case ClangDeclText_template_args: return fresh(decl->template_args);
     default: return fresh("");
     }
 }

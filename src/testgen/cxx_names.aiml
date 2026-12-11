@@ -1,0 +1,235 @@
+# C++ helpers of the test model builder (doc/testgen.md section 4.3): the
+# qualified name of a function, its signature for overloads, a C identifier for
+# the harness, the constructor that builds the object of a method under test,
+# the getters that show its state afterwards, and the pointee of a reference.
+# For C the qualified name is the plain name, so a C suite is unchanged.
+
+- import: "src/ir/ir.aiml"
+
+# "meter::Gauge::read": the names of the enclosing namespaces and classes
+# (anonymous namespaces left out) and the declaration's own name, with the
+# template arguments of specializations ("util::Box<int>::get",
+# "util::clamp_to<long>").
+- def:
+    name: cxx_qualified
+    args: [[info, RuleInformation], [decl_uid, i32]]
+    return: string
+    body:
+      - if: { condition: { eq: [{ call: [info_has_decl, info, decl_uid] }, false] }, then: [{ return: "" }] }
+      - decl: [rec, IrDecl, { at: [info.decls, decl_uid] }]
+      - decl: [out, string, "${rec.name}${rec.template_args}"]
+      - decl: [outer, i32, rec.parent_uid]
+      - decl: [depth, i32, 0]
+      - while:
+          condition: { "&&": [{ call: [info_has_decl, info, outer] }, { lt: [depth, 32] }] }
+          body:
+            - decl: [scope, IrDecl, { at: [info.decls, outer] }]
+            - set: [depth, { "+": [depth, 1] }]
+            - if:
+                condition: { "&&": [{ eq: [{ call: [regex.search, "^(Namespace|CXXRecord|Record|ClassTemplateSpecialization)$", scope.kind] }, 0] }, { gt: [scope.name.len, 0] }] }
+                then:
+                  - set: [out, "${scope.name}${scope.template_args}::${out}"]
+            - set: [outer, scope.parent_uid]
+      - return: out
+
+# The parameter list of a function type key, with its qualifiers:
+# "int (int, int) const" gives "(int, int) const".
+- def:
+    name: cxx_signature
+    args: [[type_key, string]]
+    return: string
+    body:
+      - decl: [cut, i32, { call: [type_key.index_of, " ("] }]
+      - if: { condition: { lt: [cut, 0] }, then: [{ return: "" }] }
+      - return: { call: [type_key.substr, { "+": [cut, 1] }, { "-": [type_key.len, { "+": [cut, 1] }] }] }
+
+# A C identifier for a suite key: "meter::clamp(int, int, int)" gives
+# "meter_clamp_int_int_int".
+- def:
+    name: cxx_ident
+    args: [[key, string]]
+    return: string
+    body:
+      - decl: [out, string, { call: [regex.replace, "[^A-Za-z0-9_]+", key, "_"] }]
+      - return: { call: [regex.replace, "_+$", out, ""] }
+
+# True when another function or method of the unit has the same qualified
+# name but another signature (an overload).
+- def:
+    name: cxx_overloaded
+    args: [[info, RuleInformation], [rec, IrDecl], [qualified, string]]
+    return: bool
+    body:
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, info.decls.len] }
+          body:
+            - decl: [other, IrDecl, { at: [info.decls, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - if:
+                condition: { "&&": [{ eq: [{ call: [regex.search, "^(Function|CXXMethod)$", other.kind] }, 0] }, { eq: [other.name, rec.name] }, { neq: [other.type_key, rec.type_key] }] }
+                then:
+                  - if: { condition: { eq: [{ call: [cxx_qualified, info, other.uid] }, qualified] }, then: [{ return: true }] }
+      - return: false
+
+# A declaration of the same entity (same link name) is marked static: a static
+# member function (only the declaration in the class says so).
+- def:
+    name: cxx_static_member
+    args: [[info, RuleInformation], [rec, IrDecl]]
+    return: bool
+    body:
+      - if: { condition: { eq: [rec.link_name.len, 0] }, then: [{ return: false }] }
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, info.decls.len] }
+          body:
+            - decl: [other, IrDecl, { at: [info.decls, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - if:
+                condition: { "&&": [{ eq: [other.link_name, rec.link_name] }, { eq: [{ call: [regex.search, "^static$", other.storage] }, 0] }] }
+                then:
+                  - return: true
+      - return: false
+
+# The constructor that builds the object of a method under test: the first
+# public one that is not a copy or move constructor and not deleted, its
+# definition when the unit has one.  -2 when the class declares no constructor
+# (the implicit default one), -1 when none of them is usable.
+- def:
+    name: cxx_constructor
+    args: [[info, RuleInformation], [class_uid, i32]]
+    return: i32
+    body:
+      - decl: [chosen, i32, -1]
+      - decl: [declared, bool, false]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, info.decls.len] }
+          body:
+            - decl: [ctor, IrDecl, { at: [info.decls, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - if:
+                condition: { "&&": [{ eq: [{ call: [regex.search, "^CXXConstructor$", ctor.kind] }, 0] }, { eq: [ctor.parent_uid, class_uid] }] }
+                then:
+                  - set: [declared, true]
+                  - decl: [usable, bool, { "&&": [{ eq: [{ call: [regex.search, "^public$", ctor.access] }, 0] }, { eq: [ctor.copy_or_move, false] }, { eq: [ctor.is_deleted, false] }] }]
+                  - if: { condition: { "&&": [usable, { lt: [chosen, 0] }] }, then: [{ set: [chosen, ctor.uid] }] }
+                  - if:
+                      condition: { "&&": [usable, ctor.is_definition, { gte: [chosen, 0] }] }
+                      then:
+                        - decl: [first, IrDecl, { at: [info.decls, chosen] }]
+                        - if: { condition: { eq: [first.link_name, ctor.link_name] }, then: [{ set: [chosen, ctor.uid] }] }
+      - if: { condition: { eq: [declared, false] }, then: [{ return: -2 }] }
+      - return: chosen
+
+# The public const methods of the class without parameters that are not
+# static (getters such as count()), each once.
+- def:
+    name: cxx_getters
+    args: [[info, RuleInformation], [class_uid, i32]]
+    return: list<i32>
+    body:
+      - decl: [out, list<i32>]
+      - decl: [names, list<string>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, info.decls.len] }
+          body:
+            - decl: [get, IrDecl, { at: [info.decls, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - decl: [method, bool, { "&&": [{ eq: [{ call: [regex.search, "^CXXMethod$", get.kind] }, 0] }, { eq: [get.parent_uid, class_uid] }, { eq: [get.param_count, 0] }] }]
+            - if:
+                condition: { "&&": [method, { eq: [{ call: [regex.search, "^public$", get.access] }, 0] }, { gte: [{ call: [regex.search, "\\) const$", get.type_key] }, 0] }, { eq: [get.returns_void, false] }] }
+                then:
+                  - decl: [seen, bool, false]
+                  - decl: [nix, i32, 0]
+                  - while:
+                      condition: { lt: [nix, names.len] }
+                      body:
+                        - if: { condition: { eq: [{ at: [names, nix] }, get.name] }, then: [{ set: [seen, true] }] }
+                        - set: [nix, { "+": [nix, 1] }]
+                  - if:
+                      condition: { "&&": [{ eq: [seen, false] }, { eq: [{ call: [cxx_static_member, info, get] }, false] }] }
+                      then:
+                        - call: [names.push, get.name]
+                        - call: [out.push, get.uid]
+      - return: out
+
+# The referenced type of a reference type name: "const meter::Reading &" gives
+# "meter::Reading", and whether it is const.  "" for a type that is not a
+# reference.
+- def:
+    name: cxx_referee
+    args: [[name, string]]
+    return: string
+    body:
+      - if: { condition: { lt: [{ call: [regex.search, " &&?$", name] }, 0] }, then: [{ return: "" }] }
+      - decl: [bare, string, { call: [regex.replace, " &&?$", name, ""] }]
+      - return: { call: [regex.replace, "^const ", bare, ""] }
+
+# The pure virtual methods of a class definition, each once.
+- def:
+    name: cxx_pure_methods
+    args: [[info, RuleInformation], [class_uid, i32]]
+    return: list<i32>
+    body:
+      - decl: [out, list<i32>]
+      - decl: [keys, list<string>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, info.decls.len] }
+          body:
+            - decl: [pure, IrDecl, { at: [info.decls, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - if:
+                condition: { "&&": [{ eq: [pure.parent_uid, class_uid] }, { eq: [{ call: [regex.search, "^pure$", pure.virtuality] }, 0] }] }
+                then:
+                  - decl: [key, string, "${pure.name}${pure.type_key}"]
+                  - decl: [seen, bool, false]
+                  - decl: [kix, i32, 0]
+                  - while:
+                      condition: { lt: [kix, keys.len] }
+                      body:
+                        - if: { condition: { eq: [{ at: [keys, kix] }, key] }, then: [{ set: [seen, true] }] }
+                        - set: [kix, { "+": [kix, 1] }]
+                  - if:
+                      condition: { eq: [seen, false] }
+                      then:
+                        - call: [keys.push, key]
+                        - call: [out.push, pure.uid]
+      - return: out
+
+# A standard library type the harness builds: 1 std::string, 2
+# std::string_view, 3 std::vector, else 0.  `name` is the canonical name.
+- def:
+    name: cxx_std_kind
+    args: [[name, string]]
+    return: i32
+    body:
+      - if: { condition: { eq: [{ call: [regex.search, "^std::(__cxx11::|__1::)?basic_string<char[,>]", name] }, 0] }, then: [{ return: 1 }] }
+      - if: { condition: { eq: [{ call: [regex.search, "^std::(__1::)?basic_string_view<char[,>]", name] }, 0] }, then: [{ return: 2 }] }
+      - if: { condition: { eq: [{ call: [regex.search, "^std::(__1::)?vector<", name] }, 0] }, then: [{ return: 3 }] }
+      - return: 0
+
+# The element type of a std::vector: "std::vector<int>" gives "int".
+- def:
+    name: cxx_vector_element
+    args: [[name, string]]
+    return: string
+    body:
+      - decl: [found, list<string>, { call: [regex.find, "^std::(__1::)?vector<([^,<>]+)", name] }]
+      - if: { condition: { lt: [found.len, 3] }, then: [{ return: "" }] }
+      - return: { call: [regex.replace, "\\s+$", { at: [found, 2] }, ""] }
+
+# A specialization of a function template, or a member of one of a class
+# template.
+- def:
+    name: cxx_instantiation
+    args: [[info, RuleInformation], [rec, IrDecl]]
+    return: bool
+    body:
+      - if: { condition: { gt: [rec.template_args.len, 0] }, then: [{ return: true }] }
+      - if: { condition: { eq: [{ call: [info_has_decl, info, rec.parent_uid] }, false] }, then: [{ return: false }] }
+      - decl: [outer, IrDecl, { at: [info.decls, rec.parent_uid] }]
+      - return: { eq: [{ call: [regex.search, "^ClassTemplateSpecialization$", outer.kind] }, 0] }

@@ -1,0 +1,41 @@
+# The test model of one translation unit: its functions, the stubs of the
+# functions it calls without defining them, and the enums the harness needs
+# name tables for.
+
+- import: "src/testgen/test_model.aiml"
+
+- model:
+    name: TestEnum
+    fields:
+      - [table, string, ""]
+      - [names, list<string>]
+      - [values, list<string>]
+
+- model:
+    name: TestUnit
+    fields:
+      - [source, string, ""]
+      - [source_name, string, ""]
+      - [stem, string, ""]
+      - [has_main, bool, false]
+      # the unit is C++: the harness is C++ (<stem>_harness.cpp)
+      - [cplusplus, bool, false]
+      - [max_cases, i32, 64]
+      - [functions, list<TestFunction>]
+      - [stubs, list<TestStub>]
+      - [enums, list<TestEnum>]
+      # definitions the harness adds for global variables the unit only declares
+      # (`extern int g;` defined elsewhere): "int g"
+      - [externs, list<string>]
+      - [fakes, list<TestFake>]
+      - [problem, string, ""]
+
+# A constant the IR proves for an expression (src/testgen/model_builder.aiml):
+# an integer `value`, or a floating one in `text` (`real` true).
+- model:
+    name: TestConstant
+    fields:
+      - [known, bool, false]
+      - [value, i64, 0]
+      - [real, bool, false]
+      - [text, string, ""]

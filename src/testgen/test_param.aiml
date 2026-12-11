@@ -1,0 +1,70 @@
+# How the harness passes one parameter and what it reads after the call
+# (doc/testgen.md, "What the generator derives").  Every parameter is made of
+# scalar leaves (TestAxis, src/testgen/test_model.aiml); a group says how the
+# leaves `first` .. `first + count - 1` of the function's `params` become the
+# argument.
+
+# The shape of a parameter:
+#   scalar          an integer, bool, enum or floating value: one leaf
+#   text            a char string (const char *, char *): one text leaf
+#   buffer, length  a pointer to const integers and its element count
+#   record          a struct by value: one leaf per field
+#   record_pointer  a pointer to a struct: a pointer leaf, then one per field;
+#                   not const: the fields are outputs after the call
+#   out_pointer     a pointer to a non-const scalar: a pointer leaf; the value
+#                   is an output after the call
+#   callback        a pointer to a function: a pointer leaf; a stub of the
+#                   harness takes the calls
+#   global          a global variable the function uses: one leaf, set before
+#                   the call; not const: an output after the call
+#   scalar_ref      a reference to a non-const scalar (C++): one leaf, the value
+#                   an output after the call
+#   fake            a reference or pointer to an abstract class (C++): an object
+#                   of a fake subclass of the harness (a pointer: a pointer leaf)
+#   std_text        a std::string or std::string_view (by value or reference):
+#                   one text leaf without null; through a reference to non-const
+#                   the text is an output after the call
+#   std_vector      a std::vector of integers: one buffer leaf without null;
+#                   through a reference to non-const its size is an output
+- enum:
+    name: ParamShape
+    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake, std_text, std_vector]
+
+# `ctype` is the type of the local the adapter builds (the struct, the pointed-to
+# scalar), `fields` the member path of each field leaf (".mode", ".sub.a").
+# `writable`: the function may change what the pointer points to.  `stub`: the
+# index of the callback's stub in the unit.
+- model:
+    name: TestParam
+    fields:
+      - [name, string, ""]
+      - [shape, i32, 0]
+      - [ctype, string, ""]
+      - [first, i32, 0]
+      - [count, i32, 0]
+      - [fields, list<string>]
+      - [writable, bool, false]
+      - [stub, i32, -1]
+
+# One output: `name` in the suite (returns, returns.mode, res, out.mode, g_count),
+# its AxisKind and width, and the C expression the adapter reads after the
+# call.  `guard`: the index of the pointer leaf whose null makes the output 0
+# (-1 none).
+- model:
+    name: TestOutput
+    fields:
+      - [name, string, ""]
+      - [kind, i32, 0]
+      - [width, i32, 32]
+      - [enum_table, string, ""]
+      - [expr, string, ""]
+      - [guard, i32, -1]
+
+# A subclass of an abstract class, defined by the harness: every pure virtual
+# method forwards to the stub of the method (`Base::method`, the link seam).
+- model:
+    name: TestFake
+    fields:
+      - [name, string, ""]
+      - [base, string, ""]
+      - [lines, list<string>]

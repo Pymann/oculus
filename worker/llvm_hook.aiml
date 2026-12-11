@@ -14,7 +14,9 @@
 #                    compile stays incremental.  When the compile flags change, the
 #                    configuration's objects are thrown away.
 #   post_linkage     copies the linked file to out/lib/, where `oculus` links and
-#                    finds it (rpath $ORIGIN/../lib).
+#                    finds it (rpath $ORIGIN/../lib), and the testgen runtime
+#                    (src/testgen/runtime/oc_testrt.c, .h) to out/lib/testgen/, which
+#                    `oculus testgen` copies next to each harness (doc/testgen.md).
 #
 # OCULUS_SHIM_LINK=shared links the shim against the shared libclang-cpp/libLLVM
 # instead; only safe when that is the LLVM version libaiml.so uses
@@ -362,9 +364,11 @@
           args: []
           return: bool
           body:
-            - call: [io.mkdir_all, { call: [path.from_string, "out/lib"] }]
+            - call: [io.mkdir_all, { call: [path.from_string, "out/lib/testgen"] }]
             - decl: [cp_argv, list<string>, ["cp", "-p", <.output, "out/lib/"]]
-            - return: { call: [<.run_tool, cp_argv] }
+            - if: { condition: { eq: [{ call: [<.run_tool, cp_argv] }, false] }, then: [{ return: false }] }
+            - decl: [rt_argv, list<string>, ["cp", "-p", "src/testgen/runtime/oc_testrt.c", "src/testgen/runtime/oc_testrt.h", "out/lib/testgen/"]]
+            - return: { call: [<.run_tool, rt_argv] }
 
 - def:
     name: main

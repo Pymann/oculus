@@ -114,6 +114,9 @@
       - type_key
       - template_state
       - flow
+      - access
+      - virtuality
+      - template_args
 
 - enum:
     name: ClangDeclNum

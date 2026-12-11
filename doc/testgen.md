@@ -1,0 +1,452 @@
+# Test generation (`oculus testgen`), prototype
+
+Status: prototype on a feature branch. C only. Not part of the analyzer's rule
+pipeline and not yet a product commitment.
+
+## 1. Purpose
+
+`oculus testgen` derives unit tests for the functions of a C translation unit
+from the same IR the rules use (`doc/ir.md`). It is a second backend on that IR:
+the frontend (in-process shim or `--frontend json`) fills `RuleInformation`, and
+instead of rules a test model builder reads it.
+
+The tests are data, not code: one YAML suite per unit describes a **parameter
+matrix** per function (axes of values, never single cases) and the expected
+results as **tensors** over that matrix. A small generated C harness and a fixed
+runtime turn suite plus unit into one test binary. No test framework
+(GoogleTest, doctest, Unity, ...) is used.
+
+## 2. Command line
+
+```
+oculus testgen -p BUILD_DIR [-o OUT_DIR] [PATHS ...]
+oculus testgen [-I DIR] [-D NAME[=VALUE]] [--std STD] [-o OUT_DIR] FILES ...
+```
+
+- `-p BUILD_DIR`: directory with `compile_commands.json`.
+- `-o OUT_DIR`: output directory, default `testgen` (config `testgen.output`).
+- `PATHS`: restrict to these sources (default: every unit of the database).
+- Without `-p`, the arguments are a file list as for the analysis: each file is
+  a unit, compiled with the `fallback` flags of `oculus.json` plus `-I`, `-D`
+  and `--std` of the command line (`oculus testgen --std c99 -I include src/a.c`).
+- `--frontend json` is honoured like for a scan.
+
+Per unit `<stem>.c` it writes:
+
+| File | Content |
+|---|---|
+| `<stem>.yaml` | the suite: parameter matrices, later the expectation tensors |
+| `<stem>_harness.c` | adapters per function, stubs, enum tables; includes the unit (`<stem>_harness.cpp` for a C++ unit) |
+| `oc_testrt.c`, `oc_testrt.h` | fixed runtime (copied from `out/lib/testgen/`) |
+
+When `<stem>.yaml` exists already, the `expect:` block of every function whose
+axes are unchanged is kept; functions whose axes changed lose it and are named
+on stderr.
+
+Build and run (any C99 compiler on a POSIX host; coverage with clang):
+
+```
+clang -std=c99 -fprofile-instr-generate -fcoverage-mapping \
+      -I<include dirs of the unit> -o sensor_test sensor_harness.c oc_testrt.c
+./sensor_test --suite sensor.yaml --record          # fill the tensors (recorded oracle)
+./sensor_test --suite sensor.yaml --result res.json # check: exit 0 pass, 1 failures, 2 error
+llvm-profdata merge -o sensor.profdata *.profraw
+llvm-cov report ./sensor_test -instr-profile=sensor.profdata sensor.c
+```
+
+A C++ unit: the runtime stays C, the harness is C++:
+
+```
+cc -std=c99 -c oc_testrt.c
+c++ -std=c++17 -I. -I<source dir> meter_harness.cpp oc_testrt.o -o meter_test
+```
+
+Runtime options: `--suite FILE` (required), `--record`, `--result FILE`
+(JSON: per function its axes with their values, the totals, and per cell its
+index, state, returned and expected value, stub call counts and problem),
+`--no-fork` (run cells in-process, for debuggers), `--quiet`.
+
+### 2.1 Report
+
+```
+llvm-cov export -format=lcov ./sensor_test -instr-profile=sensor.profdata sensor.c > sensor.info
+oculus testgen report [--coverage sensor.info] [-o report.html] res.json [more results ...]
+```
+
+One self-contained HTML page in the style of the analysis report
+(`src/testgen/test_report.aiml`, reusing the style, script and table helpers of
+`src/report/html_report.aiml`):
+
+- totals (functions, cells, passed, failed, crashed, unchecked, line and branch
+  coverage);
+- a sortable table of the functions: matrix shape, combine, oracle, cell counts,
+  line and branch coverage of the function;
+- every failed or crashed cell with its argument and stub values;
+- per function its axes with all values, for two axes the result tensor as a
+  grid (rows the first axis, columns the second, each run cell with its return
+  value, coloured by state), and every cell;
+- the coverage per file and the source with hits and branches per line.
+
+The coverage is an LCOV trace file, so gcov based tools work as well. Per
+function coverage counts the lines from the function's first line to the line
+before the next function of the file. Exit code: 0 all cells passed or were
+recorded, 1 failed or crashed cells, 2 error.
+
+## 3. Pipeline
+
+```
+compile_commands.json -> Frontend -> RuleInformation (IR)
+    -> TestgenBuild      (src/testgen/build_group.aiml)     TestUnit / TestFunction / TestAxis / TestStub
+    -> suite_writer + suite_merge                           <stem>.yaml
+    -> harness_writer                                       <stem>_harness.c
+test binary = unit + harness + oc_testrt.c
+    -> expands each matrix, runs each cell in a forked child, compares with the tensors
+```
+
+Code layout: `src/testgen/` (settings, model, builder, writers, command),
+`src/testgen/runtime/` (the C runtime, shipped to `out/lib/testgen/` by
+the build hook `worker/llvm_hook.aiml`), tests in `tests/testgen/`.
+
+## 4. What the generator derives
+
+Only functions **defined in the main file** of the unit are considered. A
+function is skipped (with a reason on stderr) if a parameter or the return type
+is not supported (section 9).
+
+### 4.1 Axes per parameter
+
+| Parameter type | Axis |
+|---|---|
+| signed / unsigned integer of width w | `bounds: [min, 0, max]` (unsigned: `[0, max]`), `branches`, `random` |
+| `_Bool` | `bounds: [0, 1]` |
+| enum | `enum: [all enumerators, max + 1]` (one invalid value) |
+| pointer to (const) integer | `buffers: [null, [], [0], [1, 2, 3], [max, max, max]]` |
+| integer named `len`, `length`, `size`, `count`, `num`, `n` or `*_len`, `*_size`, `*_count`, next to a buffer | `length_of: <buffer>`, no own axis |
+| `float`, `double` | `bounds: [-max, -1.0, -0.0, 0.0, tiny, 1.0, max, nan, inf, -inf]`, `branches`, `random` |
+| `const char *` | `strings: [null, "", "a", "hello", <72 characters>, "\u00e4\u00f6\u00fc", literals]` |
+| struct by value | one leaf per field, named `param.field` (nested `param.inner.field`, up to 3 levels) |
+| pointer to struct | `pointer: [object, null]` plus one leaf per field; not const: the fields are outputs too |
+| pointer to scalar, not const | `pointer: [object, null]`; the pointee is an output (`out`) |
+| fixed array field of up to 8 scalars | one leaf per element (`window.samples[0]`) |
+| function pointer | `pointer: [object]`; a stub `function.param` whose return value is an axis |
+
+Every parameter is a group of scalar **leaves**; each leaf is one axis of the
+matrix. A pointer leaf gets `null` only when the function tests the pointer
+against null; otherwise a valid pointer is taken as a precondition and only
+`object` is tried. Unions, pointers to pointers and arrays longer than 8 are
+not split into leaves (the field stays zero).
+
+- Floating `branches` are written `c-`, `c`, `c+`: the next representable value
+  below c, c, and the next above, for every constant c the parameter is
+  compared with.
+- String `literals`: the string literals the parameter is compared with through
+  `strcmp`, `strncmp`, `strcasecmp`, `strncasecmp`.
+- **Globals**: every global variable of scalar type the function uses (outside
+  system headers) is a leaf under `globals:`, set before the call and read
+  back after it as an output. A global the unit only declares (`extern`) is
+  defined by the harness.
+
+- `branches`: for every comparison or `switch` case of the parameter against a
+  constant c in the function body, the values c-1, c, c+1 (inside the type's
+  range). This hits every edge of a simple decision.
+- `random: { count, seed }`: `count` values (config `testgen.random_values`,
+  default 20) drawn by the runtime with splitmix64. The seed is the CRC-32 of
+  `function.param`, so the values never change between runs and do not shift
+  when other functions change.
+- The axis is ordered bounds, then branches, then random; duplicates are removed.
+
+So an `int32` parameter gets about 3 + branches + 20 values, never its 2^32 values.
+
+**Outputs** are read after each call: `returns` (a struct return gives
+`returns.<field>`, a pointer return `object` or `NULL`), the fields behind a
+writable struct pointer, the pointee of a writable scalar pointer, and the
+globals. Each output is one tensor in `expect`.
+
+### 4.2 Stubs
+
+Callees that are declared but not defined in the unit and not in a system
+header (here `hal_read`, `hal_led`) get a stub in the harness. A stub with a
+return value is an **axis** of the matrix (`stubs:`), its values derived like a
+parameter's (bounds, plus branches from constants its result is compared with).
+Every stub counts its calls; the `calls:` list names the stubs whose call
+counts are checked. The branch values of a stub's axis come from the constants
+the function compares the local holding the stub result with. A function
+pointer parameter gets a static stub in the harness (`oc_fp_<function>_<param>`)
+that is passed as the argument.
+
+### 4.3 C++
+
+A C++ unit (from the frontend's language) gets a C++ harness. What changes:
+
+- **Names**: the suite key is the qualified name (`meter::Gauge::read`); an
+  overloaded function adds its signature (`meter::clamp(int, int, int)`).
+  Stubs are named the same way (`meter::hal::read_adc`).
+- **Which functions**: free functions and public methods defined in the main
+  file. Constructors, destructors and private methods are tested through the
+  public ones.
+- **Templates**: a template itself is not called; every instantiation the
+  unit makes is a function of its own (`stats::bound<int>`,
+  `stats::Accumulator<double>::add`), also when the template is defined in a
+  project header. More instantiations are listed in `testgen.instantiate`
+  (section 7): the generator then parses `OUT_DIR/<stem>_instances.cpp`, which
+  includes the unit and adds them.
+- **Standard library types**: `std::string` and `std::string_view` (by value
+  or reference) get a `strings` axis without null, plus the literals the
+  parameter is compared with by `==` or `!=`; through a reference to non-const
+  the text is an output. A `std::vector` of integers gets a `buffers` axis
+  without null; through a reference to non-const its `size()` is an output.
+  A returned `std::string` is the text output `returns`, a returned vector
+  `returns.size()`. Text outputs are written quoted and compared exactly (at
+  most 127 bytes).
+- **References**: no null value; `const T &` is passed like `T`; `T &` to a
+  scalar or struct is also an output after the call.
+- **Methods**: the harness builds the object with the first public constructor
+  that is not a copy or move constructor; its parameters are leaves
+  `object.<param>` before the method's own. A class without a declared
+  constructor is value-initialised. After a method that is not `const`, every
+  public `const` getter without parameters is an output (`object.count()`).
+  A static method is called without an object.
+- **Exceptions**: a function with `throw T(..)` in its body has the output
+  `throws`, an enum of `none`, the thrown types and `other`; the harness calls
+  it in `try` and catches each type. An exception from a function that does
+  not throw itself ends the cell as crashed.
+- **Stubs**: a function or method declared but not defined in the unit is
+  defined by the harness under its qualified name (the link seam), a `const`
+  method with its `const`.
+- **Fakes**: a reference or pointer parameter to an abstract class (one with
+  pure virtual methods) gets an object of a fake subclass `oc_fake_<class>`.
+  Each pure virtual method is overridden and forwards to the stub of the
+  method (`meter::Sensor::read`), so its return value is an axis like any
+  stub's. Pure methods inherited from a base class are not overridden yet.
+
+### 4.4 Combination
+
+The matrix is the product of its axes; `combine` says which cells run:
+
+- `each`: one axis varies at a time, the others take rotating values (always
+  for one axis).
+- `full`: the whole product, chosen when there is no random axis and the
+  product is at most `max_cases`.
+- `pairwise`: every pair of values of two axes at least once (greedy), the
+  default for several axes.
+
+`max_cases` (default 64, config `testgen.max_cases`) caps a function; random
+cells are dropped first. The expansion is deterministic, so a cell index
+always means the same values.
+
+## 5. Suite format
+
+The suite is plain YAML, written by the generator and editable by hand
+(the runtime reads a subset: block mappings, inline lists and inline maps).
+
+```yaml
+suite: sensor.c
+generated_by: oculus testgen
+max_cases: 64
+functions:
+  clamp_temp:
+    line: 9
+    params:
+      raw: { bounds: [-2147483648, 0, 2147483647], branches: [-41, -40, -39, 124, 125, 126], random: { count: 20, seed: 3748174558 } }
+    combine: each
+    expect:
+      oracle: recorded
+      returns: [-40, 0, 125, -40, -40, -39, 124, 125, 125, 125, ...]
+  read_sensor:
+    line: 45
+    params:
+      channel: { bounds: [-2147483648, 0, 2147483647], branches: [-1, 1, 2, 3, 4], random: { count: 20, seed: 415259705 } }
+    stubs:
+      hal_read: { bounds: [-2147483648, 0, 2147483647], branches: [-1, 1] }
+    calls: [hal_read, hal_led]
+    combine: pairwise
+    expect:
+      oracle: recorded
+      returns:
+        - { at: [0, 0], value: -1000 }
+        - { at: [0, 1], value: -1000 }
+      calls:
+        hal_read:
+          - { at: [0, 0], value: 0 }
+  checksum:
+    line: 59
+    params:
+      buf: { buffers: [null, [], [0], [1, 2, 3], [255, 255, 255]] }
+      len: { length_of: buf }
+    combine: each
+    expect:
+      oracle: recorded
+      returns: [0, 0, 0, 6, 253]
+```
+
+The same format for the shapes of section 4.1 (from
+`tests/testgen/expected_controller.yaml`, shortened):
+
+```yaml
+  ctl_update:
+    params:
+      config: { pointer: [object, null] }
+      config.kp: { bounds: [-max, -1.0, -0.0, 0.0, tiny, 1.0, max, nan, inf, -inf], random: { count: 20, seed: 1683511013 } }
+      config.mode: { enum: [MODE_OFF, MODE_HEAT, MODE_COOL, 3] }
+      error: { bounds: [-max, ...], random: { count: 20, seed: 2127722327 } }
+      out: { pointer: [object, null] }
+    globals:
+      ctl_error_count: { bounds: [-2147483648, 0, 2147483647], random: { count: 20, seed: 858036112 } }
+  ctl_parse_mode:
+    params:
+      name: { strings: [null, "", "a", "hello", "...", "\u00e4\u00f6\u00fc", "heat", "cool", "off"] }
+      mode: { pointer: [object] }
+  ctl_sample:
+    params:
+      filter: { pointer: [object] }
+      raw: { bounds: [-2147483648, 0, 2147483647], random: { count: 20, seed: 3880775207 } }
+    stubs:
+      filter: { bounds: [-2147483648, 0, 2147483647], branches: [-1, 1, 999, 1000, 1001] }
+    calls: [filter]
+```
+
+The harness includes the unit by its base name; build the test binary with
+`-I <directory of the source>`.
+
+### 5.1 Expectation tensors
+
+An expectation is a tensor with one dimension per axis (params, then stubs);
+index i of a dimension is the i-th value of that axis.
+
+- **Dense** form when the cells form a full grid and the rank is at most 2:
+  rank 1 an inline list, rank 2 one row `- [..]` per value of the first axis.
+- **Sparse** form otherwise (pairwise, each with several axes, rank > 2):
+  a list of `{ at: [i, j, ...], value: v }`.
+
+This choice is fixed (dense for a full grid with at most 2 axes, sparse
+otherwise) and not configurable.
+
+Tensors in `expect`:
+
+- `returns`: the return value per cell (enums as enumerator names).
+- `outputs.<name>`: every other output (section 4.1) per cell.
+- `tolerance: t`: floating outputs match when they differ by at most t.
+  Without it the comparison is exact (bit for bit, NaN equals NaN, -0.0 is not
+  0.0).
+- `calls.<stub>`: the call count of the stub per cell.
+- `returns_in: [lo, hi]`: a property for every cell, independent of the oracle.
+- `oracle: recorded | specified`: `--record` rewrites `recorded` blocks only; a
+  function marked `specified` is never overwritten, its tensors are the
+  specification written by a person.
+
+A cell is passed, failed (any tensor or property differs), crashed (signal or
+the 5 s alarm in the forked child), or unchecked (no tensor entry).
+
+## 6. Oracles
+
+1. **No crash**: every cell must return; true for any suite, no expectation needed.
+2. **Properties** (`returns_in`): hand-written ranges per function.
+3. **Recorded** (`--record`): today's behaviour frozen as a regression baseline;
+   catches every later change in the matrix, but freezes existing bugs too.
+4. **Specified**: tensors written or reviewed by a person; the only stage that
+   finds a bug in today's code.
+
+Example from the sample: `scale_percent(value, full)` computes `value * 100u`
+and overflows for `value > 42949672`. A recorded oracle freezes the wrong
+results and `returns_in: [0, 100]` alone would not catch values that wrap into
+range; only a specified tensor does.
+
+## 7. Configuration
+
+`oculus.json` section `testgen` (`src/testgen/testgen_settings.aiml`):
+
+```json
+{
+  "testgen": {
+    "output": "testgen",
+    "random_values": 20,
+    "max_cases": 64,
+    "instantiate": ["template class stats::Accumulator<double>;"]
+  }
+}
+```
+
+`instantiate` (C++ only): explicit instantiations, as written in C++, to test
+besides the ones the unit makes (section 4.3).
+
+Everything else lives in the suite, which is the place to edit axes, combine
+mode, `calls`, properties and the oracle per function.
+
+## 8. Configuration complexity
+
+The full analysis is in the architecture proposal (separate document). In short,
+the dimensions a real project has to configure, ordered by cost:
+
+| Dimension | Cost | Prototype |
+|---|---|---|
+| Target and host (cross compiler, run on host vs. target or simulator) | high | host only, POSIX fork |
+| Stubs and dependencies (what to stub, link seams, static functions) | high | automatic for undefined callees |
+| Hardware access (registers, volatile, ISRs) | high | not supported |
+| Oracle (recorded vs. specified, review process) | high | recorded and specified |
+| Value choice (random count, seeds, branch values) | medium | config + suite |
+| Combination and case budget | medium | `combine`, `max_cases` |
+| Types (structs, floats, strings, out params) | medium | C: scalars, floats, strings, structs, out pointers, globals, function pointers, small fixed arrays; C++: references, objects, fakes, exceptions |
+| Build integration (compile flags per unit, includes) | medium | from `compile_commands.json` |
+| Coverage tool and thresholds | low | clang source-based coverage |
+| Result formats (JSON, HTML, JUnit) | low | JSON, HTML report |
+| Suite maintenance (merge on regeneration) | low | `expect` kept when axes are unchanged |
+
+## 9. Prototype results and limits
+
+Sample `tests/testgen/sample/sensor.c` (6 functions, 2 stubs), checked by
+`tests/testgen/run_testgen.sh` (part of `tests/run_tests.sh`):
+
+- 6 functions with a matrix, 0 skipped; 202 cells, 0 crashed.
+- llvm-cov on `sensor.c`: 100 % of lines (56), regions (51), functions (6),
+  branches (32).
+- Suite and harness are byte-identical across runs; a second `--record`
+  changes nothing; regenerating keeps the recorded tensors.
+- A mutant (`TEMP_MAX` 125 → 126) fails the check (exit 1).
+- The harness compiles with `-Wall -Wextra -Werror` under clang and gcc.
+
+Sample `tests/testgen/sample_c/controller.c` (8 functions: float and double,
+structs by value and by pointer, a struct return, out pointers, an extern and a
+static global, strings compared with `strcmp`, a function pointer, a fixed
+array), generated from a file list:
+
+- 8 functions with a matrix, 0 skipped; 706 cells, 0 crashed.
+- A mutant of the clamp in `ctl_sample` (1000 → 1001) fails the check.
+
+Sample `tests/testgen/sample_cpp/meter.cpp` (12 functions: overloads,
+references, a class with a constructor, getter and static method, an abstract
+interface, a link seam stub, two exception types):
+
+- 12 functions with a matrix, 0 skipped; 0 crashed. `checked_div` records
+  `std::invalid_argument` for a zero divisor and `std::overflow_error` for
+  `INT_MIN / -1`.
+- The harness compiles with `-Wall -Wextra -Werror` under clang++ and g++.
+- A mutant of the clamp in `meter::poll` (100 → 101) fails the check.
+
+Sample `tests/testgen/sample_tpl/stats.cpp` with its `oculus.json` (templates
+in the header, `std::string` and `std::vector` parameters and returns):
+
+- 13 functions with a matrix: `bound<int>` and `Accumulator<int>` from the
+  unit, `bound<double>` and `Accumulator<double>` from `testgen.instantiate`;
+  0 crashed.
+- A mutant of a returned text in `stats::label` fails the check.
+
+Not supported yet:
+
+- Standard library types other than strings and vectors of integers
+  (`std::map`, `std::optional`, smart pointers, vectors of floats or structs);
+  template instantiations whose arguments the unit never names, unless listed
+  in `testgen.instantiate`.
+- C++: pure virtual methods inherited from a base class, classes whose only
+  public constructors take types the generator cannot build, and coverage per
+  function in the report (LLVM names C++ functions by their mangled names).
+- Unions, pointers to pointers, arrays longer than 8 elements, structs as
+  whole instances (every field is its own axis; a struct with many fields
+  makes a large pairwise matrix that `max_cases` cuts).
+- One stub value per cell (no sequences of return values).
+- Branch values only from direct comparisons and `case` labels of a parameter
+  (or of a local holding a stub result), no data flow.
+- POSIX host only (fork, alarm); no target or simulator runner.
+- Dense tensors only for a full grid of rank at most 2.
+- Not built: JUnit output, a build fragment
+  (CMake/Make) for the test binaries, suites embedded for targets without a
+  file system.

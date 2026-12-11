@@ -173,6 +173,12 @@
       # when the return type is one; variables and parameters: named somewhere; marked
       # [[maybe_unused]] or __attribute__((unused))
       - [ref_qualifier, string, ""]
+      # class members: "public", "protected" or "private" (else "")
+      - [access, string, ""]
+      # member functions: "virtual" or "pure" (pure virtual), else ""
+      - [virtuality, string, ""]
+      # function and class template specializations: the arguments, "<int, 4>"
+      - [template_args, string, ""]
       - [returns_kind, string, ""]
       - [is_referenced, bool, false]
       - [maybe_unused, bool, false]

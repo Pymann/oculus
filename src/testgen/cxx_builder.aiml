@@ -1,0 +1,278 @@
+# The C++ part of the test model builder (doc/testgen.md section 4.3): the
+# object of a method, built through a public constructor; the getters that show
+# its state after the call; the exceptions a function throws; reference
+# parameters; fakes for abstract classes.  Methods of the builder instance of
+# TestgenBuild (src/testgen/build_group.aiml).
+
+- import: "src/ir/ir.aiml"
+- import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/axis_values.aiml"
+- import: "src/testgen/type_shapes.aiml"
+- import: "src/testgen/cxx_names.aiml"
+
+- groupmethods:
+    group: TestgenBuild
+    instances:
+      - instance: builder
+        methods:
+          # The constructor arguments of a method's object: leaves "object.<param>"
+          # in the first groups.  The reason when no constructor can be used.
+          - def:
+              name: add_object
+              args: [[func, ref<TestFunction>], [class_uid, i32]]
+              return: string
+              body:
+                - decl: [ctor_uid, i32, { call: [cxx_constructor, <.info, class_uid] }]
+                - if: { condition: { eq: [ctor_uid, -1] }, then: [{ return: "no public constructor of ${func.receiver}" }] }
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { "&&": [{ gte: [ctor_uid, 0] }, { lt: [idx, <.info.decls.len] }] }
+                    body:
+                      - decl: [par, IrDecl, { at: [<.info.decls, idx] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - if:
+                          condition: { "&&": [par.is_param, { eq: [par.parent_uid, ctor_uid] }] }
+                          then:
+                            - if: { condition: { eq: [par.name.len, 0] }, then: [{ return: "a constructor parameter of ${func.receiver} without a name" }] }
+                            - set: [par.name, "object.${par.name}"]
+                            - decl: [problem, string, { call: [<.add_param, func, par] }]
+                            - if: { condition: { gt: [problem.len, 0] }, then: [{ return: "constructor parameter ${par.name}: ${problem}" }] }
+                - set: [func.object_args, func.groups.len]
+                - return: ""
+
+          # After a method that may change the object: the public getters of its
+          # class as outputs ("object.count()").
+          - def:
+              name: getter_outputs
+              args: [[func, ref<TestFunction>], [class_uid, i32]]
+              return: void
+              body:
+                - decl: [getters, list<i32>, { call: [cxx_getters, <.info, class_uid] }]
+                - decl: [gix, i32, 0]
+                - while:
+                    condition: { lt: [gix, getters.len] }
+                    body:
+                      - decl: [get, IrDecl, { at: [<.info.decls, { at: [getters, gix] }] }]
+                      - set: [gix, { "+": [gix, 1] }]
+                      - decl: [kind_axis, TestAxis, { call: [<.axis_for_type, { call: [<.type_named, { call: [<.return_text, get.type_key] }] }, get.name] }]
+                      - if:
+                          condition: { call: [axis_scalar, kind_axis.kind] }
+                          then:
+                            - decl: [held, TestOutput]
+                            - set: [held.name, "object.${get.name}()"]
+                            - set: [held.kind, kind_axis.kind]
+                            - set: [held.width, kind_axis.width]
+                            - set: [held.enum_table, kind_axis.enum_table]
+                            - set: [held.expr, "oc_obj.${get.name}()"]
+                            - call: [func.outputs.push, held]
+
+          # The exception types the function throws: the output `throws`, an enum of
+          # "none", the types, and "other" for anything else that escapes.
+          - def:
+              name: throws_output
+              args: [[func, ref<TestFunction>]]
+              return: void
+              body:
+                - if: { condition: { eq: [<.model.cplusplus, false] }, then: [{ return: null }] }
+                - decl: [types, list<string>, { call: [<.fscope.thrown_types] }]
+                - if: { condition: { eq: [types.len, 0] }, then: [{ return: null }] }
+                - set: [func.throws, types]
+                - decl: [table, TestEnum]
+                - set: [table.table, "oc_throws_${func.ident}"]
+                - call: [table.names.push, "none"]
+                - call: [table.names.extend, types]
+                - call: [table.names.push, "other"]
+                - decl: [tix, i32, 0]
+                - while:
+                    condition: { lt: [tix, table.names.len] }
+                    body:
+                      - call: [table.values.push, "${tix}"]
+                      - set: [tix, { "+": [tix, 1] }]
+                - call: [<.model.enums.push, table]
+                - decl: [held, TestOutput]
+                - set: [held.name, "throws"]
+                - set: [held.kind, AxisKind.enumeration]
+                - set: [held.width, 32]
+                - set: [held.enum_table, table.table]
+                - set: [held.expr, "oc_thrown"]
+                - call: [func.outputs.push, held]
+
+          # A reference parameter (C++): no pointer leaf, the referenced value or
+          # struct is built like one passed by value; through a reference to non-const
+          # it is an output after the call too.
+          - def:
+              name: add_reference
+              args: [[func, ref<TestFunction>], [par, IrDecl], [group, TestParam]]
+              return: string
+              body:
+                - decl: [canon, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, par.type_uid] }] }]
+                - decl: [referee, string, { call: [cxx_referee, canon.name] }]
+                - decl: [target_uid, i32, { call: [<.type_named, referee] }]
+                - if: { condition: { lt: [target_uid, 0] }, then: [{ return: "type ${canon.name} is not supported yet" }] }
+                - decl: [target, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, target_uid] }] }]
+                - decl: [writable, bool, { "&&": [{ neq: [{ call: [regex.search, "^const ", canon.name] }, 0] }, { lt: [{ call: [regex.search, "&&$", canon.name] }, 0] }] }]
+                - set: [group.ctype, referee]
+                - set: [group.writable, writable]
+                - if: { condition: { gt: [{ call: [cxx_std_kind, target.name] }, 0] }, then: [{ return: { call: [<.add_std, func, par, group, target.name] } }] }
+                - if:
+                    condition: target.is_record
+                    then:
+                      - decl: [class_uid, i32, { call: [shape_record_definition, <.info, target.decl_uid] }]
+                      - decl: [pures, list<i32>, { call: [cxx_pure_methods, <.info, class_uid] }]
+                      - if: { condition: { gt: [pures.len, 0] }, then: [{ return: { call: [<.add_fake, func, par, group, class_uid] } }] }
+                      - set: [group.shape, ParamShape.record]
+                      - decl: [paths, list<string>]
+                      - decl: [fine, bool, { call: [<.record_leaves, target.uid, par.name, func.name, func.params, paths] }]
+                      - if: { condition: { eq: [fine, false] }, then: [{ return: "type ${canon.name} is not supported yet (a union, or no definition)" }] }
+                      - set: [group.fields, paths]
+                      - set: [group.count, { "-": [func.params.len, group.first] }]
+                      - if: { condition: writable, then: [{ call: [<.field_outputs, func, group, -1] }] }
+                      - call: [func.groups.push, group]
+                      - return: ""
+                - decl: [axis, TestAxis, { call: [<.value_axis, target_uid, par.uid, par.name, "${func.name}.${par.name}"] }]
+                - if: { condition: { eq: [{ call: [axis_scalar, axis.kind] }, false] }, then: [{ return: "type ${canon.name} is not supported yet" }] }
+                - set: [group.shape, ParamShape.scalar]
+                - set: [group.count, 1]
+                - call: [func.params.push, axis]
+                - if:
+                    condition: writable
+                    then:
+                      - set: [group.shape, ParamShape.scalar_ref]
+                      - decl: [held, TestOutput]
+                      - set: [held.name, par.name]
+                      - set: [held.kind, axis.kind]
+                      - set: [held.width, axis.width]
+                      - set: [held.enum_table, axis.enum_table]
+                      - set: [held.expr, "oc_p${func.groups.len}"]
+                      - call: [func.outputs.push, held]
+                - call: [func.groups.push, group]
+                - return: ""
+
+          # A parameter of an abstract class (by reference, or by pointer when
+          # the group already has its pointer leaf): an object of the fake
+          # subclass.
+          - def:
+              name: add_fake
+              args: [[func, ref<TestFunction>], [par, IrDecl], [group, TestParam], [class_uid, i32]]
+              return: string
+              body:
+                - set: [group.shape, ParamShape.fake]
+                - set: [group.ctype, { call: [<.ensure_fake, class_uid] }]
+                - set: [group.count, { "-": [func.params.len, group.first] }]
+                - call: [func.groups.push, group]
+                - return: ""
+
+          # The fake subclass of abstract class `class_uid`, added once; its name.
+          # Each pure virtual method gets a stub (its link seam) and an override
+          # that calls it.
+          - def:
+              name: ensure_fake
+              args: [[class_uid, i32]]
+              return: string
+              body:
+                - decl: [base, string, { call: [cxx_qualified, <.info, class_uid] }]
+                - decl: [name, string, "oc_fake_${{ call: [cxx_ident, base] }}"]
+                - decl: [fix, i32, 0]
+                - while:
+                    condition: { lt: [fix, <.model.fakes.len] }
+                    body:
+                      - decl: [known, TestFake, { at: [<.model.fakes, fix] }]
+                      - if: { condition: { eq: [known.name, name] }, then: [{ return: name }] }
+                      - set: [fix, { "+": [fix, 1] }]
+                - decl: [fake, TestFake]
+                - set: [fake.name, name]
+                - set: [fake.base, base]
+                - decl: [pures, list<i32>, { call: [cxx_pure_methods, <.info, class_uid] }]
+                - decl: [pix, i32, 0]
+                - while:
+                    condition: { lt: [pix, pures.len] }
+                    body:
+                      - decl: [method, IrDecl, { at: [<.info.decls, { at: [pures, pix] }] }]
+                      - set: [pix, { "+": [pix, 1] }]
+                      - decl: [stub, TestStub, { at: [<.model.stubs, { call: [<.ensure_stub, method] }] }]
+                      - decl: [passed, string, { call: [stub.arg_names.join, ", "] }]
+                      - decl: [forward, string, "${base}::${method.name}(${passed})"]
+                      - decl: [head, string, "    ${stub.return_type} ${method.name}(${stub.signature})${stub.qualifier} override"]
+                      - if:
+                          condition: { eq: [stub.return_kind, AxisKind.nothing] }
+                          then:
+                            - call: [fake.lines.push, "${head} { ${forward}; }"]
+                          else:
+                            - call: [fake.lines.push, "${head} { return ${forward}; }"]
+                - call: [<.model.fakes.push, fake]
+                - return: name
+
+          # A std::string, std::string_view or std::vector of integers: one leaf
+          # without null; through a reference to non-const the text (or the
+          # vector's size) is an output.
+          - def:
+              name: add_std
+              args: [[func, ref<TestFunction>], [par, IrDecl], [group, TestParam], [type_name, string]]
+              return: string
+              body:
+                - decl: [std_kind, i32, { call: [cxx_std_kind, type_name] }]
+                - set: [group.ctype, type_name]
+                - set: [group.count, 1]
+                - decl: [held, TestOutput]
+                - set: [held.name, par.name]
+                - set: [held.expr, "oc_p${func.groups.len}"]
+                - if:
+                    condition: { lt: [std_kind, 3] }
+                    then:
+                      - decl: [text_leaf, TestAxis, { call: [<.text_axis, par] }]
+                      - set: [text_leaf.nullable, false]
+                      - set: [group.shape, ParamShape.std_text]
+                      - set: [held.kind, AxisKind.text]
+                      - call: [func.params.push, text_leaf]
+                    else:
+                      - decl: [element, string, { call: [cxx_vector_element, type_name] }]
+                      - decl: [elem_uid, i32, { call: [<.type_named, element] }]
+                      - if: { condition: { lt: [elem_uid, 0] }, then: [{ return: "type ${type_name} is not supported yet" }] }
+                      - decl: [elem, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, elem_uid] }] }]
+                      - if: { condition: { "||": [{ eq: [elem.is_integer, false] }, elem.is_bool] }, then: [{ return: "type ${type_name} is not supported yet (only vectors of integers)" }] }
+                      - decl: [items, TestAxis]
+                      - set: [items.name, par.name]
+                      - set: [items.kind, AxisKind.buffer]
+                      - set: [items.width, elem.int_width]
+                      - set: [items.element_type, elem.name]
+                      - set: [items.nullable, false]
+                      - decl: [limits, list<string>, { call: [axis_limits, elem.int_signed, elem.int_width] }]
+                      - set: [items.element_max, { at: [limits, { "-": [limits.len, 1] }] }]
+                      - set: [group.shape, ParamShape.std_vector]
+                      - set: [held.name, "${par.name}.size()"]
+                      - set: [held.expr, "oc_p${func.groups.len}.size()"]
+                      - set: [held.kind, AxisKind.unsigned_int]
+                      - set: [held.width, 64]
+                      - call: [func.params.push, items]
+                - if: { condition: group.writable, then: [{ call: [func.outputs.push, held] }] }
+                - call: [func.groups.push, group]
+                - return: ""
+
+          # A std::string or std::vector return value: the output `returns` (the
+          # text) or `returns.size()`.  "-" for any other type.
+          - def:
+              name: std_returns
+              args: [[func, ref<TestFunction>]]
+              return: string
+              body:
+                - if: { condition: { eq: [<.model.cplusplus, false] }, then: [{ return: "-" }] }
+                - decl: [canon_uid, i32, { call: [shape_canonical, <.info, { call: [<.type_named, func.return_type] }] }]
+                - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: "-" }] }
+                - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+                - decl: [std_kind, i32, { call: [cxx_std_kind, canon.name] }]
+                - if: { condition: { eq: [std_kind, 0] }, then: [{ return: "-" }] }
+                - set: [func.return_kind, AxisKind.text]
+                - decl: [held, TestOutput]
+                - set: [held.name, "returns"]
+                - set: [held.kind, AxisKind.text]
+                - set: [held.expr, "oc_ret"]
+                - if:
+                    condition: { eq: [std_kind, 3] }
+                    then:
+                      - set: [func.return_kind, AxisKind.unsupported]
+                      - set: [held.name, "returns.size()"]
+                      - set: [held.kind, AxisKind.unsigned_int]
+                      - set: [held.width, 64]
+                      - set: [held.expr, "oc_ret.size()"]
+                - call: [func.outputs.push, held]
+                - return: ""

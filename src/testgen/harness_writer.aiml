@@ -1,0 +1,453 @@
+# The C harness of one unit (doc/testgen.md, "What is in the test binary"): it
+# includes the unit's source (so static functions can be called), defines a stub
+# for every function the unit calls without defining it, a stub function for
+# every function pointer parameter, the global variables the unit only declares,
+# and one adapter per function under test.  The adapter builds the arguments
+# from the cell's leaf values (scalars, strings, buffers, structs, pointers),
+# sets the globals, calls the function and reads its outputs.  The runtime
+# (src/testgen/runtime/oc_testrt.c) sees only the tables at the end.
+
+- import: "src/testgen/test_unit.aiml"
+
+# The runtime's oc_kind of an AxisKind.
+- def:
+    name: harness_kind
+    args: [[kind, i32]]
+    return: string
+    body:
+      - if: { condition: { eq: [kind, AxisKind.signed_int] }, then: [{ return: "OC_INT" }] }
+      - if: { condition: { eq: [kind, AxisKind.unsigned_int] }, then: [{ return: "OC_UINT" }] }
+      - if: { condition: { eq: [kind, AxisKind.boolean] }, then: [{ return: "OC_BOOL" }] }
+      - if: { condition: { eq: [kind, AxisKind.enumeration] }, then: [{ return: "OC_ENUM" }] }
+      - if: { condition: { eq: [kind, AxisKind.buffer] }, then: [{ return: "OC_BUFFER" }] }
+      - if: { condition: { eq: [kind, AxisKind.length] }, then: [{ return: "OC_LENGTH" }] }
+      - if: { condition: { eq: [kind, AxisKind.floating] }, then: [{ return: "OC_FLOAT" }] }
+      - if: { condition: { eq: [kind, AxisKind.text] }, then: [{ return: "OC_STRING" }] }
+      - if: { condition: { eq: [kind, AxisKind.pointer] }, then: [{ return: "OC_POINTER" }] }
+      - return: "OC_VOID"
+
+- def:
+    name: harness_table
+    args: [[table, string]]
+    return: string
+    body:
+      - if: { condition: { eq: [table.len, 0] }, then: [{ return: "0" }] }
+      - return: table
+
+- def:
+    name: harness_enums
+    args: [[model, TestUnit], [out, list<string>]]
+    return: void
+    body:
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, model.enums.len] }
+          body:
+            - decl: [entry, TestEnum, { at: [model.enums, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - call: [out.push, "static const oc_symbol ${entry.table}[] = {"]
+            - decl: [eid, i32, 0]
+            - while:
+                condition: { lt: [eid, entry.names.len] }
+                body:
+                  - decl: [name, string, { at: [entry.names, eid] }]
+                  - decl: [value, string, { at: [entry.values, eid] }]
+                  - call: [out.push, "    { \"${name}\", ${value} },"]
+                  - set: [eid, { "+": [eid, 1] }]
+            - call: [out.push, "    { 0, 0 }"]
+            - call: [out.push, "};"]
+            - call: [out.push, ""]
+
+# The body line of a stub that returns: a value of the cell, a zeroed object
+# behind a pointer, or a zeroed struct.
+- def:
+    name: harness_stub_return
+    args: [[stub, TestStub], [record, string], [out, list<string>]]
+    return: void
+    body:
+      - if:
+          condition: { eq: [stub.return_kind, AxisKind.nothing] }
+          then:
+            - call: [out.push, "    (void)oc_stub_enter(&${record});"]
+            - return: null
+      - if:
+          condition: { eq: [stub.return_kind, AxisKind.floating] }
+          then:
+            - call: [out.push, "    return (${stub.return_type})oc_stub_enter_real(&${record});"]
+            - return: null
+      - if:
+          condition: { eq: [stub.return_kind, AxisKind.pointer] }
+          then:
+            - call: [out.push, "    static long double oc_mem[64];"]
+            - call: [out.push, "    (void)oc_stub_enter(&${record});"]
+            - call: [out.push, "    return (${stub.return_type})(void *)oc_mem;"]
+            - return: null
+      - if:
+          condition: { "||": [{ eq: [stub.return_kind, AxisKind.unsupported] }, { eq: [stub.return_kind, AxisKind.buffer] }, { eq: [stub.return_kind, AxisKind.text] }] }
+          then:
+            - call: [out.push, "    ${stub.return_type} oc_zero;"]
+            - call: [out.push, "    memset(&oc_zero, 0, sizeof(oc_zero));"]
+            - call: [out.push, "    (void)oc_stub_enter(&${record});"]
+            - call: [out.push, "    return oc_zero;"]
+            - return: null
+      - call: [out.push, "    return (${stub.return_type})oc_stub_enter(&${record});"]
+
+- def:
+    name: harness_stubs
+    args: [[model, TestUnit], [out, list<string>]]
+    return: void
+    body:
+      - decl: [refs, list<string>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, model.stubs.len] }
+          body:
+            - decl: [stub, TestStub, { at: [model.stubs, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - decl: [kind, string, { call: [harness_kind, stub.return_kind] }]
+            - if: { condition: { "||": [{ eq: [stub.return_kind, AxisKind.pointer] }, { eq: [stub.return_kind, AxisKind.unsupported] }, { eq: [stub.return_kind, AxisKind.buffer] }, { eq: [stub.return_kind, AxisKind.text] }] }, then: [{ set: [kind, "OC_VOID"] }] }
+            - decl: [record, string, "oc_stub_${idx}"]
+            - call: [out.push, "static oc_stub ${record} = { \"${stub.name}\", ${kind}, ${stub.return_width}, 0, 0, 0 };"]
+            - decl: [head, string, "${stub.return_type} ${stub.c_name}(${stub.signature})${stub.qualifier}"]
+            - if: { condition: { lt: [stub.decl_uid, 0] }, then: [{ set: [head, "static ${head}"] }] }
+            - call: [out.push, head]
+            - call: [out.push, "{"]
+            - decl: [aid, i32, 0]
+            - while:
+                condition: { lt: [aid, stub.arg_names.len] }
+                body:
+                  - decl: [arg_name, string, { at: [stub.arg_names, aid] }]
+                  - call: [out.push, "    (void)${arg_name};"]
+                  - set: [aid, { "+": [aid, 1] }]
+            - call: [harness_stub_return, stub, record, out]
+            - call: [out.push, "}"]
+            - call: [out.push, ""]
+            - call: [refs.push, "&${record}"]
+      - call: [refs.push, "0"]
+      - decl: [joined, string, { call: [refs.join, ", "] }]
+      - call: [out.push, "oc_stub *const oc_stubs[] = { ${joined} };"]
+      - call: [out.push, ""]
+
+# The fake subclasses of abstract classes (C++), after the stubs they call.
+- def:
+    name: harness_fakes
+    args: [[model, TestUnit], [out, list<string>]]
+    return: void
+    body:
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, model.fakes.len] }
+          body:
+            - decl: [fake, TestFake, { at: [model.fakes, fix] }]
+            - set: [fix, { "+": [fix, 1] }]
+            - call: [out.push, "struct ${fake.name} : ${fake.base} {"]
+            - decl: [lines, list<string>, fake.lines]
+            - call: [out.extend, lines]
+            - call: [out.push, "};"]
+            - call: [out.push, ""]
+
+# The position of the leaf `name` in `params`, -1 when there is none.
+- def:
+    name: harness_param_index
+    args: [[params, list<TestAxis>], [name, string]]
+    return: i32
+    body:
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, params.len] }
+          body:
+            - decl: [axis, TestAxis, { at: [params, idx] }]
+            - if: { condition: { eq: [axis.name, name] }, then: [{ return: idx }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - return: -1
+
+# The value of leaf `idx` as a C expression of type `ctype`.
+- def:
+    name: harness_leaf_value
+    args: [[axis, TestAxis], [idx, i32], [ctype, string]]
+    return: string
+    body:
+      - if: { condition: { eq: [axis.kind, AxisKind.floating] }, then: [{ return: "(${ctype})arg[${idx}].real" }] }
+      - return: "(${ctype})arg[${idx}].value"
+
+# The tables of the runtime for one function: its leaves and its outputs.
+- def:
+    name: harness_tables
+    args: [[func, TestFunction], [out, list<string>]]
+    return: void
+    body:
+      - if:
+          condition: { gt: [func.params.len, 0] }
+          then:
+            - call: [out.push, "static const oc_param oc_params_${func.ident}[] = {"]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, func.params.len] }
+                body:
+                  - decl: [axis, TestAxis, { at: [func.params, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [owner, i32, -1]
+                  - if: { condition: { eq: [axis.kind, AxisKind.length] }, then: [{ set: [owner, { call: [harness_param_index, func.params, axis.length_of] }] }] }
+                  - decl: [section, string, "OC_IN_PARAMS"]
+                  - if: { condition: { eq: [axis.section, 1] }, then: [{ set: [section, "OC_IN_GLOBALS"] }] }
+                  - call: [out.push, "    { \"${axis.name}\", ${{ call: [harness_kind, axis.kind] }}, ${axis.width}, ${{ call: [harness_table, axis.enum_table] }}, ${owner}, ${section} },"]
+            - call: [out.push, "};"]
+      - if:
+          condition: { gt: [func.outputs.len, 0] }
+          then:
+            - call: [out.push, "static const oc_output oc_outputs_${func.ident}[] = {"]
+            - decl: [oix, i32, 0]
+            - while:
+                condition: { lt: [oix, func.outputs.len] }
+                body:
+                  - decl: [held, TestOutput, { at: [func.outputs, oix] }]
+                  - set: [oix, { "+": [oix, 1] }]
+                  - decl: [table, string, { call: [harness_table, held.enum_table] }]
+                  - if: { condition: { eq: [held.kind, AxisKind.pointer] }, then: [{ set: [table, "oc_pointer_symbols"] }] }
+                  - call: [out.push, "    { \"${held.name}\", ${{ call: [harness_kind, held.kind] }}, ${held.width}, ${table} },"]
+            - call: [out.push, "};"]
+
+# How one parameter becomes an argument: locals in `decls`, statements in
+# `fills`, the argument expression returned.  Globals give "" (no argument).
+- def:
+    name: harness_group
+    args: [[func, TestFunction], [gix, i32], [decls, list<string>], [fills, list<string>], [cplusplus, bool]]
+    return: string
+    body:
+      - decl: [group, TestParam, { at: [func.groups, gix] }]
+      - decl: [first, i32, group.first]
+      - decl: [local, string, "oc_p${gix}"]
+      - if:
+          condition: { eq: [group.shape, ParamShape.fake] }
+          then:
+            - call: [decls.push, "    ${group.ctype} ${local};"]
+            - if: { condition: { eq: [group.count, 0] }, then: [{ return: local }] }
+            - return: "arg[${first}].value ? 0 : &${local}"
+      - decl: [leaf, TestAxis, { at: [func.params, first] }]
+      - if:
+          condition: { eq: [group.shape, ParamShape.std_text] }
+          then:
+            - decl: [text, string, "arg[${first}].text != 0 ? arg[${first}].text : \"\""]
+            - if: { condition: { eq: [group.writable, false] }, then: [{ return: "${group.ctype}(${text})" }] }
+            - call: [decls.push, "    ${group.ctype} ${local}(${text});"]
+            - return: local
+      - if:
+          condition: { eq: [group.shape, ParamShape.std_vector] }
+          then:
+            - call: [decls.push, "    ${group.ctype} ${local};"]
+            - call: [fills.push, "    for (oc_i = 0; oc_i < arg[${first}].buffer.count; oc_i++) {"]
+            - call: [fills.push, "        ${local}.push_back((${leaf.element_type})arg[${first}].buffer.items[oc_i]);"]
+            - call: [fills.push, "    }"]
+            - return: local
+      - if:
+          condition: { eq: [group.shape, ParamShape.global] }
+          then:
+            - call: [fills.push, "    ${group.name} = ${{ call: [harness_leaf_value, leaf, first, group.ctype] }};"]
+            - return: ""
+      - if: { condition: { eq: [group.shape, ParamShape.scalar] }, then: [{ return: { call: [harness_leaf_value, leaf, first, group.ctype] } }] }
+      - if:
+          condition: { eq: [group.shape, ParamShape.scalar_ref] }
+          then:
+            - call: [decls.push, "    ${group.ctype} ${local} = ${{ call: [harness_leaf_value, leaf, first, group.ctype] }};"]
+            - return: local
+      - if:
+          condition: { eq: [group.shape, ParamShape.text] }
+          then:
+            - if: { condition: { eq: [group.writable, false] }, then: [{ return: "(${group.ctype} *)arg[${first}].text" }] }
+            - call: [decls.push, "    char ${local}[OC_MAX_TEXT];"]
+            - call: [fills.push, "    if (arg[${first}].text != 0) {"]
+            - call: [fills.push, "        strncpy(${local}, arg[${first}].text, OC_MAX_TEXT - 1);"]
+            - call: [fills.push, "        ${local}[OC_MAX_TEXT - 1] = '\\0';"]
+            - call: [fills.push, "    }"]
+            - return: "arg[${first}].text != 0 ? ${local} : 0"
+      - if:
+          condition: { eq: [group.shape, ParamShape.buffer] }
+          then:
+            - call: [decls.push, "    ${leaf.element_type} ${local}[OC_MAX_ITEMS];"]
+            - call: [fills.push, "    for (oc_i = 0; oc_i < arg[${first}].buffer.count; oc_i++) {"]
+            - call: [fills.push, "        ${local}[oc_i] = (${leaf.element_type})arg[${first}].buffer.items[oc_i];"]
+            - call: [fills.push, "    }"]
+            - return: "arg[${first}].buffer.is_null ? 0 : ${local}"
+      - if:
+          condition: { eq: [group.shape, ParamShape.length] }
+          then:
+            - decl: [owner, i32, { call: [harness_param_index, func.params, leaf.length_of] }]
+            - return: "(${group.ctype})arg[${owner}].buffer.count"
+      - if:
+          condition: { eq: [group.shape, ParamShape.callback] }
+          then:
+            - decl: [stub_name, string, "oc_fp_${func.ident}_${group.name}"]
+            - return: "arg[${first}].value ? 0 : ${stub_name}"
+      # a struct, or a pointer to a struct or a scalar: a zeroed local (C++: a
+      # value-initialised one)
+      - if:
+          condition: cplusplus
+          then:
+            - call: [decls.push, "    ${group.ctype} ${local}{};"]
+          else:
+            - call: [decls.push, "    ${group.ctype} ${local};"]
+            - call: [fills.push, "    memset(&${local}, 0, sizeof(${local}));"]
+      - decl: [skip, i32, 1]
+      - if: { condition: { eq: [group.shape, ParamShape.record] }, then: [{ set: [skip, 0] }] }
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, group.fields.len] }
+          body:
+            - decl: [at_leaf, i32, { "+": [{ "+": [first, skip] }, fix] }]
+            - decl: [field_leaf, TestAxis, { at: [func.params, at_leaf] }]
+            - call: [fills.push, "    ${local}${{ at: [group.fields, fix] }} = ${{ call: [harness_leaf_value, field_leaf, at_leaf, field_leaf.ctype] }};"]
+            - set: [fix, { "+": [fix, 1] }]
+      - if: { condition: { eq: [group.shape, ParamShape.record] }, then: [{ return: local }] }
+      - return: "arg[${first}].value ? 0 : &${local}"
+
+# Reads output `held` after the call into out->values[oix].
+- def:
+    name: harness_output
+    args: [[held, TestOutput], [oix, i32]]
+    return: string
+    body:
+      - if: { condition: { eq: [held.kind, AxisKind.text] }, then: [{ return: "    oc_out_text(out, ${oix}, std::string(${held.expr}).c_str());" }] }
+      - decl: [value, string, "(long long)(${held.expr})"]
+      - if: { condition: { eq: [held.kind, AxisKind.floating] }, then: [{ set: [value, "oc_bits((double)(${held.expr}))"] }] }
+      - if: { condition: { eq: [held.kind, AxisKind.pointer] }, then: [{ set: [value, "(long long)(${held.expr} == 0)"] }] }
+      - if: { condition: { gte: [held.guard, 0] }, then: [{ set: [value, "arg[${held.guard}].value ? 0 : ${value}"] }] }
+      - return: "    out->values[${oix}] = ${value};"
+
+# The call statement(s): the result in oc_ret; a function that throws inside
+# try, the caught type's number in oc_thrown.
+- def:
+    name: harness_call
+    args: [[func, TestFunction], [call_args, string], [out, list<string>]]
+    return: void
+    body:
+      - decl: [call, string, "${func.callee}(${call_args})"]
+      - decl: [stmt, string, "${call};"]
+      - if:
+          condition: { neq: [func.return_kind, AxisKind.nothing] }
+          then:
+            - if:
+                condition: { eq: [func.throws.len, 0] }
+                then:
+                  - call: [out.push, "    ${func.return_type} oc_ret = ${call};"]
+                  - return: null
+            - call: [out.push, "    ${func.return_type} oc_ret{};"]
+            - set: [stmt, "oc_ret = ${call};"]
+      - if:
+          condition: { eq: [func.throws.len, 0] }
+          then:
+            - call: [out.push, "    ${stmt}"]
+            - return: null
+      - call: [out.push, "    int oc_thrown = 0;"]
+      - call: [out.push, "    try {"]
+      - call: [out.push, "        ${stmt}"]
+      - decl: [tix, i32, 0]
+      - while:
+          condition: { lt: [tix, func.throws.len] }
+          body:
+            - call: [out.push, "    } catch (const ${{ at: [func.throws, tix] }} &) {"]
+            - set: [tix, { "+": [tix, 1] }]
+            - call: [out.push, "        oc_thrown = ${tix};"]
+      - call: [out.push, "    } catch (...) {"]
+      - decl: [other, i32, { "+": [func.throws.len, 1] }]
+      - call: [out.push, "        oc_thrown = ${other};"]
+      - call: [out.push, "    }"]
+
+- def:
+    name: harness_adapter
+    args: [[func, TestFunction], [out, list<string>], [cplusplus, bool]]
+    return: void
+    body:
+      - call: [harness_tables, func, out]
+      - decl: [args, list<string>]
+      - decl: [ctor_args, list<string>]
+      - decl: [decls, list<string>]
+      - decl: [fills, list<string>]
+      - decl: [gix, i32, 0]
+      - while:
+          condition: { lt: [gix, func.groups.len] }
+          body:
+            - decl: [expr, string, { call: [harness_group, func, gix, decls, fills, cplusplus] }]
+            - decl: [group, TestParam, { at: [func.groups, gix] }]
+            - if:
+                condition: { lt: [gix, func.object_args] }
+                then:
+                  - call: [ctor_args.push, expr]
+                else:
+                  - if: { condition: { neq: [group.shape, ParamShape.global] }, then: [{ call: [args.push, expr] }] }
+            - set: [gix, { "+": [gix, 1] }]
+      - call: [out.push, "static void oc_run_${func.ident}(const oc_arg *arg, oc_out *out)"]
+      - call: [out.push, "{"]
+      - call: [out.extend, decls]
+      - decl: [loops, string, { call: [fills.join, "\n"] }]
+      - if: { condition: { gte: [{ call: [loops.index_of, "oc_i"] }, 0] }, then: [{ call: [out.push, "    int oc_i;"] }] }
+      - if: { condition: { eq: [func.params.len, 0] }, then: [{ call: [out.push, "    (void)arg;"] }] }
+      - if: { condition: { eq: [func.outputs.len, 0] }, then: [{ call: [out.push, "    (void)out;"] }] }
+      - call: [out.extend, fills]
+      - if:
+          condition: { gt: [func.receiver.len, 0] }
+          then:
+            - if:
+                condition: { eq: [ctor_args.len, 0] }
+                then:
+                  - call: [out.push, "    ${func.receiver} oc_obj{};"]
+                else:
+                  - decl: [joined, string, { call: [ctor_args.join, ", "] }]
+                  - call: [out.push, "    ${func.receiver} oc_obj(${joined});"]
+      - call: [harness_call, func, { call: [args.join, ", "] }, out]
+      - decl: [oix, i32, 0]
+      - while:
+          condition: { lt: [oix, func.outputs.len] }
+          body:
+            - decl: [held, TestOutput, { at: [func.outputs, oix] }]
+            - call: [out.push, { call: [harness_output, held, oix] }]
+            - set: [oix, { "+": [oix, 1] }]
+      - call: [out.push, "}"]
+      - call: [out.push, ""]
+
+- def:
+    name: render_harness
+    args: [[model, TestUnit], [include, string]]
+    return: string
+    body:
+      - decl: [out, list<string>]
+      - call: [out.push, "/* Generated by oculus testgen from ${model.source_name} (doc/testgen.md): stubs and"]
+      - call: [out.push, " * adapters for the test binary.  Do not edit; run oculus testgen again. */"]
+      - call: [out.push, "#include <string.h>"]
+      - if: { condition: model.cplusplus, then: [{ call: [out.push, "#include <string>"] }] }
+      - call: [out.push, "#include \"oc_testrt.h\""]
+      - if: { condition: model.has_main, then: [{ call: [out.push, "#define main oc_unit_main"] }] }
+      - call: [out.push, "#include \"${include}\""]
+      - if: { condition: model.has_main, then: [{ call: [out.push, "#undef main"] }] }
+      - call: [out.push, ""]
+      - decl: [eix, i32, 0]
+      - while:
+          condition: { lt: [eix, model.externs.len] }
+          body:
+            - call: [out.push, "${{ at: [model.externs, eix] }}; /* declared by the unit, defined elsewhere */"]
+            - set: [eix, { "+": [eix, 1] }]
+      - if: { condition: { gt: [model.externs.len, 0] }, then: [{ call: [out.push, ""] }] }
+      - call: [harness_enums, model, out]
+      - call: [harness_stubs, model, out]
+      - call: [harness_fakes, model, out]
+      - decl: [entries, list<string>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, model.functions.len] }
+          body:
+            - decl: [func, TestFunction, { at: [model.functions, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - if:
+                condition: { eq: [func.skipped.len, 0] }
+                then:
+                  - call: [harness_adapter, func, out, model.cplusplus]
+                  - decl: [params_name, string, "0"]
+                  - if: { condition: { gt: [func.params.len, 0] }, then: [{ set: [params_name, "oc_params_${func.ident}"] }] }
+                  - decl: [outputs_name, string, "0"]
+                  - if: { condition: { gt: [func.outputs.len, 0] }, then: [{ set: [outputs_name, "oc_outputs_${func.ident}"] }] }
+                  - call: [entries.push, "    { \"${func.key}\", oc_run_${func.ident}, ${func.params.len}, ${params_name}, ${func.outputs.len}, ${outputs_name} },"]
+      - call: [out.push, "const oc_function oc_functions[] = {"]
+      - call: [out.extend, entries]
+      - call: [out.push, "    { 0, 0, 0, 0, 0, 0 }"]
+      - call: [out.push, "};"]
+      - decl: [text, string, { call: [out.join, "\n"] }]
+      - return: "${text}\n"

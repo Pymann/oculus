@@ -6,6 +6,7 @@
 - import: "src/config/fallback.aiml"
 - import: "src/rules/naming_model.aiml"
 - import: "src/format/format_style.aiml"
+- import: "src/testgen/testgen_settings.aiml"
 
 # Read by sys.arg_dump: `--single-rule 7` sets single_rule, `-p dir` sets build_dir,
 # `-I dir` and `-D name` (repeatable) and `--std c11` the fallback flags.
@@ -63,6 +64,9 @@
       # that are not formatted (src/format/format_command.aiml)
       - [in_place, bool, false, { alias: "i" }]
       - [check, bool, false]
+      # `oculus testgen report --coverage FILE`: the LCOV trace file of the test
+      # binaries (src/testgen/test_report.aiml)
+      - [coverage, string, ""]
       # `oculus trend --last N`: only the last N runs (0: all)
       - [last, i32, 0]
       - [version, bool, false]
@@ -104,6 +108,8 @@
       - [compliance, string, ""]
       # the layout of `oculus format` (src/format/format_style.aiml)
       - [formatter, FormatStyle]
+      # `oculus testgen` (src/testgen/testgen_settings.aiml, doc/testgen.md)
+      - [testgen, TestgenSettings]
 
 - model:
     name: ScanOptions

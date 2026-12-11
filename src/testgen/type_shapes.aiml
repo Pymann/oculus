@@ -1,0 +1,170 @@
+# Questions about C types the test model builder asks the IR
+# (src/testgen/model_builder.aiml): the canonical type, floating point, the
+# const of a pointee, the fields of a struct, a function type's parts, and how
+# a declaration of a type is written.
+
+- import: "src/ir/ir.aiml"
+
+# The canonical type of `type_uid` (itself when it has none), -1 when unknown.
+- def:
+    name: shape_canonical
+    args: [[info, ref<RuleInformation>], [type_uid, i32]]
+    return: i32
+    body:
+      - if: { condition: { eq: [{ call: [info_has_type, info, type_uid] }, false] }, then: [{ return: -1 }] }
+      - decl: [written, ref<IrType>, { at: [info.types, type_uid] }]
+      - if: { condition: { call: [info_has_type, info, written.canonical_uid] }, then: [{ return: written.canonical_uid }] }
+      - return: type_uid
+
+# The width of a floating type (float 32, double 64, long double 80), else 0.
+- def:
+    name: shape_real_width
+    args: [[info, ref<RuleInformation>], [canon_uid, i32]]
+    return: i32
+    body:
+      - if: { condition: { eq: [{ call: [info_has_type, info, canon_uid] }, false] }, then: [{ return: 0 }] }
+      - decl: [canon, ref<IrType>, { at: [info.types, canon_uid] }]
+      - decl: [name, string, canon.name]
+      - if: { condition: { eq: [{ call: [regex.search, "^float$", name] }, 0] }, then: [{ return: 32 }] }
+      - if: { condition: { eq: [{ call: [regex.search, "^double$", name] }, 0] }, then: [{ return: 64 }] }
+      - if: { condition: { eq: [{ call: [regex.search, "^long double$", name] }, 0] }, then: [{ return: 80 }] }
+      - return: 0
+
+# A pointer type's pointee is const: "const T *", "T const *".
+- def:
+    name: shape_pointee_const
+    args: [[pointer_text, string]]
+    return: bool
+    body:
+      - decl: [inner, string, { call: [regex.replace, "\\s*\\*\\s*(const|volatile|restrict|\\s)*$", pointer_text, ""] }]
+      - return: { gte: [{ call: [regex.search, "(^|\\s)const(\\s|$)", inner] }, 0] }
+
+# A type spelling without const and volatile ("const struct config" ->
+# "struct config"), for the local the adapter builds.
+- def:
+    name: shape_plain
+    args: [[text, string]]
+    return: string
+    body:
+      - decl: [out, string, { call: [regex.replace, "(^|\\s)(const|volatile)(\\s|$)", text, " "] }]
+      - return: { call: [out.trim] }
+
+# The pointee of a pointer type as written ("const struct config *" ->
+# "struct config"): the written element type, without qualifiers.
+- def:
+    name: shape_pointee_text
+    args: [[info, ref<RuleInformation>], [pointer_uid, i32]]
+    return: string
+    body:
+      - if: { condition: { eq: [{ call: [info_has_type, info, pointer_uid] }, false] }, then: [{ return: "" }] }
+      - decl: [written, ref<IrType>, { at: [info.types, pointer_uid] }]
+      - if:
+          condition: { call: [info_has_type, info, written.element_uid] }
+          then:
+            - decl: [elem, ref<IrType>, { at: [info.types, written.element_uid] }]
+            - return: { call: [shape_plain, elem.name] }
+      - decl: [canon_uid, i32, { call: [shape_canonical, info, pointer_uid] }]
+      - decl: [canon, ref<IrType>, { at: [info.types, canon_uid] }]
+      - if: { condition: { eq: [{ call: [info_has_type, info, canon.element_uid] }, false] }, then: [{ return: "" }] }
+      - decl: [inner, ref<IrType>, { at: [info.types, canon.element_uid] }]
+      - return: { call: [shape_plain, inner.name] }
+
+# The definition of the struct, union or class declared by `decl_uid`: itself
+# when it is the definition, else the definition with the same name; -1.
+- def:
+    name: shape_record_definition
+    args: [[info, ref<RuleInformation>], [decl_uid, i32]]
+    return: i32
+    body:
+      - if: { condition: { eq: [{ call: [info_has_decl, info, decl_uid] }, false] }, then: [{ return: -1 }] }
+      - decl: [first, ref<IrDecl>, { at: [info.decls, decl_uid] }]
+      - if: { condition: first.is_definition, then: [{ return: decl_uid }] }
+      - decl: [wanted, string, first.name]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, info.decls.len] }
+          body:
+            - decl: [one, ref<IrDecl>, { at: [info.decls, idx] }]
+            - if: { condition: { "&&": [one.is_definition, { eq: [one.name, wanted] }, { eq: [{ call: [regex.search, "^(Record|CXXRecord)$", one.kind] }, 0] }] }, then: [{ return: idx }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - return: -1
+
+# The field declarations of a struct definition, in declaration order (the
+# order of the decls table).
+- def:
+    name: shape_fields
+    args: [[info, ref<RuleInformation>], [record_uid, i32]]
+    return: list<i32>
+    body:
+      - decl: [out, list<i32>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, info.decls.len] }
+          body:
+            - decl: [one, ref<IrDecl>, { at: [info.decls, idx] }]
+            - if: { condition: { "&&": [{ eq: [one.parent_uid, record_uid] }, { eq: [{ call: [regex.search, "^Field$", one.kind] }, 0] }] }, then: [{ call: [out.push, idx] }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - return: out
+
+# The return type of a function type spelled "int (int, const char *)": "int".
+- def:
+    name: shape_function_return
+    args: [[type_text, string]]
+    return: string
+    body:
+      - decl: [cut, i32, { call: [type_text.index_of, " ("] }]
+      - if: { condition: { lte: [cut, 0] }, then: [{ return: "" }] }
+      - return: { call: [type_text.substr, 0, cut] }
+
+# The parameter types of a function type spelled "int (int, const char *)", split
+# at the commas outside parentheses; empty for "(void)" and "()".
+- def:
+    name: shape_function_params
+    args: [[type_text, string]]
+    return: list<string>
+    body:
+      - decl: [out, list<string>]
+      - decl: [cut, i32, { call: [type_text.index_of, " ("] }]
+      - if: { condition: { lte: [cut, 0] }, then: [{ return: out }] }
+      - decl: [inner, string, { call: [type_text.substr, { "+": [cut, 2] }, { "-": [type_text.len, { "+": [cut, 3] }] }] }]
+      - if: { condition: { eq: [{ call: [regex.search, "^\\s*(void)?\\s*$", inner] }, 0] }, then: [{ return: out }] }
+      - decl: [depth, i32, 0]
+      - decl: [piece, string, ""]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, inner.len] }
+          body:
+            - decl: [glyph, string, { call: [inner.substr, idx, 1] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - decl: [opens, bool, { eq: [{ call: [regex.search, "^[(<\\[]$", glyph] }, 0] }]
+            - decl: [closes, bool, { eq: [{ call: [regex.search, "^[)>\\]]$", glyph] }, 0] }]
+            - decl: [splits, bool, { "&&": [{ eq: [depth, 0] }, { eq: [{ call: [regex.search, "^,$", glyph] }, 0] }] }]
+            - if: { condition: opens, then: [{ set: [depth, { "+": [depth, 1] }] }] }
+            - if: { condition: closes, then: [{ set: [depth, { "-": [depth, 1] }] }] }
+            - if:
+                condition: splits
+                then:
+                  - call: [out.push, { call: [piece.trim] }]
+                  - set: [piece, ""]
+                else:
+                  - set: [piece, "${piece}${glyph}"]
+      - call: [out.push, { call: [piece.trim] }]
+      - return: out
+
+# A declaration of `name` with the type spelled `type_text`: "int x",
+# "char *s", "int (*fn)(int)", "int a[4]".
+- def:
+    name: shape_declare
+    args: [[type_text, string], [name, string]]
+    return: string
+    body:
+      - if: { condition: { gte: [{ call: [type_text.index_of, "(*)"] }, 0] }, then: [{ return: { call: [type_text.replace, "(*)", "(*${name})"] } }] }
+      - decl: [bracket, i32, { call: [type_text.index_of, "["] }]
+      - if:
+          condition: { gt: [bracket, 0] }
+          then:
+            - decl: [head, string, { call: [type_text.substr, 0, bracket] }]
+            - decl: [tail, string, { call: [type_text.substr, bracket, { "-": [type_text.len, bracket] }] }]
+            - return: "${{ call: [head.trim] }} ${name}${tail}"
+      - if: { condition: { call: [type_text.ends_with, "*"] }, then: [{ return: "${type_text}${name}" }] }
+      - return: "${type_text} ${name}"

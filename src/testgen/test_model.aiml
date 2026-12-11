@@ -1,0 +1,92 @@
+# The test model of one function (doc/testgen.md): the axes of its parameter
+# matrix and what the harness needs to call it.  Built from the IR by
+# src/testgen/model_builder.aiml, written by suite_writer.aiml (the YAML suite)
+# and harness_writer.aiml (adapters and stubs in C).
+
+# One axis of the matrix: a parameter, or the return value of a stub.
+# kind: an AxisKind (src/testgen/testgen_settings.aiml).  `ctype` is the C type as a
+# cast writes it.  Integer axes take their values from `bounds` (the type's
+# limits), `branches` (c-1, c, c+1 of each constant the function compares the
+# parameter with) and `random_count` random values from `seed`.  An enum axis
+# lists its enumerators and one value outside them; a buffer axis is a list of
+# element lists, its length parameter (`length` with `length_of`) follows it.
+# A floating axis keeps its bounds and branch values as text ("-max", "0.5",
+# "2.5+" the next value up); a text axis its strings as YAML ("null", "\"a\"");
+# a pointer axis has the values object and null.  `section` 1: a global variable
+# (`globals:` of the suite), 0: a parameter or one of its fields.
+- import: "src/testgen/testgen_settings.aiml"
+- import: "src/testgen/test_param.aiml"
+
+- model:
+    name: TestAxis
+    fields:
+      - [name, string, ""]
+      - [kind, i32, 0]
+      - [ctype, string, ""]
+      - [width, i32, 32]
+      - [bounds, list<string>]
+      - [branches, list<i64>]
+      - [enumerators, list<string>]
+      - [enum_table, string, ""]
+      - [random_count, i32, 0]
+      - [seed, i64, 0]
+      - [element_type, string, ""]
+      - [element_max, string, ""]
+      - [length_of, string, ""]
+      - [real_branches, list<string>]
+      - [texts, list<string>]
+      - [section, i32, 0]
+      # buffers and strings: null is one of the values (not for std types)
+      - [nullable, bool, true]
+
+# One function under test.  `return_kind`: an AxisKind, `nothing` for void.
+# `stubs` are the stubs whose return values are axes of this function, `calls`
+# every stub it calls directly (their call counts are outputs).  `skipped` says
+# why no matrix could be built ("" when one was).  `params` are the leaves (the
+# axes of parameters, their fields and the globals it reads), `groups` the
+# parameters as the call passes them, `outputs` what is read after the call.
+- model:
+    name: TestFunction
+    fields:
+      - [name, string, ""]
+      # the suite key ("meter::clamp", with the signature for an overload), a C
+      # identifier for the harness, and the expression that names the callee
+      - [key, string, ""]
+      - [ident, string, ""]
+      - [callee, string, ""]
+      # methods: the class whose object the harness builds ("" for a function),
+      # and how many leading groups are the constructor's arguments
+      - [receiver, string, ""]
+      - [object_args, i32, 0]
+      # the exception types the function throws (its `throws` output)
+      - [throws, list<string>]
+      - [line, i32, 0]
+      - [return_type, string, ""]
+      - [return_kind, i32, 0]
+      - [return_width, i32, 32]
+      - [return_enum_table, string, ""]
+      - [params, list<TestAxis>]
+      - [groups, list<TestParam>]
+      - [outputs, list<TestOutput>]
+      - [stubs, list<TestAxis>]
+      - [calls, list<string>]
+      - [combine, string, "each"]
+      - [skipped, string, ""]
+
+# A function the unit calls but does not define: the harness defines it as a
+# stub.  `signature` is the C parameter list ("int channel"), `arg_names` the
+# parameter names.  A stub for a function pointer parameter is named
+# "function.param" and defined as `c_name`, a static function of the harness.
+- model:
+    name: TestStub
+    fields:
+      - [name, string, ""]
+      - [c_name, string, ""]
+      - [decl_uid, i32, -1]
+      - [return_type, string, ""]
+      - [return_kind, i32, 0]
+      - [return_width, i32, 32]
+      - [signature, string, ""]
+      # C++ member functions: " const" after the parameter list
+      - [qualifier, string, ""]
+      - [arg_names, list<string>]
