@@ -30,6 +30,12 @@
                     then:
                       - set: [<.model.problem, <.info.problem]
                       - return: <.model
+                # the AIML runtime drops lists of more than 65536 elements when it copies a struct
+                - if:
+                    condition: { "||": [{ neq: [<.info.nodes.len, unit.info.nodes.len] }, { neq: [<.info.decls.len, unit.info.decls.len] }, { neq: [<.info.types.len, unit.info.types.len] }] }
+                    then:
+                      - set: [<.model.problem, "the unit is too large for testgen: ${unit.info.nodes.len} IR nodes, the copy kept ${<.info.nodes.len}"]
+                      - return: <.model
                 - decl: [idx, i32, 0]
                 - while:
                     condition: { lt: [idx, <.info.decls.len] }
