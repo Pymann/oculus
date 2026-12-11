@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# End-to-end check of `oculus testgen` (doc/testgen.md) on tests/testgen/sample:
+#   1. the generated suite equals tests/testgen/expected_sensor.yaml, and a second
+#      run into a fresh directory writes the same bytes (deterministic);
+#   2. the harness and the runtime build into a test binary (with coverage when
+#      clang and llvm-profdata are there);
+#   3. --record fills the expectation tensors, a second --record changes nothing,
+#      and the normal run passes every cell;
+#   4. running testgen again keeps the recorded expectations;
+#   5. a changed limit in a copy of the sample makes the run fail (exit 1).
+# Usage: tests/testgen/run_testgen.sh OCULUS   (exit 0 when all checks pass)
+set -u
+OCULUS="$(realpath "$1")"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SAMPLE="$HERE/sample"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+CC="${CC:-$(command -v clang || command -v cc)}"
+fails=0
+fail() { echo "FAIL testgen: $*"; fails=$((fails + 1)); }
+
+db() { # db DIR SOURCE_DIR: a compilation database for sensor.c in SOURCE_DIR
+    mkdir -p "$1"
+    printf '[\n  { "directory": "%s", "file": "sensor.c", "arguments": ["cc", "-std=c99", "-c", "sensor.c"] }\n]\n' "$2" > "$1/compile_commands.json"
+}
+db "$WORK/build" "$SAMPLE"
+
+"$OCULUS" testgen -p "$WORK/build" -o "$WORK/one" 2>"$WORK/said.txt" || fail "generate: exit $? ($(cat "$WORK/said.txt"))"
+"$OCULUS" testgen -p "$WORK/build" -o "$WORK/two" 2>/dev/null || fail "generate again: exit $?"
+diff -u "$HERE/expected_sensor.yaml" "$WORK/one/sensor.yaml" || fail "suite differs from expected_sensor.yaml"
+cmp -s "$WORK/one/sensor.yaml" "$WORK/two/sensor.yaml" || fail "suite not deterministic"
+cmp -s "$WORK/one/sensor_harness.c" "$WORK/two/sensor_harness.c" || fail "harness not deterministic"
+
+cover=()
+if "$CC" --version 2>/dev/null | grep -q clang && command -v llvm-profdata >/dev/null; then
+    cover=(-fprofile-instr-generate -fcoverage-mapping)
+fi
+build() { # build OUT_DIR SOURCE_DIR
+    "$CC" -std=c99 -Wall -Wextra -Werror -I"$1" -I"$2" "${cover[@]}" \
+        "$1/sensor_harness.c" "$1/oc_testrt.c" -o "$1/sensor_test"
+}
+build "$WORK/one" "$SAMPLE" || { fail "build"; exit 1; }
+
+cd "$WORK/one" || exit 1
+export LLVM_PROFILE_FILE="$WORK/prof/run-%p.profraw"
+./sensor_test --suite sensor.yaml --record --quiet || fail "record: exit $?"
+cp sensor.yaml recorded.yaml
+./sensor_test --suite sensor.yaml --record --quiet || fail "record again: exit $?"
+cmp -s sensor.yaml recorded.yaml || fail "a second --record changed the suite"
+./sensor_test --suite sensor.yaml --result result.json --quiet || fail "check: exit $?"
+grep -q '"failed": [1-9]' result.json && fail "check: failed cells in result.json"
+
+"$OCULUS" testgen -p "$WORK/build" -o "$WORK/one" 2>/dev/null || fail "regenerate: exit $?"
+cmp -s sensor.yaml recorded.yaml || fail "regenerating dropped the recorded expectations"
+
+# A mutant: the upper limit 125 becomes 126.  The recorded tensors must catch it.
+mkdir -p "$WORK/mutant"
+cp "$SAMPLE"/*.h "$WORK/mutant/"
+sed 's/#define TEMP_MAX 125/#define TEMP_MAX 126/' "$SAMPLE/sensor.c" > "$WORK/mutant/sensor.c"
+mkdir -p "$WORK/mutant_out"
+cp "$WORK/one/sensor_harness.c" "$WORK/one/oc_testrt.c" "$WORK/one/oc_testrt.h" "$WORK/mutant_out/"
+cp recorded.yaml "$WORK/mutant_out/sensor.yaml"
+build "$WORK/mutant_out" "$WORK/mutant" || fail "build mutant"
+(cd "$WORK/mutant_out" && ./sensor_test --suite sensor.yaml --quiet >/dev/null)
+[ $? -eq 1 ] || fail "the mutant TEMP_MAX 126 was not caught"
+
+if [ ${#cover[@]} -gt 0 ]; then
+    llvm-profdata merge -o "$WORK/all.profdata" "$WORK"/prof/run-*.profraw
+    llvm-cov report "$WORK/one/sensor_test" -instr-profile="$WORK/all.profdata" "$SAMPLE/sensor.c" | tail -1
+fi
+[ "$fails" -eq 0 ] && echo "testgen: all checks passed"
+exit $((fails > 0))

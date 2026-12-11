@@ -1,0 +1,63 @@
+# The test model of one function (doc/testgen.md): the axes of its parameter
+# matrix and what the harness needs to call it.  Built from the IR by
+# src/testgen/model_builder.aiml, written by suite_writer.aiml (the YAML suite)
+# and harness_writer.aiml (adapters and stubs in C).
+
+# One axis of the matrix: a parameter, or the return value of a stub.
+# kind: an AxisKind (src/testgen/testgen_settings.aiml).  `ctype` is the C type as a
+# cast writes it.  Integer axes take their values from `bounds` (the type's
+# limits), `branches` (c-1, c, c+1 of each constant the function compares the
+# parameter with) and `random_count` random values from `seed`.  An enum axis
+# lists its enumerators and one value outside them; a buffer axis is a list of
+# element lists, its length parameter (`length` with `length_of`) follows it.
+- import: "src/testgen/testgen_settings.aiml"
+
+- model:
+    name: TestAxis
+    fields:
+      - [name, string, ""]
+      - [kind, i32, 0]
+      - [ctype, string, ""]
+      - [width, i32, 32]
+      - [bounds, list<string>]
+      - [branches, list<i64>]
+      - [enumerators, list<string>]
+      - [enum_table, string, ""]
+      - [random_count, i32, 0]
+      - [seed, i64, 0]
+      - [element_type, string, ""]
+      - [element_max, string, ""]
+      - [length_of, string, ""]
+
+# One function under test.  `return_kind`: an AxisKind, `nothing` for void.
+# `stubs` are the stubs whose return values are axes of this function, `calls`
+# every stub it calls directly (their call counts are outputs).  `skipped` says
+# why no matrix could be built ("" when one was).
+- model:
+    name: TestFunction
+    fields:
+      - [name, string, ""]
+      - [line, i32, 0]
+      - [return_type, string, ""]
+      - [return_kind, i32, 0]
+      - [return_width, i32, 32]
+      - [return_enum_table, string, ""]
+      - [params, list<TestAxis>]
+      - [stubs, list<TestAxis>]
+      - [calls, list<string>]
+      - [combine, string, "each"]
+      - [skipped, string, ""]
+
+# A function the unit calls but does not define: the harness defines it as a
+# stub.  `signature` is the C parameter list ("int channel"), `arg_names` the
+# parameter names.  `supported` is false when its types are not plain integers.
+- model:
+    name: TestStub
+    fields:
+      - [name, string, ""]
+      - [decl_uid, i32, -1]
+      - [return_type, string, ""]
+      - [return_kind, i32, 0]
+      - [return_width, i32, 32]
+      - [signature, string, ""]
+      - [arg_names, list<string>]

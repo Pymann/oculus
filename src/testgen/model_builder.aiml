@@ -1,0 +1,792 @@
+# Builds the test model of one translation unit from its IR (doc/testgen.md,
+# "What the generator derives").  Nothing here runs the code: the axes come from
+# the parameter types (limits, enumerators, buffers), from the constants the
+# function compares a parameter with (c-1, c, c+1) and from the functions it calls
+# without the unit defining them (stubs, whose return values become axes too).
+# A function whose types the harness cannot pass is kept with `skipped` set.
+
+- import: "src/ir/ir.aiml"
+- import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/testgen_settings.aiml"
+
+- class:
+    name: TestModelBuilder
+    members:
+      - [info, RuleInformation, null, { access: public }]
+      - [settings, TestgenSettings, null, { access: public }]
+      - [model, TestUnit, null, { access: public }]
+      # the indices of the nodes of the function being built
+      - [scope, list<i32>, null]
+    methods:
+      - def:
+          name: build
+          args: [[unit, IrUnit]]
+          return: TestUnit
+          body:
+            - set: [<.info, unit.info]
+            - set: [<.model.source, unit.file_name]
+            - set: [<.model.max_cases, <.settings.max_cases]
+            - if:
+                condition: { gt: [<.info.problem.len, 0] }
+                then:
+                  - set: [<.model.problem, <.info.problem]
+                  - return: <.model
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.info.decls.len] }
+                body:
+                  - decl: [rec, IrDecl, { at: [<.info.decls, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - call: [<.consider_decl, rec]
+            - return: <.model
+
+      # A function definition of the main file becomes a TestFunction; `main`
+      # only marks the unit (the harness renames it).
+      - def:
+          name: consider_decl
+          args: [[rec, IrDecl]]
+          return: void
+          body:
+            - if: { condition: { neq: [{ call: [regex.search, "^Function$", rec.kind] }, 0] }, then: [{ return: null }] }
+            - if: { condition: { "||": [{ eq: [rec.is_definition, false] }, rec.origin.in_system_header] }, then: [{ return: null }] }
+            - if: { condition: { eq: [{ call: [<.in_main_file, rec.pos.expansion.file_uid] }, false] }, then: [{ return: null }] }
+            - if:
+                condition: rec.is_main
+                then:
+                  - set: [<.model.has_main, true]
+                  - return: null
+            - call: [<.model.functions.push, { call: [<.build_function, rec] }]
+
+      - def:
+          name: in_main_file
+          args: [[file_uid, i32]]
+          return: bool
+          body:
+            - if: { condition: { "||": [{ lt: [file_uid, 0] }, { gte: [file_uid, <.info.files.len] }] }, then: [{ return: false }] }
+            - decl: [file, IrFile, { at: [<.info.files, file_uid] }]
+            - return: file.is_main
+
+      # The return type as written: the part of the function's type key before
+      # its parameter list ("unsigned char (const unsigned char *, unsigned int)").
+      - def:
+          name: return_text
+          args: [[type_key, string]]
+          return: string
+          body:
+            - decl: [cut, i32, { call: [type_key.index_of, " ("] }]
+            - if: { condition: { lte: [cut, 0] }, then: [{ return: "" }] }
+            - return: { call: [type_key.substr, 0, cut] }
+
+      # The first type record spelled `text`, -1 when there is none.
+      - def:
+          name: type_named
+          args: [[text, string]]
+          return: i32
+          body:
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.info.types.len] }
+                body:
+                  - decl: [one, IrType, { at: [<.info.types, idx] }]
+                  - if: { condition: { eq: [one.name, text] }, then: [{ return: idx }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - return: -1
+
+      - def:
+          name: build_function
+          args: [[rec, IrDecl]]
+          return: TestFunction
+          body:
+            - decl: [func, TestFunction]
+            - set: [func.name, rec.name]
+            - set: [func.line, rec.pos.expansion.line]
+            - set: [func.return_type, { call: [<.return_text, rec.type_key] }]
+            - call: [<.collect_scope, rec.uid]
+            - if:
+                condition: rec.returns_void
+                then:
+                  - set: [func.return_kind, AxisKind.nothing]
+                else:
+                  - decl: [ret, TestAxis, { call: [<.axis_for_type, { call: [<.type_named, func.return_type] }, "return"] }]
+                  - set: [func.return_kind, ret.kind]
+                  - set: [func.return_width, ret.width]
+                  - set: [func.return_enum_table, ret.enum_table]
+                  - if:
+                      condition: { "||": [{ eq: [ret.kind, AxisKind.unsupported] }, { eq: [ret.kind, AxisKind.buffer] }] }
+                      then:
+                        - set: [func.skipped, "return type ${func.return_type} is not supported yet"]
+                        - return: func
+            # the parameters, in order; a buffer's length parameter follows it
+            - decl: [raw_params, list<TestAxis>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.info.decls.len] }
+                body:
+                  - decl: [par, IrDecl, { at: [<.info.decls, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - if:
+                      condition: { "&&": [par.is_param, { eq: [par.parent_uid, rec.uid] }] }
+                      then:
+                        - decl: [axis, TestAxis, { call: [<.param_axis, par, rec.name] }]
+                        - if: { condition: { eq: [axis.kind, AxisKind.unsupported] }, then: [{ set: [func.skipped, "parameter ${par.name}: type ${axis.ctype} is not supported yet"] }] }
+                        - call: [raw_params.push, axis]
+            - if: { condition: { gt: [func.skipped.len, 0] }, then: [{ return: func }] }
+            - set: [func.params, { call: [<.link_lengths, raw_params] }]
+            # the stubs it calls, and their return values as axes
+            - call: [<.collect_calls, func]
+            - set: [func.combine, { call: [<.choose_combine, func] }]
+            - return: func
+
+      # The axis of one parameter, with its branch values and random values.
+      - def:
+          name: param_axis
+          args: [[par, IrDecl], [fn_name, string]]
+          return: TestAxis
+          body:
+            - decl: [axis, TestAxis, { call: [<.axis_for_type, par.type_uid, par.name] }]
+            - if:
+                condition: { "||": [{ eq: [axis.kind, AxisKind.signed_int] }, { eq: [axis.kind, AxisKind.unsigned_int] }] }
+                then:
+                  - set: [axis.branches, { call: [<.near_values, { call: [<.param_constants, par.uid] }, axis] }]
+                  - set: [axis.random_count, <.settings.random_values]
+                  - set: [axis.seed, { call: [<.seed_of, "${fn_name}.${par.name}"] }]
+            - return: axis
+
+      - def:
+          name: collect_scope
+          args: [[fn_uid, i32]]
+          return: void
+          body:
+            - decl: [found, list<i32>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.info.nodes.len] }
+                body:
+                  - decl: [one, IrNode, { at: [<.info.nodes, idx] }]
+                  - if: { condition: { eq: [one.function_uid, fn_uid] }, then: [{ call: [found.push, idx] }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - set: [<.scope, found]
+
+      # A buffer parameter followed by an integer parameter named like a length
+      # (len, length, size, count, num, n): that one is the buffer's length and no
+      # axis of its own.
+      - def:
+          name: link_lengths
+          args: [[raw, list<TestAxis>]]
+          return: list<TestAxis>
+          body:
+            - decl: [out, list<TestAxis>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, raw.len] }
+                body:
+                  - decl: [axis, TestAxis, { at: [raw, idx] }]
+                  - if:
+                      condition: { gt: [idx, 0] }
+                      then:
+                        - decl: [before, TestAxis, { at: [raw, { "-": [idx, 1] }] }]
+                        - decl: [lengthy, bool, { eq: [{ call: [regex.search, "^(len|length|size|count|num|n|.*_len|.*_size|.*_count)$", { call: [axis.name.lower] }] }, 0] }]
+                        - if:
+                            condition: { "&&": [{ eq: [before.kind, AxisKind.buffer] }, { "||": [{ eq: [axis.kind, AxisKind.signed_int] }, { eq: [axis.kind, AxisKind.unsigned_int] }] }, lengthy] }
+                            then:
+                              - set: [axis.kind, AxisKind.length]
+                              - set: [axis.length_of, before.name]
+                              - set: [axis.random_count, 0]
+                  - call: [out.push, axis]
+                  - set: [idx, { "+": [idx, 1] }]
+            - return: out
+
+      # The axis a value of this type gets: its kind, its C spelling and, for
+      # integers, its limits.  kind "" when the harness cannot pass it.
+      - def:
+          name: axis_for_type
+          args: [[type_uid, i32], [name, string]]
+          return: TestAxis
+          body:
+            - decl: [axis, TestAxis]
+            - set: [axis.name, name]
+            - set: [axis.kind, AxisKind.unsupported]
+            - if: { condition: { eq: [{ call: [info_has_type, <.info, type_uid] }, false] }, then: [{ return: axis }] }
+            - decl: [written, IrType, { at: [<.info.types, type_uid] }]
+            - set: [axis.ctype, written.name]
+            - decl: [canon_uid, i32, written.canonical_uid]
+            - if: { condition: { eq: [{ call: [info_has_type, <.info, canon_uid] }, false] }, then: [{ set: [canon_uid, type_uid] }] }
+            - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+            - if:
+                condition: canon.is_bool
+                then:
+                  - set: [axis.kind, AxisKind.boolean]
+                  - set: [axis.width, 1]
+                  - call: [axis.bounds.push, "0"]
+                  - call: [axis.bounds.push, "1"]
+                  - return: axis
+            - if:
+                condition: canon.is_enum
+                then:
+                  - set: [axis.kind, AxisKind.enumeration]
+                  - set: [axis.enum_table, { call: [<.ensure_enum, canon.decl_uid] }]
+                  - set: [axis.enumerators, { call: [<.enum_axis, canon.decl_uid] }]
+                  - return: axis
+            - if:
+                condition: canon.is_integer
+                then:
+                  - set: [axis.kind, AxisKind.unsigned_int]
+                  - if: { condition: canon.int_signed, then: [{ set: [axis.kind, AxisKind.signed_int] }] }
+                  - set: [axis.width, canon.int_width]
+                  - set: [axis.bounds, { call: [<.limits, canon.int_signed, canon.int_width] }]
+                  - return: axis
+            - if:
+                condition: { "&&": [canon.is_pointer, { call: [info_has_type, <.info, canon.element_uid] }] }
+                then:
+                  - decl: [elem, IrType, { at: [<.info.types, canon.element_uid] }]
+                  - decl: [elem_uid, i32, elem.canonical_uid]
+                  - if: { condition: { eq: [{ call: [info_has_type, <.info, elem_uid] }, false] }, then: [{ set: [elem_uid, canon.element_uid] }] }
+                  - decl: [inner, IrType, { at: [<.info.types, elem_uid] }]
+                  - if:
+                      condition: { "&&": [inner.is_integer, { eq: [inner.is_bool, false] }, { eq: [inner.is_enum, false] }] }
+                      then:
+                        - set: [axis.kind, AxisKind.buffer]
+                        - set: [axis.width, inner.int_width]
+                        - set: [axis.element_type, inner.name]
+                        - decl: [elem_limits, list<string>, { call: [<.limits, inner.int_signed, inner.int_width] }]
+                        - set: [axis.element_max, { at: [elem_limits, { "-": [elem_limits.len, 1] }] }]
+                        - return: axis
+            - return: axis
+
+      # The limits of an integer type as text: [min, 0, max] (unsigned: [0, max]).
+      - def:
+          name: limits
+          args: [[signed, bool], [width, i32]]
+          return: list<string>
+          body:
+            - decl: [out, list<string>]
+            - if:
+                condition: { gte: [width, 64] }
+                then:
+                  - if:
+                      condition: signed
+                      then:
+                        - call: [out.push, "-9223372036854775808"]
+                        - call: [out.push, "0"]
+                        - call: [out.push, "9223372036854775807"]
+                      else:
+                        - call: [out.push, "0"]
+                        - call: [out.push, "18446744073709551615"]
+                  - return: out
+            - decl: [span, i64, 1]
+            - decl: [bit, i32, 0]
+            - decl: [bits, i32, width]
+            - if: { condition: signed, then: [{ set: [bits, { "-": [width, 1] }] }] }
+            - while:
+                condition: { lt: [bit, bits] }
+                body:
+                  - set: [span, { "*": [span, 2] }]
+                  - set: [bit, { "+": [bit, 1] }]
+            - if:
+                condition: signed
+                then:
+                  - decl: [low, i64, { "-": [0, span] }]
+                  - call: [out.push, "${low}"]
+            - call: [out.push, "0"]
+            - decl: [high, i64, { "-": [span, 1] }]
+            - call: [out.push, "${high}"]
+            - return: out
+
+      # The harness table of an enum: "oc_enum_<uid>", added once per unit.
+      - def:
+          name: ensure_enum
+          args: [[enum_uid, i32]]
+          return: string
+          body:
+            - decl: [table, string, "oc_enum_${enum_uid}"]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.model.enums.len] }
+                body:
+                  - decl: [known, TestEnum, { at: [<.model.enums, idx] }]
+                  - if: { condition: { eq: [known.table, table] }, then: [{ return: table }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - decl: [entry, TestEnum]
+            - set: [entry.table, table]
+            - set: [idx, 0]
+            - while:
+                condition: { lt: [idx, <.info.decls.len] }
+                body:
+                  - decl: [con, IrDecl, { at: [<.info.decls, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^EnumConstant$", con.kind] }, 0] }, { eq: [con.parent_uid, enum_uid] }] }
+                      then:
+                        - call: [entry.names.push, con.name]
+                        - call: [entry.values.push, con.enum_value]
+            - call: [<.model.enums.push, entry]
+            - return: table
+
+      # The values of an enum axis: every enumerator by name, then the largest
+      # value plus one (a value outside the enumerators).
+      - def:
+          name: enum_axis
+          args: [[enum_uid, i32]]
+          return: list<string>
+          body:
+            - decl: [out, list<string>]
+            - decl: [largest, i64, -1]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.info.decls.len] }
+                body:
+                  - decl: [con, IrDecl, { at: [<.info.decls, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^EnumConstant$", con.kind] }, 0] }, { eq: [con.parent_uid, enum_uid] }] }
+                      then:
+                        - call: [out.push, con.name]
+                        - decl: [value, i64, { cast: [{ call: [con.enum_value.parse_f64] }, i64] }]
+                        - if: { condition: { gt: [value, largest] }, then: [{ set: [largest, value] }] }
+            - decl: [outside, i64, { "+": [largest, 1] }]
+            - call: [out.push, "${outside}"]
+            - return: out
+
+      # A fixed seed per function and parameter: the CRC-32 of "function.param".
+      # The same names give the same random values in every run, and a new function
+      # does not move the values of the others.
+      - def:
+          name: seed_of
+          args: [[text, string]]
+          return: i64
+          body:
+            - decl: [crc, i64, { cast: [{ call: [hash.crc32, text] }, i64] }]
+            - if: { condition: { lt: [crc, 0] }, then: [{ set: [crc, { "+": [crc, 4294967296] }] }] }
+            - return: crc
+
+      # --- the nodes of the function in `scope` ---
+
+      # The children of node `uid`, in source order.
+      - def:
+          name: children_of
+          args: [[uid, i32]]
+          return: list<i32>
+          body:
+            - decl: [out, list<i32>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.scope.len] }
+                body:
+                  - decl: [at_idx, i32, { at: [<.scope, idx] }]
+                  - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
+                  - if: { condition: { eq: [one.parent_uid, uid] }, then: [{ call: [out.push, at_idx] }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - return: out
+
+      # The node under parentheses and casts.
+      - def:
+          name: strip
+          args: [[uid, i32]]
+          return: i32
+          body:
+            - decl: [cur, i32, uid]
+            - while:
+                condition: { gte: [cur, 0] }
+                body:
+                  - decl: [one, IrNode, { at: [<.info.nodes, cur] }]
+                  - decl: [wrapper, bool, { eq: [{ call: [regex.search, "^(ParenExpr|ImplicitCastExpr|CStyleCastExpr|ConstantExpr)$", one.kind] }, 0] }]
+                  - if: { condition: { eq: [wrapper, false] }, then: [{ return: cur }] }
+                  - decl: [kids, list<i32>, { call: [<.children_of, cur] }]
+                  - if: { condition: { neq: [kids.len, 1] }, then: [{ return: cur }] }
+                  - set: [cur, { at: [kids, 0] }]
+            - return: cur
+
+      # The declaration a DeclRefExpr names (under parentheses and casts), else -1.
+      - def:
+          name: names_decl
+          args: [[uid, i32]]
+          return: i32
+          body:
+            - decl: [plain, i32, { call: [<.strip, uid] }]
+            - decl: [one, IrNode, { at: [<.info.nodes, plain] }]
+            - if: { condition: { eq: [{ call: [regex.search, "^DeclRefExpr$", one.kind] }, 0] }, then: [{ return: one.ref_uid }] }
+            - return: -1
+
+      # The integer constant of an expression: literals, negation, parentheses,
+      # casts and enumerators.
+      - def:
+          name: constant_of
+          args: [[uid, i32]]
+          return: TestConstant
+          body:
+            - decl: [out, TestConstant]
+            - decl: [plain, i32, { call: [<.strip, uid] }]
+            - decl: [one, IrNode, { at: [<.info.nodes, plain] }]
+            - if:
+                condition: { eq: [{ call: [regex.search, "^IntegerLiteral$", one.kind] }, 0] }
+                then:
+                  - set: [out.known, true]
+                  - set: [out.value, { cast: [{ call: [one.detail.parse_f64] }, i64] }]
+                  - return: out
+            - if:
+                condition: { "&&": [{ eq: [{ call: [regex.search, "^DeclRefExpr$", one.kind] }, 0] }, { call: [info_has_decl, <.info, one.ref_uid] }] }
+                then:
+                  - decl: [named, IrDecl, { at: [<.info.decls, one.ref_uid] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^EnumConstant$", named.kind] }, 0] }, { gt: [named.enum_value.len, 0] }] }
+                      then:
+                        - set: [out.known, true]
+                        - set: [out.value, { cast: [{ call: [named.enum_value.parse_f64] }, i64] }]
+                  - return: out
+            - if:
+                condition: { "&&": [{ eq: [{ call: [regex.search, "^UnaryOperator$", one.kind] }, 0] }, { eq: [{ call: [regex.search, "^[-+]$", one.detail] }, 0] }] }
+                then:
+                  - decl: [kids, list<i32>, { call: [<.children_of, plain] }]
+                  - if: { condition: { neq: [kids.len, 1] }, then: [{ return: out }] }
+                  - decl: [inner, TestConstant, { call: [<.constant_of, { at: [kids, 0] }] }]
+                  - if: { condition: { "&&": [inner.known, { eq: [{ call: [regex.search, "^-$", one.detail] }, 0] }] }, then: [{ set: [inner.value, { "-": [0, inner.value] }] }] }
+                  - return: inner
+            - return: out
+
+      # The constants the function compares declaration `target` with: both sides
+      # of <, <=, >, >=, ==, != and the case labels of a switch on it.
+      - def:
+          name: param_constants
+          args: [[target, i32]]
+          return: list<i64>
+          body:
+            - decl: [out, list<i64>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.scope.len] }
+                body:
+                  - decl: [at_idx, i32, { at: [<.scope, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
+                  - decl: [compares, bool, { "&&": [{ eq: [{ call: [regex.search, "^BinaryOperator$", one.kind] }, 0] }, { eq: [{ call: [regex.search, "^(<|<=|>|>=|==|!=)$", one.detail] }, 0] }] }]
+                  - if:
+                      condition: compares
+                      then:
+                        - decl: [kids, list<i32>, { call: [<.children_of, at_idx] }]
+                        - if:
+                            condition: { eq: [kids.len, 2] }
+                            then:
+                              - decl: [left, i32, { at: [kids, 0] }]
+                              - decl: [right, i32, { at: [kids, 1] }]
+                              - if:
+                                  condition: { eq: [{ call: [<.names_decl, left] }, target] }
+                                  then:
+                                    - decl: [rhs, TestConstant, { call: [<.constant_of, right] }]
+                                    - if: { condition: rhs.known, then: [{ call: [out.push, rhs.value] }] }
+                              - if:
+                                  condition: { eq: [{ call: [<.names_decl, right] }, target] }
+                                  then:
+                                    - decl: [lhs, TestConstant, { call: [<.constant_of, left] }]
+                                    - if: { condition: lhs.known, then: [{ call: [out.push, lhs.value] }] }
+                  - if:
+                      condition: { eq: [{ call: [regex.search, "^CaseStmt$", one.kind] }, 0] }
+                      then:
+                        - if: { condition: { eq: [{ call: [<.switch_subject, one.parent_uid] }, target] }, then: [{ call: [<.push_case, at_idx, out] }] }
+            - return: out
+
+      - def:
+          name: push_case
+          args: [[case_idx, i32], [out, list<i64>]]
+          return: void
+          body:
+            - decl: [kids, list<i32>, { call: [<.children_of, case_idx] }]
+            - if: { condition: { eq: [kids.len, 0] }, then: [{ return: null }] }
+            - decl: [label, TestConstant, { call: [<.constant_of, { at: [kids, 0] }] }]
+            - if: { condition: label.known, then: [{ call: [out.push, label.value] }] }
+
+      # The declaration a switch tests, seen from the body that holds a case label.
+      - def:
+          name: switch_subject
+          args: [[body_uid, i32]]
+          return: i32
+          body:
+            - if: { condition: { lt: [body_uid, 0] }, then: [{ return: -1 }] }
+            - decl: [body, IrNode, { at: [<.info.nodes, body_uid] }]
+            - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^CompoundStmt$", body.kind] }, 0] }, { lt: [body.parent_uid, 0] }] }, then: [{ return: -1 }] }
+            - decl: [switch_node, IrNode, { at: [<.info.nodes, body.parent_uid] }]
+            - if: { condition: { neq: [{ call: [regex.search, "^SwitchStmt$", switch_node.kind] }, 0] }, then: [{ return: -1 }] }
+            - decl: [kids, list<i32>, { call: [<.children_of, body.parent_uid] }]
+            - if: { condition: { eq: [kids.len, 0] }, then: [{ return: -1 }] }
+            - return: { call: [<.names_decl, { at: [kids, 0] }] }
+
+      # c-1, c, c+1 of each constant, inside the axis' limits, without the limits
+      # themselves and without repeats, in ascending order.
+      - def:
+          name: near_values
+          args: [[constants, list<i64>], [axis, TestAxis]]
+          return: list<i64>
+          body:
+            - decl: [found, list<i64>]
+            - decl: [low, i64, 0]
+            - decl: [high, i64, 0]
+            - decl: [bounded, bool, { lt: [axis.width, 64] }]
+            - if:
+                condition: bounded
+                then:
+                  - decl: [low_text, string, { at: [axis.bounds, 0] }]
+                  - decl: [high_text, string, { at: [axis.bounds, { "-": [axis.bounds.len, 1] }] }]
+                  - set: [low, { cast: [{ call: [low_text.parse_f64] }, i64] }]
+                  - set: [high, { cast: [{ call: [high_text.parse_f64] }, i64] }]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, constants.len] }
+                body:
+                  - decl: [base, i64, { at: [constants, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [delta, i64, -1]
+                  - while:
+                      condition: { lte: [delta, 1] }
+                      body:
+                        - decl: [value, i64, { "+": [base, delta] }]
+                        - set: [delta, { "+": [delta, 1] }]
+                        - decl: [inside, bool, true]
+                        - if: { condition: { "&&": [bounded, { "||": [{ lt: [value, low] }, { gt: [value, high] }] }] }, then: [{ set: [inside, false] }] }
+                        - if: { condition: { "&&": [{ eq: [axis.kind, AxisKind.unsigned_int] }, { lt: [value, 0] }] }, then: [{ set: [inside, false] }] }
+                        - if: { condition: { "&&": [inside, { call: [<.bound_value, axis, value] }] }, then: [{ set: [inside, false] }] }
+                        - if: { condition: { "&&": [inside, { eq: [{ call: [<.has_value, found, value] }, false] }] }, then: [{ call: [found.push, value] }] }
+            - return: { call: [<.sorted, found] }
+
+      - def:
+          name: bound_value
+          args: [[axis, TestAxis], [value, i64]]
+          return: bool
+          body:
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, axis.bounds.len] }
+                body:
+                  - if: { condition: { eq: [{ at: [axis.bounds, idx] }, "${value}"] }, then: [{ return: true }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - return: false
+
+      - def:
+          name: has_value
+          args: [[values, list<i64>], [value, i64]]
+          return: bool
+          body:
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, values.len] }
+                body:
+                  - if: { condition: { eq: [{ at: [values, idx] }, value] }, then: [{ return: true }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - return: false
+
+      - def:
+          name: sorted
+          args: [[values, list<i64>]]
+          return: list<i64>
+          body:
+            - decl: [rest, list<i64>, values]
+            - decl: [out, list<i64>]
+            - while:
+                condition: { gt: [rest.len, 0] }
+                body:
+                  - decl: [best, i32, 0]
+                  - decl: [idx, i32, 1]
+                  - while:
+                      condition: { lt: [idx, rest.len] }
+                      body:
+                        - if: { condition: { lt: [{ at: [rest, idx] }, { at: [rest, best] }] }, then: [{ set: [best, idx] }] }
+                        - set: [idx, { "+": [idx, 1] }]
+                  - call: [out.push, { at: [rest, best] }]
+                  - call: [rest.remove, best]
+            - return: out
+
+      # Constants the function compares its own local variables with: a value
+      # returned by a stub is usually stored in one and tested there.
+      - def:
+          name: local_constants
+          args: [[fn_uid, i32]]
+          return: list<i64>
+          body:
+            - decl: [out, list<i64>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.info.decls.len] }
+                body:
+                  - decl: [var, IrDecl, { at: [<.info.decls, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^Var$", var.kind] }, 0] }, { eq: [var.parent_uid, fn_uid] }] }
+                      then:
+                        - decl: [found, list<i64>, { call: [<.param_constants, var.uid] }]
+                        - decl: [fid, i32, 0]
+                        - while:
+                            condition: { lt: [fid, found.len] }
+                            body:
+                              - call: [out.push, { at: [found, fid] }]
+                              - set: [fid, { "+": [fid, 1] }]
+            - return: out
+
+      # The calls of the function to functions the unit does not define (outside
+      # system headers): each becomes a stub of the unit, its call count an output
+      # of this function, and its return value an axis.
+      - def:
+          name: collect_calls
+          args: [[func, ref<TestFunction>]]
+          return: void
+          body:
+            - decl: [nearby, list<i64>, { call: [<.local_constants, { call: [<.function_of_scope] }] }]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.scope.len] }
+                body:
+                  - decl: [at_idx, i32, { at: [<.scope, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - call: [<.consider_call, func, at_idx, nearby]
+
+      - def:
+          name: consider_call
+          args: [[func, ref<TestFunction>], [at_idx, i32], [nearby, list<i64>]]
+          return: void
+          body:
+            - decl: [one, IrNode, { at: [<.info.nodes, at_idx] }]
+            - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^CallExpr$", one.kind] }, 0] }, { eq: [{ call: [info_has_decl, <.info, one.ref_uid] }, false] }] }, then: [{ return: null }] }
+            - decl: [callee, IrDecl, { at: [<.info.decls, one.ref_uid] }]
+            - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^Function$", callee.kind] }, 0] }, callee.origin.in_system_header] }, then: [{ return: null }] }
+            - if: { condition: { call: [<.defined_here, callee.name] }, then: [{ return: null }] }
+            - decl: [stub_idx, i32, { call: [<.ensure_stub, callee] }]
+            - decl: [stub, TestStub, { at: [<.model.stubs, stub_idx] }]
+            - if: { condition: { call: [<.listed, func.calls, stub.name] }, then: [{ return: null }] }
+            - call: [func.calls.push, stub.name]
+            - if: { condition: { "||": [{ eq: [stub.return_kind, AxisKind.nothing] }, { eq: [stub.return_kind, AxisKind.unsupported] }] }, then: [{ return: null }] }
+            - decl: [axis, TestAxis, { call: [<.axis_for_type, { call: [<.type_named, stub.return_type] }, stub.name] }]
+            - if:
+                condition: { "||": [{ eq: [axis.kind, AxisKind.signed_int] }, { eq: [axis.kind, AxisKind.unsigned_int] }] }
+                then:
+                  - set: [axis.branches, { call: [<.near_values, nearby, axis] }]
+            - call: [func.stubs.push, axis]
+
+      - def:
+          name: function_of_scope
+          args: []
+          return: i32
+          body:
+            - if: { condition: { eq: [<.scope.len, 0] }, then: [{ return: -1 }] }
+            - decl: [first, IrNode, { at: [<.info.nodes, { at: [<.scope, 0] }] }]
+            - return: first.function_uid
+
+      - def:
+          name: listed
+          args: [[names, list<string>], [name, string]]
+          return: bool
+          body:
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, names.len] }
+                body:
+                  - if: { condition: { eq: [{ at: [names, idx] }, name] }, then: [{ return: true }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - return: false
+
+      - def:
+          name: defined_here
+          args: [[name, string]]
+          return: bool
+          body:
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.info.decls.len] }
+                body:
+                  - decl: [rec, IrDecl, { at: [<.info.decls, idx] }]
+                  - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^Function$", rec.kind] }, 0] }, rec.is_definition, { eq: [rec.name, name] }] }, then: [{ return: true }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - return: false
+
+      # The index of the stub of `callee` in the unit's stubs, added once.  (An
+      # index, not the record: a list element returned by value loses its strings,
+      # doc/ir.md section 12.)
+      - def:
+          name: ensure_stub
+          args: [[callee, IrDecl]]
+          return: i32
+          body:
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.model.stubs.len] }
+                body:
+                  - decl: [known, TestStub, { at: [<.model.stubs, idx] }]
+                  - if: { condition: { eq: [known.name, callee.name] }, then: [{ return: idx }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - decl: [stub, TestStub]
+            - set: [stub.name, callee.name]
+            - set: [stub.decl_uid, callee.uid]
+            - set: [stub.return_type, { call: [<.return_text, callee.type_key] }]
+            - if:
+                condition: callee.returns_void
+                then:
+                  - set: [stub.return_kind, AxisKind.nothing]
+                else:
+                  - decl: [ret, TestAxis, { call: [<.axis_for_type, { call: [<.type_named, stub.return_type] }, "return"] }]
+                  - set: [stub.return_kind, ret.kind]
+                  - set: [stub.return_width, ret.width]
+            - decl: [pieces, list<string>]
+            - set: [idx, 0]
+            - while:
+                condition: { lt: [idx, <.info.decls.len] }
+                body:
+                  - decl: [par, IrDecl, { at: [<.info.decls, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - if:
+                      condition: { "&&": [par.is_param, { eq: [par.parent_uid, callee.uid] }] }
+                      then:
+                        - decl: [arg_name, string, par.name]
+                        - if: { condition: { eq: [arg_name.len, 0] }, then: [{ set: [arg_name, "oc_arg${pieces.len}"] }] }
+                        - decl: [arg_type, string, ""]
+                        - if:
+                            condition: { call: [info_has_type, <.info, par.type_uid] }
+                            then:
+                              - decl: [written, IrType, { at: [<.info.types, par.type_uid] }]
+                              - set: [arg_type, written.name]
+                        - decl: [gap, string, " "]
+                        - if: { condition: { gt: [{ call: [arg_type.ends_with, "*"] }, 0] }, then: [{ set: [gap, ""] }] }
+                        - call: [pieces.push, "${arg_type}${gap}${arg_name}"]
+                        - call: [stub.arg_names.push, arg_name]
+            - set: [stub.signature, "void"]
+            - if: { condition: { gt: [pieces.len, 0] }, then: [{ set: [stub.signature, { call: [pieces.join, ", "] }] }] }
+            - call: [<.model.stubs.push, stub]
+            - return: { "-": [<.model.stubs.len, 1] }
+
+      # full when every axis is small (no random values) and the product of their
+      # lengths fits max_cases; each for one axis; pairwise otherwise.
+      - def:
+          name: choose_combine
+          args: [[func, TestFunction]]
+          return: string
+          body:
+            - decl: [axes, i32, 0]
+            - decl: [cells, i64, 1]
+            - decl: [small, bool, true]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, func.params.len] }
+                body:
+                  - decl: [axis, TestAxis, { at: [func.params, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - if:
+                      condition: { neq: [axis.kind, AxisKind.length] }
+                      then:
+                        - set: [axes, { "+": [axes, 1] }]
+                        - if: { condition: { gt: [axis.random_count, 0] }, then: [{ set: [small, false] }] }
+                        - set: [cells, { "*": [cells, { call: [<.axis_size, axis] }] }]
+            - set: [idx, 0]
+            - while:
+                condition: { lt: [idx, func.stubs.len] }
+                body:
+                  - decl: [stub_axis, TestAxis, { at: [func.stubs, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - set: [axes, { "+": [axes, 1] }]
+                  - set: [cells, { "*": [cells, { call: [<.axis_size, stub_axis] }] }]
+            - if: { condition: { lte: [axes, 1] }, then: [{ return: "each" }] }
+            - if: { condition: { "&&": [small, { lte: [cells, <.settings.max_cases] }] }, then: [{ return: "full" }] }
+            - return: "pairwise"
+
+      - def:
+          name: axis_size
+          args: [[axis, TestAxis]]
+          return: i64
+          body:
+            - if: { condition: { eq: [axis.kind, AxisKind.enumeration] }, then: [{ return: axis.enumerators.len }] }
+            - if: { condition: { eq: [axis.kind, AxisKind.buffer] }, then: [{ return: 5 }] }
+            - return: { "+": [{ "+": [axis.bounds.len, axis.branches.len] }, axis.random_count] }

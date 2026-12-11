@@ -8,6 +8,8 @@
 #   out/lib/liboculus_clang.so   the in-process shim (doc/inprocess_frontend.md),
 #                                LLVM and Clang linked statically, only oc_* exported
 #   out/lib/oculus-clang         the JSON worker (`oculus --frontend json`)
+#   out/lib/testgen/oc_testrt.*  the test runtime `oculus testgen` copies next to
+#                                each harness (doc/testgen.md)
 #
 # OCULUS_SHIM_LINK=shared links the shim against the shared libclang-cpp/libLLVM
 # instead; only safe when that is the LLVM version libaiml.so uses.
@@ -17,7 +19,8 @@ bindir="$("$LLVM_CONFIG" --bindir)"
 libdir="$("$LLVM_CONFIG" --libdir)"
 resource_dir="$("$bindir/clang" -print-resource-dir)"
 CXX="${CXX:-$bindir/clang++}"
-mkdir -p out/gen out/lib
+mkdir -p out/gen out/lib out/lib/testgen
+cp src/testgen/runtime/oc_testrt.c src/testgen/runtime/oc_testrt.h out/lib/testgen/
 "${AIML:-aiml}" tools/gen_shim_header.aiml -- out/gen/oculus_shim.h src/frontend/clang_shim.aiml src/frontend/inproc_frontend.aiml
 
 cxxflags=(-std=c++17 -O2 -fno-rtti -fPIC -DOCULUS_RESOURCE_DIR="\"$resource_dir\"" -Iworker -Iout/gen)

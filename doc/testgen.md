@@ -1,0 +1,267 @@
+# Test generation (`oculus testgen`), prototype
+
+Status: prototype on a feature branch. C only. Not part of the analyzer's rule
+pipeline and not yet a product commitment.
+
+## 1. Purpose
+
+`oculus testgen` derives unit tests for the functions of a C translation unit
+from the same IR the rules use (`doc/ir.md`). It is a second backend on that IR:
+the frontend (in-process shim or `--frontend json`) fills `RuleInformation`, and
+instead of rules a test model builder reads it.
+
+The tests are data, not code: one YAML suite per unit describes a **parameter
+matrix** per function (axes of values, never single cases) and the expected
+results as **tensors** over that matrix. A small generated C harness and a fixed
+runtime turn suite plus unit into one test binary. No test framework
+(GoogleTest, doctest, Unity, ...) is used.
+
+## 2. Command line
+
+```
+oculus testgen -p BUILD_DIR [-o OUT_DIR] [PATHS ...]
+```
+
+- `-p BUILD_DIR`: directory with `compile_commands.json`.
+- `-o OUT_DIR`: output directory, default `testgen` (config `testgen.output`).
+- `PATHS`: restrict to these sources (default: every unit of the database).
+- `--frontend json` is honoured like for a scan.
+
+Per unit `<stem>.c` it writes:
+
+| File | Content |
+|---|---|
+| `<stem>.yaml` | the suite: parameter matrices, later the expectation tensors |
+| `<stem>_harness.c` | adapters per function, stubs, enum tables; includes the unit |
+| `oc_testrt.c`, `oc_testrt.h` | fixed runtime (copied from `out/lib/testgen/`) |
+
+When `<stem>.yaml` exists already, the `expect:` block of every function whose
+axes are unchanged is kept; functions whose axes changed lose it and are named
+on stderr.
+
+Build and run (any C99 compiler on a POSIX host; coverage with clang):
+
+```
+clang -std=c99 -fprofile-instr-generate -fcoverage-mapping \
+      -I<include dirs of the unit> -o sensor_test sensor_harness.c oc_testrt.c
+./sensor_test --suite sensor.yaml --record          # fill the tensors (recorded oracle)
+./sensor_test --suite sensor.yaml --result res.json # check: exit 0 pass, 1 failures, 2 error
+llvm-profdata merge -o sensor.profdata *.profraw
+llvm-cov report ./sensor_test -instr-profile=sensor.profdata sensor.c
+```
+
+Runtime options: `--suite FILE` (required), `--record`, `--result FILE`
+(JSON: per function cells, passed, failed, crashed, unchecked), `--no-fork`
+(run cells in-process, for debuggers), `--quiet`.
+
+## 3. Pipeline
+
+```
+compile_commands.json -> Frontend -> RuleInformation (IR)
+    -> TestModelBuilder  (src/testgen/model_builder.aiml)   TestUnit / TestFunction / TestAxis / TestStub
+    -> suite_writer + suite_merge                           <stem>.yaml
+    -> harness_writer                                       <stem>_harness.c
+test binary = unit + harness + oc_testrt.c
+    -> expands each matrix, runs each cell in a forked child, compares with the tensors
+```
+
+Code layout: `src/testgen/` (settings, model, builder, writers, command),
+`src/testgen/runtime/` (the C runtime, shipped to `out/lib/testgen/` by
+`worker/build.sh`), tests in `tests/testgen/`.
+
+## 4. What the generator derives
+
+Only functions **defined in the main file** of the unit are considered. A
+function is skipped (with a reason on stderr) if a parameter or the return type
+is not supported (section 9).
+
+### 4.1 Axes per parameter
+
+| Parameter type | Axis |
+|---|---|
+| signed / unsigned integer of width w | `bounds: [min, 0, max]` (unsigned: `[0, max]`), `branches`, `random` |
+| `_Bool` | `bounds: [0, 1]` |
+| enum | `enum: [all enumerators, max + 1]` (one invalid value) |
+| pointer to (const) integer | `buffers: [null, [], [0], [1, 2, 3], [max, max, max]]` |
+| integer named `len`, `length`, `size`, `count`, `num`, `n` or `*_len`, `*_size`, `*_count`, next to a buffer | `length_of: <buffer>`, no own axis |
+
+- `branches`: for every comparison or `switch` case of the parameter against a
+  constant c in the function body, the values c-1, c, c+1 (inside the type's
+  range). This hits every edge of a simple decision.
+- `random: { count, seed }`: `count` values (config `testgen.random_values`,
+  default 20) drawn by the runtime with splitmix64. The seed is the CRC-32 of
+  `function.param`, so the values never change between runs and do not shift
+  when other functions change.
+- The axis is ordered bounds, then branches, then random; duplicates are removed.
+
+So an `int32` parameter gets about 3 + branches + 20 values, never its 2^32 values.
+
+### 4.2 Stubs
+
+Callees that are declared but not defined in the unit and not in a system
+header (here `hal_read`, `hal_led`) get a stub in the harness. A stub with a
+return value is an **axis** of the matrix (`stubs:`), its values derived like a
+parameter's (bounds, plus branches from constants its result is compared with).
+Every stub counts its calls; the `calls:` list names the stubs whose call
+counts are checked.
+
+### 4.3 Combination
+
+The matrix is the product of its axes; `combine` says which cells run:
+
+- `each`: one axis varies at a time, the others take rotating values (always
+  for one axis).
+- `full`: the whole product, chosen when there is no random axis and the
+  product is at most `max_cases`.
+- `pairwise`: every pair of values of two axes at least once (greedy), the
+  default for several axes.
+
+`max_cases` (default 64, config `testgen.max_cases`) caps a function; random
+cells are dropped first. The expansion is deterministic, so a cell index
+always means the same values.
+
+## 5. Suite format
+
+The suite is plain YAML, written by the generator and editable by hand
+(the runtime reads a subset: block mappings, inline lists and inline maps).
+
+```yaml
+suite: sensor.c
+generated_by: oculus testgen
+max_cases: 64
+functions:
+  clamp_temp:
+    line: 9
+    params:
+      raw: { bounds: [-2147483648, 0, 2147483647], branches: [-41, -40, -39, 124, 125, 126], random: { count: 20, seed: 3748174558 } }
+    combine: each
+    expect:
+      oracle: recorded
+      returns: [-40, 0, 125, -40, -40, -39, 124, 125, 125, 125, ...]
+  read_sensor:
+    line: 45
+    params:
+      channel: { bounds: [-2147483648, 0, 2147483647], branches: [-1, 1, 2, 3, 4], random: { count: 20, seed: 415259705 } }
+    stubs:
+      hal_read: { bounds: [-2147483648, 0, 2147483647], branches: [-1, 1] }
+    calls: [hal_read, hal_led]
+    combine: pairwise
+    expect:
+      oracle: recorded
+      returns:
+        - { at: [0, 0], value: -1000 }
+        - { at: [0, 1], value: -1000 }
+      calls:
+        hal_read:
+          - { at: [0, 0], value: 0 }
+  checksum:
+    line: 59
+    params:
+      buf: { buffers: [null, [], [0], [1, 2, 3], [255, 255, 255]] }
+      len: { length_of: buf }
+    combine: each
+    expect:
+      oracle: recorded
+      returns: [0, 0, 0, 6, 253]
+```
+
+### 5.1 Expectation tensors
+
+An expectation is a tensor with one dimension per axis (params, then stubs);
+index i of a dimension is the i-th value of that axis.
+
+- **Dense** form when the cells form a full grid and the rank is at most 2:
+  rank 1 an inline list, rank 2 one row `- [..]` per value of the first axis.
+- **Sparse** form otherwise (pairwise, each with several axes, rank > 2):
+  a list of `{ at: [i, j, ...], value: v }`.
+
+This choice is fixed (dense for a full grid with at most 2 axes, sparse
+otherwise) and not configurable.
+
+Tensors in `expect`:
+
+- `returns`: the return value per cell (enums as enumerator names).
+- `calls.<stub>`: the call count of the stub per cell.
+- `returns_in: [lo, hi]`: a property for every cell, independent of the oracle.
+- `oracle: recorded | specified`: `--record` rewrites `recorded` blocks only; a
+  function marked `specified` is never overwritten, its tensors are the
+  specification written by a person.
+
+A cell is passed, failed (any tensor or property differs), crashed (signal or
+the 5 s alarm in the forked child), or unchecked (no tensor entry).
+
+## 6. Oracles
+
+1. **No crash**: every cell must return; true for any suite, no expectation needed.
+2. **Properties** (`returns_in`): hand-written ranges per function.
+3. **Recorded** (`--record`): today's behaviour frozen as a regression baseline;
+   catches every later change in the matrix, but freezes existing bugs too.
+4. **Specified**: tensors written or reviewed by a person; the only stage that
+   finds a bug in today's code.
+
+Example from the sample: `scale_percent(value, full)` computes `value * 100u`
+and overflows for `value > 42949672`. A recorded oracle freezes the wrong
+results and `returns_in: [0, 100]` alone would not catch values that wrap into
+range; only a specified tensor does.
+
+## 7. Configuration
+
+`oculus.json` section `testgen` (`src/testgen/testgen_settings.aiml`):
+
+```json
+{
+  "testgen": {
+    "output": "testgen",
+    "random_values": 20,
+    "max_cases": 64
+  }
+}
+```
+
+Everything else lives in the suite, which is the place to edit axes, combine
+mode, `calls`, properties and the oracle per function.
+
+## 8. Configuration complexity
+
+The full analysis is in the architecture proposal (separate document). In short,
+the dimensions a real project has to configure, ordered by cost:
+
+| Dimension | Cost | Prototype |
+|---|---|---|
+| Target and host (cross compiler, run on host vs. target or simulator) | high | host only, POSIX fork |
+| Stubs and dependencies (what to stub, link seams, static functions) | high | automatic for undefined callees |
+| Hardware access (registers, volatile, ISRs) | high | not supported |
+| Oracle (recorded vs. specified, review process) | high | recorded and specified |
+| Value choice (random count, seeds, branch values) | medium | config + suite |
+| Combination and case budget | medium | `combine`, `max_cases` |
+| Types (structs, floats, strings, out params) | medium | ints, bool, enum, int buffers |
+| Build integration (compile flags per unit, includes) | medium | from `compile_commands.json` |
+| Coverage tool and thresholds | low | clang source-based coverage |
+| Result formats (JSON, JUnit) | low | JSON |
+| Suite maintenance (merge on regeneration) | low | `expect` kept when axes are unchanged |
+
+## 9. Prototype results and limits
+
+Sample `tests/testgen/sample/sensor.c` (6 functions, 2 stubs), checked by
+`tests/testgen/run_testgen.sh` (part of `tests/run_tests.sh`):
+
+- 6 functions with a matrix, 0 skipped; 202 cells, 0 crashed.
+- llvm-cov on `sensor.c`: 100 % of lines (56), regions (51), functions (6),
+  branches (32).
+- Suite and harness are byte-identical across runs; a second `--record`
+  changes nothing; regenerating keeps the recorded tensors.
+- A mutant (`TEMP_MAX` 125 → 126) fails the check (exit 1).
+- The harness compiles with `-Wall -Wextra -Werror` under clang and gcc.
+
+Not supported yet:
+
+- C++; parameters of struct, float, `char *` string, function pointer type;
+  out parameters; global state as an axis.
+- One stub value per cell (no sequences of return values).
+- Branch values only from direct comparisons and `case` labels of a parameter
+  (or of a local holding a stub result), no data flow.
+- POSIX host only (fork, alarm); no target or simulator runner.
+- Dense tensors only for a full grid of rank at most 2.
+- Not built: JUnit output, `oculus testgen coverage`, a build fragment
+  (CMake/Make) for the test binaries, suites embedded for targets without a
+  file system.

@@ -1,0 +1,32 @@
+# The test model of one translation unit: its functions, the stubs of the
+# functions it calls without defining them, and the enums the harness needs
+# name tables for.
+
+- import: "src/testgen/test_model.aiml"
+
+- model:
+    name: TestEnum
+    fields:
+      - [table, string, ""]
+      - [names, list<string>]
+      - [values, list<string>]
+
+- model:
+    name: TestUnit
+    fields:
+      - [source, string, ""]
+      - [source_name, string, ""]
+      - [stem, string, ""]
+      - [has_main, bool, false]
+      - [max_cases, i32, 64]
+      - [functions, list<TestFunction>]
+      - [stubs, list<TestStub>]
+      - [enums, list<TestEnum>]
+      - [problem, string, ""]
+
+# A constant the IR proves for an expression (src/testgen/model_builder.aiml).
+- model:
+    name: TestConstant
+    fields:
+      - [known, bool, false]
+      - [value, i64, 0]

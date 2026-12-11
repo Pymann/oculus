@@ -1,0 +1,125 @@
+# Carries the recorded or specified expectations of an existing suite over into a
+# newly generated one (doc/testgen.md, "Regenerating").  A function block of the
+# suite starts with a line `  name:`; its `expect:` block is the last part of it
+# (the test runtime writes it there).  The block is kept when the lines before it,
+# the axes, are the same as in the new suite: the cell indices of its tensors
+# still mean the same values.  Otherwise it is dropped and the function named in
+# `dropped`.
+
+- model:
+    name: SuiteBlock
+    fields:
+      - [name, string, ""]
+      - [axes, list<string>]
+      - [expect, list<string>]
+
+- def:
+    name: suite_blocks
+    args: [[text, string]]
+    return: list<SuiteBlock>
+    body:
+      - decl: [blocks, list<SuiteBlock>]
+      - decl: [lines, list<string>, { call: [text.split, "\n"] }]
+      - decl: [current, SuiteBlock]
+      - decl: [open, bool, false]
+      - decl: [in_expect, bool, false]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, lines.len] }
+          body:
+            - decl: [line, string, { at: [lines, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - decl: [head, list<string>, { call: [regex.find, "^  ([A-Za-z_][A-Za-z0-9_]*):\\s*$", line] }]
+            - if:
+                condition: { gt: [head.len, 1] }
+                then:
+                  - if: { condition: open, then: [{ call: [blocks.push, current] }] }
+                  - decl: [fresh, SuiteBlock]
+                  - set: [fresh.name, { at: [head, 1] }]
+                  - set: [current, fresh]
+                  - set: [open, true]
+                  - set: [in_expect, false]
+                else:
+                  - if:
+                      condition: open
+                      then:
+                        - if: { condition: { eq: [{ call: [regex.search, "^    expect:", line] }, 0] }, then: [{ set: [in_expect, true] }] }
+                        - if: { condition: in_expect, then: [{ call: [current.expect.push, line] }], else: [{ call: [current.axes.push, line] }] }
+      - if: { condition: open, then: [{ call: [blocks.push, current] }] }
+      - return: blocks
+
+- def:
+    name: merge_expect
+    args: [[old_text, string], [new_text, string], [dropped, list<string>]]
+    return: string
+    body:
+      - decl: [old_blocks, list<SuiteBlock>, { call: [suite_blocks, old_text] }]
+      - decl: [lines, list<string>, { call: [new_text.split, "\n"] }]
+      - decl: [new_blocks, list<SuiteBlock>, { call: [suite_blocks, new_text] }]
+      # the head of the new suite: everything before the first function block
+      - decl: [out, list<string>]
+      - decl: [idx, i32, 0]
+      - decl: [heading, bool, true]
+      - while:
+          condition: { "&&": [heading, { lt: [idx, lines.len] }] }
+          body:
+            - decl: [line, string, { at: [lines, idx] }]
+            - if:
+                condition: { eq: [{ call: [regex.search, "^  [A-Za-z_][A-Za-z0-9_]*:\\s*$", line] }, 0] }
+                then:
+                  - set: [heading, false]
+                else:
+                  - call: [out.push, line]
+                  - set: [idx, { "+": [idx, 1] }]
+      - decl: [bid, i32, 0]
+      - while:
+          condition: { lt: [bid, new_blocks.len] }
+          body:
+            - decl: [block, SuiteBlock, { at: [new_blocks, bid] }]
+            - set: [bid, { "+": [bid, 1] }]
+            - call: [out.push, "  ${block.name}:"]
+            - decl: [axes, list<string>, block.axes]
+            # the new text ends with a newline: its last block ends with ""
+            - decl: [trailing, bool, false]
+            - if:
+                condition: { "&&": [{ gt: [axes.len, 0] }, { eq: [{ at: [axes, { "-": [axes.len, 1] }] }, ""] }] }
+                then:
+                  - call: [axes.remove, { "-": [axes.len, 1] }]
+                  - set: [trailing, true]
+            - decl: [lid, i32, 0]
+            - while:
+                condition: { lt: [lid, axes.len] }
+                body:
+                  - call: [out.push, { at: [axes, lid] }]
+                  - set: [lid, { "+": [lid, 1] }]
+            - decl: [oid, i32, 0]
+            - while:
+                condition: { lt: [oid, old_blocks.len] }
+                body:
+                  - decl: [old, SuiteBlock, { at: [old_blocks, oid] }]
+                  - set: [oid, { "+": [oid, 1] }]
+                  - if:
+                      condition: { "&&": [{ eq: [old.name, block.name] }, { gt: [old.expect.len, 0] }] }
+                      then:
+                        - decl: [old_axes, list<string>, old.axes]
+                        - decl: [old_expect, list<string>, old.expect]
+                        - if:
+                            condition: { "&&": [{ gt: [old_expect.len, 0] }, { eq: [{ at: [old_expect, { "-": [old_expect.len, 1] }] }, ""] }] }
+                            then:
+                              - call: [old_expect.remove, { "-": [old_expect.len, 1] }]
+                        - decl: [old_joined, string, { call: [old_axes.join, "\n"] }]
+                        - decl: [new_joined, string, { call: [axes.join, "\n"] }]
+                        - decl: [same, bool, { eq: [old_joined, new_joined] }]
+                        - if:
+                            condition: same
+                            then:
+                              - decl: [eid, i32, 0]
+                              - while:
+                                  condition: { lt: [eid, old_expect.len] }
+                                  body:
+                                    - call: [out.push, { at: [old_expect, eid] }]
+                                    - set: [eid, { "+": [eid, 1] }]
+                            else:
+                              - call: [dropped.push, block.name]
+            - if: { condition: trailing, then: [{ call: [out.push, ""] }] }
+      - return: { call: [out.join, "\n"] }

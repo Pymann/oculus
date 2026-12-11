@@ -338,6 +338,10 @@ expect format-catalog-tokens 0 - "$OCULUS" format -i $FMT/catalog/*
 expect format-catalog-idempotent 0 - "$OCULUS" format --check $FMT/catalog/*
 rm -rf "$FMT"
 
+# `oculus testgen` (doc/testgen.md): suite and harness of tests/testgen/sample,
+# built, recorded and checked; a mutant of the sample must fail.
+expect testgen 0 - sh -c "bash tests/testgen/run_testgen.sh \"$OCULUS\" >/dev/null"
+
 # Without its JSON worker oculus must fail the unit, not report it clean.
 lonely="$(mktemp -d)"
 mkdir -p "$lonely/bin" "$lonely/lib"

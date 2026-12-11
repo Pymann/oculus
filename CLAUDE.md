@@ -51,7 +51,8 @@ to be defined; do not treat anything below as a spec.
   so far); `src/ir` the own IR; `src/metrics` metric providers; `src/rules` the
   `Rule` interface, registry and rules; `src/report` findings and output formats;
   `src/fix` automatic fixes (`--fix`, doc/autofix.md); `src/format` the formatter
-  (`oculus format`, our own lexer and layout, doc/autofix.md section 5).
+  (`oculus format`, our own lexer and layout, doc/autofix.md section 5); `src/testgen`
+  unit test generation (`oculus testgen`, prototype on a branch, doc/testgen.md).
 - Imports are written relative to the repository root.
 
 ## Build and CI
