@@ -51,8 +51,35 @@ llvm-cov report ./sensor_test -instr-profile=sensor.profdata sensor.c
 ```
 
 Runtime options: `--suite FILE` (required), `--record`, `--result FILE`
-(JSON: per function cells, passed, failed, crashed, unchecked), `--no-fork`
-(run cells in-process, for debuggers), `--quiet`.
+(JSON: per function its axes with their values, the totals, and per cell its
+index, state, returned and expected value, stub call counts and problem),
+`--no-fork` (run cells in-process, for debuggers), `--quiet`.
+
+### 2.1 Report
+
+```
+llvm-cov export -format=lcov ./sensor_test -instr-profile=sensor.profdata sensor.c > sensor.info
+oculus testgen report [--coverage sensor.info] [-o report.html] res.json [more results ...]
+```
+
+One self-contained HTML page in the style of the analysis report
+(`src/testgen/test_report.aiml`, reusing the style, script and table helpers of
+`src/report/html_report.aiml`):
+
+- totals (functions, cells, passed, failed, crashed, unchecked, line and branch
+  coverage);
+- a sortable table of the functions: matrix shape, combine, oracle, cell counts,
+  line and branch coverage of the function;
+- every failed or crashed cell with its argument and stub values;
+- per function its axes with all values, for two axes the result tensor as a
+  grid (rows the first axis, columns the second, each run cell with its return
+  value, coloured by state), and every cell;
+- the coverage per file and the source with hits and branches per line.
+
+The coverage is an LCOV trace file, so gcov based tools work as well. Per
+function coverage counts the lines from the function's first line to the line
+before the next function of the file. Exit code: 0 all cells passed or were
+recorded, 1 failed or crashed cells, 2 error.
 
 ## 3. Pipeline
 
@@ -237,7 +264,7 @@ the dimensions a real project has to configure, ordered by cost:
 | Types (structs, floats, strings, out params) | medium | ints, bool, enum, int buffers |
 | Build integration (compile flags per unit, includes) | medium | from `compile_commands.json` |
 | Coverage tool and thresholds | low | clang source-based coverage |
-| Result formats (JSON, JUnit) | low | JSON |
+| Result formats (JSON, HTML, JUnit) | low | JSON, HTML report |
 | Suite maintenance (merge on regeneration) | low | `expect` kept when axes are unchanged |
 
 ## 9. Prototype results and limits
@@ -262,6 +289,6 @@ Not supported yet:
   (or of a local holding a stub result), no data flow.
 - POSIX host only (fork, alarm); no target or simulator runner.
 - Dense tensors only for a full grid of rank at most 2.
-- Not built: JUnit output, `oculus testgen coverage`, a build fragment
+- Not built: JUnit output, a build fragment
   (CMake/Make) for the test binaries, suites embedded for targets without a
   file system.

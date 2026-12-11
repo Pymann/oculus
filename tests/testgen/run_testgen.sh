@@ -7,7 +7,10 @@
 #   3. --record fills the expectation tensors, a second --record changes nothing,
 #      and the normal run passes every cell;
 #   4. running testgen again keeps the recorded expectations;
-#   5. a changed limit in a copy of the sample makes the run fail (exit 1).
+#   5. a changed limit in a copy of the sample makes the run fail (exit 1);
+#   6. `oculus testgen report` makes the HTML report of both runs (exit 0 and 1),
+#      with the coverage as LCOV when there is one.  TESTGEN_REPORT=FILE.html keeps
+#      the report (and FILE_mutant.html).
 # Usage: tests/testgen/run_testgen.sh OCULUS   (exit 0 when all checks pass)
 set -u
 OCULUS="$(realpath "$1")"
@@ -61,12 +64,22 @@ mkdir -p "$WORK/mutant_out"
 cp "$WORK/one/sensor_harness.c" "$WORK/one/oc_testrt.c" "$WORK/one/oc_testrt.h" "$WORK/mutant_out/"
 cp recorded.yaml "$WORK/mutant_out/sensor.yaml"
 build "$WORK/mutant_out" "$WORK/mutant" || fail "build mutant"
-(cd "$WORK/mutant_out" && ./sensor_test --suite sensor.yaml --quiet >/dev/null)
+(cd "$WORK/mutant_out" && ./sensor_test --suite sensor.yaml --result result.json --quiet >/dev/null)
 [ $? -eq 1 ] || fail "the mutant TEMP_MAX 126 was not caught"
+"$OCULUS" testgen report -o "$WORK/mutant.html" "$WORK/mutant_out/result.json"
+[ $? -eq 1 ] || fail "report: the failed cells of the mutant must give exit 1"
+grep -q 'outside\|expected 125' "$WORK/mutant.html" || fail "report: the mutant's failures are not listed"
 
+# The HTML report of the check run, with the coverage when there is one.
+lcov=()
 if [ ${#cover[@]} -gt 0 ]; then
     llvm-profdata merge -o "$WORK/all.profdata" "$WORK"/prof/run-*.profraw
     llvm-cov report "$WORK/one/sensor_test" -instr-profile="$WORK/all.profdata" "$SAMPLE/sensor.c" | tail -1
+    llvm-cov export -format=lcov "$WORK/one/sensor_test" -instr-profile="$WORK/all.profdata" "$SAMPLE/sensor.c" > "$WORK/cover.info"
+    lcov=(--coverage "$WORK/cover.info")
 fi
+"$OCULUS" testgen report "${lcov[@]}" -o "$WORK/report.html" "$WORK/one/result.json" || fail "report: exit $?"
+grep -q '<b>202</b>cells' "$WORK/report.html" || fail "report: not 202 cells"
+[ -n "${TESTGEN_REPORT:-}" ] && cp "$WORK/report.html" "$TESTGEN_REPORT" && cp "$WORK/mutant.html" "${TESTGEN_REPORT%.html}_mutant.html"
 [ "$fails" -eq 0 ] && echo "testgen: all checks passed"
 exit $((fails > 0))

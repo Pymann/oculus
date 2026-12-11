@@ -1,0 +1,497 @@
+# `oculus testgen report [--coverage LCOV] [-o FILE] RESULT.json ...`
+# (doc/testgen.md section 2): one self-contained HTML page, in the style of the
+# analysis report (src/report/html_report.aiml), from the result files of test
+# binaries (`--result`) and optionally their coverage as an LCOV trace file
+# (`llvm-cov export -format=lcov`).  It shows the totals, a table of the
+# functions, every failed cell, per function its axes, its result tensor and its
+# cells, and the coverage per file with the source lines coloured by hits.
+# Exit code: 0 every cell passed (or was recorded), 1 failed or crashed cells,
+# 2 the report could not be made.
+
+- import: "src/config/options.aiml"
+- import: "src/report/html_report.aiml"
+- import: "src/testgen/test_result.aiml"
+- import: "src/testgen/coverage_lcov.aiml"
+- import: "src/testgen/report_tensor.aiml"
+
+# "87.5 %" of hit/total, "-" when there is nothing to count.
+- def:
+    name: report_percent
+    args: [[hit, i32], [total, i32]]
+    return: string
+    body:
+      - if: { condition: { lte: [total, 0] }, then: [{ return: "-" }] }
+      - decl: [tenths, i64, { "/": [{ "*": [{ cast: [hit, i64] }, 1000] }, total] }]
+      - return: "${{ \"/\": [tenths, 10] }}.${{ \"%\": [tenths, 10] }} %"
+
+# "56 / 56 (100.0 %)".
+- def:
+    name: report_ratio
+    args: [[hit, i32], [total, i32]]
+    return: string
+    body:
+      - if: { condition: { lte: [total, 0] }, then: [{ return: "-" }] }
+      - return: "${hit} / ${total} (${{ call: [report_percent, hit, total] }})"
+
+# The axes of a function as "value 22 × full 23".
+- def:
+    name: report_shape
+    args: [[func, ref<ResultFunction>]]
+    return: string
+    body:
+      - decl: [parts, list<string>]
+      - decl: [aix, i32, 0]
+      - while:
+          condition: { lt: [aix, func.axes.len] }
+          body:
+            - decl: [one, ref<ResultAxis>, { at: [func.axes, aix] }]
+            - call: [parts.push, "${one.name} ${one.values.len}"]
+            - set: [aix, { "+": [aix, 1] }]
+      - return: { call: [parts.join, " × "] }
+
+# `file` without the directory `root` ("" or "/": unchanged).
+- def:
+    name: report_relative
+    args: [[file, string], [root, string]]
+    return: string
+    body:
+      - if: { condition: { "||": [{ lte: [root.len, 1] }, { eq: [{ call: [file.starts_with, root] }, false] }] }, then: [{ return: file }] }
+      - return: { call: [file.substr, root.len, { "-": [file.len, root.len] }] }
+
+# The coverage of one function: lines from its first line up to the line before
+# the next function of the file. [lines, covered lines, branches, covered
+# branches, calls]; empty when the file has no such function.
+- def:
+    name: report_function_cover
+    args: [[file, ref<LcovFile>], [name, string]]
+    return: list<i64>
+    body:
+      - decl: [none, list<i64>]
+      - decl: [first, i32, -1]
+      - decl: [calls, i64, 0]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, file.functions.len] }
+          body:
+            - decl: [one, ref<LcovFunction>, { at: [file.functions, fix] }]
+            - if:
+                condition: { eq: [{ call: [regex.search, "^${name}$", one.name] }, 0] }
+                then:
+                  - set: [first, one.line]
+                  - set: [calls, one.hits]
+            - set: [fix, { "+": [fix, 1] }]
+      - if: { condition: { lt: [first, 0] }, then: [{ return: none }] }
+      - decl: [last, i32, 2147483647]
+      - set: [fix, 0]
+      - while:
+          condition: { lt: [fix, file.functions.len] }
+          body:
+            - decl: [other, ref<LcovFunction>, { at: [file.functions, fix] }]
+            - if: { condition: { "&&": [{ gt: [other.line, first] }, { lte: [other.line, last] }] }, then: [{ set: [last, { "-": [other.line, 1] }] }] }
+            - set: [fix, { "+": [fix, 1] }]
+      - decl: [out, list<i64>, [0, 0, 0, 0, 0]]
+      - idx: [out, 4, calls]
+      - decl: [lix, i32, 0]
+      - while:
+          condition: { lt: [lix, file.lines.len] }
+          body:
+            - decl: [line, i32, { at: [file.lines, lix] }]
+            - if:
+                condition: { "&&": [{ gte: [line, first] }, { lte: [line, last] }] }
+                then:
+                  - decl: [key, string, "${line}"]
+                  - idx: [out, 0, { "+": [{ at: [out, 0] }, 1] }]
+                  - if: { condition: { gt: [{ call: [file.hits.get, key, 0] }, 0] }, then: [{ idx: [out, 1, { "+": [{ at: [out, 1] }, 1] }] }] }
+                  - idx: [out, 2, { "+": [{ at: [out, 2] }, { call: [file.branches.get, key, 0] }] }]
+                  - idx: [out, 3, { "+": [{ at: [out, 3] }, { call: [file.branches_hit.get, key, 0] }] }]
+            - set: [lix, { "+": [lix, 1] }]
+      - return: out
+
+# The source of a covered file, each line with its hits and branches.
+- def:
+    name: report_source
+    args: [[file, ref<LcovFile>]]
+    return: string
+    body:
+      - decl: [where, path, { call: [path.from_string, file.path] }]
+      - if: { condition: { eq: [{ call: [io.is_file, where] }, false] }, then: [{ return: "<p class=\"muted\">The source is not readable here.</p>\n" }] }
+      - decl: [text, string, { call: [io.read_file, where] }]
+      - decl: [rows, list<string>, { call: [text.split, "\n"] }]
+      - if:
+          condition: { gt: [rows.len, 0] }
+          then:
+            - decl: [tail, string, { at: [rows, { "-": [rows.len, 1] }] }]
+            - if: { condition: { eq: [tail.len, 0] }, then: [{ call: [rows.remove, { "-": [rows.len, 1] }] }] }
+      - decl: [out, list<string>]
+      - call: [out.push, "<pre class=\"code cover\">"]
+      - decl: [rix, i32, 0]
+      - while:
+          condition: { lt: [rix, rows.len] }
+          body:
+            - decl: [number, i32, { "+": [rix, 1] }]
+            - decl: [key, string, "${number}"]
+            - decl: [kind, string, ""]
+            - decl: [count, string, ""]
+            - if:
+                condition: { neq: [{ call: [file.hits.has, key] }, 0] }
+                then:
+                  - decl: [hits, i64, { call: [file.hits.get, key, 0] }]
+                  - set: [count, "${hits}"]
+                  - set: [kind, " miss"]
+                  - if: { condition: { gt: [hits, 0] }, then: [{ set: [kind, " hit"] }] }
+            - decl: [forks, i32, { call: [file.branches.get, key, 0] }]
+            - decl: [taken, i32, { call: [file.branches_hit.get, key, 0] }]
+            - decl: [branch_text, string, ""]
+            - if:
+                condition: { gt: [forks, 0] }
+                then:
+                  - set: [branch_text, "${taken}/${forks}"]
+                  - if: { condition: { "&&": [{ lt: [taken, forks] }, { gt: [{ call: [file.hits.get, key, 0] }, 0] }] }, then: [{ set: [kind, " part"] }] }
+            - call: [out.push, "<span class=\"ln${kind}\"><i>${number}</i><u>${count}</u><s>${branch_text}</s>${{ call: [html_text, { at: [rows, rix] }] }}</span>"]
+            - set: [rix, { "+": [rix, 1] }]
+      - call: [out.push, "</pre>\n"]
+      - return: { call: [out.join, ""] }
+
+# What the test report adds to the style of the analysis report.
+- def:
+    name: report_style
+    args: []
+    return: string
+    body:
+      - return: |
+          h3 { font-size: 14px; margin: 16px 0 6px; }
+          .st-passed { color: var(--ok); font-weight: 600; }
+          .st-failed, .st-crashed { color: var(--error); font-weight: 600; }
+          .st-unchecked { color: var(--muted); }
+          .st-recorded { color: var(--info); }
+          .axes td:nth-child(-n+2) { white-space: nowrap; }
+          td.values code { display: inline-block; margin: 1px 2px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; }
+          table.tensor { width: auto; }
+          table.tensor th, table.tensor td { text-align: center; padding: 2px 6px; border: 1px solid var(--line); font-variant-numeric: tabular-nums; white-space: nowrap; }
+          table.tensor th { cursor: default; font-weight: 600; }
+          table.tensor tbody th { position: sticky; left: 0; }
+          td.t-st-passed { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+          td.t-st-recorded { background: color-mix(in srgb, var(--info) 14%, transparent); }
+          td.t-st-failed, td.t-st-crashed { background: color-mix(in srgb, var(--error) 28%, transparent); font-weight: 600; }
+          td.t-st-unchecked { background: var(--head); }
+          td.t-none { background: transparent; }
+          pre.cover .ln u, pre.cover .ln s { display: inline-block; text-decoration: none; color: var(--muted); text-align: right; padding-right: 1ch; user-select: none; }
+          pre.cover .ln u { min-width: 7ch; }
+          pre.cover .ln s { min-width: 6ch; }
+          pre.cover .ln.hit { background: color-mix(in srgb, var(--ok) 12%, transparent); }
+          pre.cover .ln.part { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+          pre.cover .ln.miss { background: color-mix(in srgb, var(--error) 18%, transparent); }
+          details > summary { cursor: pointer; margin: 6px 0; }
+
+- class:
+    name: TestReport
+    members:
+      - [results, list<TestResult>, null, { access: public }]
+      - [coverage, LcovReport, null, { access: public }]
+      - [has_coverage, bool, false, { access: public }]
+    methods:
+      # The coverage file of a result's source, -1 if none.
+      - def:
+          name: cover_index
+          args: [[source, string]]
+          return: i32
+          body:
+            - if: { condition: { "||": [{ eq: [<.has_coverage, false] }, { eq: [source.len, 0] }] }, then: [{ return: -1 }] }
+            - return: { call: [lcov_file_index, <.coverage, "/${source}"] }
+
+      - def:
+          name: tiles
+          args: []
+          return: string
+          body:
+            - decl: [funcs, i32, 0]
+            - decl: [totals, list<i32>, [0, 0, 0, 0, 0, 0]]
+            - decl: [rix, i32, 0]
+            - while:
+                condition: { lt: [rix, <.results.len] }
+                body:
+                  - decl: [res, ref<TestResult>, { at: [<.results, rix] }]
+                  - decl: [fix, i32, 0]
+                  - while:
+                      condition: { lt: [fix, res.functions.len] }
+                      body:
+                        - decl: [func, ref<ResultFunction>, { at: [res.functions, fix] }]
+                        - set: [funcs, { "+": [funcs, 1] }]
+                        - idx: [totals, 0, { "+": [{ at: [totals, 0] }, func.cells] }]
+                        - idx: [totals, 1, { "+": [{ at: [totals, 1] }, func.passed] }]
+                        - idx: [totals, 2, { "+": [{ at: [totals, 2] }, func.failed] }]
+                        - idx: [totals, 3, { "+": [{ at: [totals, 3] }, func.crashed] }]
+                        - idx: [totals, 4, { "+": [{ at: [totals, 4] }, func.unchecked] }]
+                        - set: [fix, { "+": [fix, 1] }]
+                  - set: [rix, { "+": [rix, 1] }]
+            - decl: [out, list<string>]
+            - call: [out.push, "<div class=\"tiles\"><div class=\"tile\"><b>${funcs}</b>functions</div><div class=\"tile\"><b>${{ at: [totals, 0] }}</b>cells</div>"]
+            - call: [out.push, "<div class=\"tile\"><b class=\"st-passed\">${{ at: [totals, 1] }}</b>passed</div><div class=\"tile\"><b class=\"st-failed\">${{ at: [totals, 2] }}</b>failed</div>"]
+            - call: [out.push, "<div class=\"tile\"><b class=\"st-crashed\">${{ at: [totals, 3] }}</b>crashed</div><div class=\"tile\"><b class=\"st-unchecked\">${{ at: [totals, 4] }}</b>unchecked</div>"]
+            - if:
+                condition: <.has_coverage
+                then:
+                  - decl: [lines, list<i32>, [0, 0, 0, 0]]
+                  - decl: [cix, i32, 0]
+                  - while:
+                      condition: { lt: [cix, <.coverage.files.len] }
+                      body:
+                        - decl: [file, ref<LcovFile>, { at: [<.coverage.files, cix] }]
+                        - idx: [lines, 0, { "+": [{ at: [lines, 0] }, file.line_covered] }]
+                        - idx: [lines, 1, { "+": [{ at: [lines, 1] }, file.line_total] }]
+                        - idx: [lines, 2, { "+": [{ at: [lines, 2] }, file.branch_covered] }]
+                        - idx: [lines, 3, { "+": [{ at: [lines, 3] }, file.branch_total] }]
+                        - set: [cix, { "+": [cix, 1] }]
+                  - call: [out.push, "<div class=\"tile\"><b>${{ call: [report_percent, { at: [lines, 0] }, { at: [lines, 1] }] }}</b>lines covered</div>"]
+                  - call: [out.push, "<div class=\"tile\"><b>${{ call: [report_percent, { at: [lines, 2] }, { at: [lines, 3] }] }}</b>branches covered</div>"]
+            - call: [out.push, "</div>\n"]
+            - return: { call: [out.join, ""] }
+
+      # The table of all functions, each linked to its part.
+      - def:
+          name: function_table
+          args: []
+          return: string
+          body:
+            - decl: [names, list<string>, ["Unit", "Function", "Line", "Matrix", "Combine", "Oracle", "Cells", "Passed", "Failed", "Crashed", "Unchecked", "Lines", "Branches"]]
+            - decl: [out, list<string>]
+            - call: [out.push, "<h2 id=\"functions\">Functions</h2><div class=\"scroll\">"]
+            - call: [out.push, { call: [html_head, "tg-functions", names, 6] }]
+            - decl: [rix, i32, 0]
+            - while:
+                condition: { lt: [rix, <.results.len] }
+                body:
+                  - decl: [res, ref<TestResult>, { at: [<.results, rix] }]
+                  - decl: [cover, i32, { call: [<.cover_index, res.source] }]
+                  - decl: [fix, i32, 0]
+                  - while:
+                      condition: { lt: [fix, res.functions.len] }
+                      body:
+                        - decl: [func, ref<ResultFunction>, { at: [res.functions, fix] }]
+                        - decl: [lines, string, "-"]
+                        - decl: [forks, string, "-"]
+                        - if:
+                            condition: { gte: [cover, 0] }
+                            then:
+                              - decl: [file, ref<LcovFile>, { at: [<.coverage.files, cover] }]
+                              - decl: [span, list<i64>, { call: [report_function_cover, file, func.name] }]
+                              - if:
+                                  condition: { eq: [span.len, 5] }
+                                  then:
+                                    - set: [lines, { call: [report_percent, { cast: [{ at: [span, 1] }, i32] }, { cast: [{ at: [span, 0] }, i32] }] }]
+                                    - set: [forks, { call: [report_percent, { cast: [{ at: [span, 3] }, i32] }, { cast: [{ at: [span, 2] }, i32] }] }]
+                        - decl: [anchor, string, "fn-${rix}-${func.name}"]
+                        - decl: [row, string, "<tr><td>${{ call: [html_text, res.source] }}</td><td><a href=\"#${anchor}\">${{ call: [html_text, func.name] }}</a></td><td class=\"num\">${func.line}</td>"]
+                        - set: [row, "${row}<td>${{ call: [html_text, { call: [report_shape, func] }] }}</td><td>${{ call: [html_text, func.combine] }}</td><td>${{ call: [html_text, func.oracle] }}</td>"]
+                        - set: [row, "${row}<td class=\"num\">${func.cells}</td><td class=\"num st-passed\">${func.passed}</td><td class=\"num st-failed\">${func.failed}</td><td class=\"num st-crashed\">${func.crashed}</td><td class=\"num\">${func.unchecked}</td>"]
+                        - call: [out.push, "${row}<td class=\"num\">${lines}</td><td class=\"num\">${forks}</td></tr>\n"]
+                        - set: [fix, { "+": [fix, 1] }]
+                  - set: [rix, { "+": [rix, 1] }]
+            - call: [out.push, "</tbody></table></div>\n"]
+            - return: { call: [out.join, ""] }
+
+      # Every failed or crashed cell; "" when there is none.
+      - def:
+          name: failures
+          args: []
+          return: string
+          body:
+            - decl: [rows, list<string>]
+            - decl: [rix, i32, 0]
+            - while:
+                condition: { lt: [rix, <.results.len] }
+                body:
+                  - decl: [res, ref<TestResult>, { at: [<.results, rix] }]
+                  - decl: [fix, i32, 0]
+                  - while:
+                      condition: { lt: [fix, res.functions.len] }
+                      body:
+                        - decl: [func, ref<ResultFunction>, { at: [res.functions, fix] }]
+                        - decl: [cix, i32, 0]
+                        - while:
+                            condition: { lt: [cix, func.cell_list.len] }
+                            body:
+                              - decl: [cell, ref<ResultCell>, { at: [func.cell_list, cix] }]
+                              - if:
+                                  condition: { gt: [cell.problem.len, 0] }
+                                  then:
+                                    - decl: [cells, list<string>, [res.source, func.name, { call: [tensor_args, func, cell] }, cell.problem]]
+                                    - call: [rows.push, { call: [html_row, cells, -1] }]
+                              - set: [cix, { "+": [cix, 1] }]
+                        - set: [fix, { "+": [fix, 1] }]
+                  - set: [rix, { "+": [rix, 1] }]
+            - if: { condition: { eq: [rows.len, 0] }, then: [{ return: "" }] }
+            - decl: [names, list<string>, ["Unit", "Function", "Arguments and stub values", "Problem"]]
+            - return: "<h2 id=\"failures\">Failures</h2><div class=\"box\">${{ call: [html_head, \"tg-failures\", names, -1] }}${{ call: [rows.join, \"\"] }}</tbody></table></div>\n"
+
+      # Per function: what it is, its axes, the grid of two axes, its cells.
+      - def:
+          name: tensors
+          args: []
+          return: string
+          body:
+            - decl: [out, list<string>]
+            - call: [out.push, "<h2 class=\"part\" id=\"tensors\">Matrices and result tensors</h2>\n"]
+            - decl: [rix, i32, 0]
+            - while:
+                condition: { lt: [rix, <.results.len] }
+                body:
+                  - decl: [res, ref<TestResult>, { at: [<.results, rix] }]
+                  - decl: [fix, i32, 0]
+                  - while:
+                      condition: { lt: [fix, res.functions.len] }
+                      body:
+                        - decl: [func, ref<ResultFunction>, { at: [res.functions, fix] }]
+                        - decl: [note, string, "${func.cells} cells, combine ${func.combine}, oracle ${func.oracle}"]
+                        - if: { condition: { gt: [func.dropped, 0] }, then: [{ set: [note, "${note}, ${func.dropped} cells dropped by max_cases"] }] }
+                        - if: { condition: { gt: [func.calls.len, 0] }, then: [{ set: [note, "${note}, call counts of ${{ call: [func.calls.join, \", \"] }}"] }] }
+                        - call: [out.push, "<h2 id=\"fn-${rix}-${{ call: [html_text, func.name] }}\">${{ call: [html_text, func.name] }} <span class=\"muted\">${{ call: [html_text, res.source] }}:${func.line}</span></h2>\n"]
+                        - call: [out.push, "<p class=\"muted\">${{ call: [html_text, note] }}</p>\n<h3>Axes</h3>\n"]
+                        - call: [out.push, { call: [tensor_axes, func] }]
+                        - if: { condition: { eq: [func.axes.len, 2] }, then: [{ call: [out.push, "<h3>Result tensor</h3>\n"] }, { call: [out.push, { call: [tensor_grid, func] }] }] }
+                        - call: [out.push, "<h3>Cells</h3>\n"]
+                        - call: [out.push, { call: [tensor_cells, func, "tg-cells-${rix}-${fix}"] }]
+                        - set: [fix, { "+": [fix, 1] }]
+                  - set: [rix, { "+": [rix, 1] }]
+            - return: { call: [out.join, ""] }
+
+      # Per covered file its totals and its source with hits per line.
+      - def:
+          name: coverage_part
+          args: []
+          return: string
+          body:
+            - if: { condition: { eq: [<.has_coverage, false] }, then: [{ return: "" }] }
+            - decl: [out, list<string>]
+            - call: [out.push, "<h2 class=\"part\" id=\"coverage\">Coverage</h2>\n"]
+            # paths relative to the directory they share, as in the analysis report
+            - decl: [paths, list<string>]
+            - decl: [pix, i32, 0]
+            - while:
+                condition: { lt: [pix, <.coverage.files.len] }
+                body:
+                  - decl: [named, ref<LcovFile>, { at: [<.coverage.files, pix] }]
+                  - call: [paths.push, named.path]
+                  - set: [pix, { "+": [pix, 1] }]
+            - decl: [root, string, { call: [html_root, paths] }]
+            - if: { condition: { gt: [root.len, 1] }, then: [{ call: [out.push, "<p class=\"muted\">Paths relative to <code>${{ call: [html_text, root] }}</code></p>\n"] }] }
+            - decl: [names, list<string>, ["File", "Lines", "Branches", "Functions called"]]
+            - call: [out.push, "<div class=\"scroll\">${{ call: [html_head, \"tg-coverage\", names, 1] }}"]
+            - decl: [cix, i32, 0]
+            - while:
+                condition: { lt: [cix, <.coverage.files.len] }
+                body:
+                  - decl: [file, ref<LcovFile>, { at: [<.coverage.files, cix] }]
+                  - decl: [called, i32, 0]
+                  - decl: [fix, i32, 0]
+                  - while:
+                      condition: { lt: [fix, file.functions.len] }
+                      body:
+                        - decl: [one, ref<LcovFunction>, { at: [file.functions, fix] }]
+                        - if: { condition: { gt: [one.hits, 0] }, then: [{ set: [called, { "+": [called, 1] }] }] }
+                        - set: [fix, { "+": [fix, 1] }]
+                  - decl: [cells, list<string>, [{ call: [report_relative, file.path, root] }, { call: [report_ratio, file.line_covered, file.line_total] }, { call: [report_ratio, file.branch_covered, file.branch_total] }, { call: [report_ratio, called, file.functions.len] }]]
+                  - call: [out.push, { call: [html_row, cells, 1] }]
+                  - set: [cix, { "+": [cix, 1] }]
+            - call: [out.push, "</tbody></table></div>\n<p class=\"muted\">Per line: number, hits, branches taken/total; green covered, yellow with branches not taken, red not run.</p>\n"]
+            - set: [cix, 0]
+            - while:
+                condition: { lt: [cix, <.coverage.files.len] }
+                body:
+                  - decl: [shown, ref<LcovFile>, { at: [<.coverage.files, cix] }]
+                  - call: [out.push, "<details open><summary><code>${{ call: [html_text, { call: [report_relative, shown.path, root] }] }}</code></summary>\n"]
+                  - call: [out.push, { call: [report_source, shown] }]
+                  - call: [out.push, "</details>\n"]
+                  - set: [cix, { "+": [cix, 1] }]
+            - return: { call: [out.join, ""] }
+
+      - def:
+          name: render
+          args: []
+          return: string
+          body:
+            - decl: [sources, list<string>]
+            - decl: [modes, list<string>]
+            - decl: [rix, i32, 0]
+            - while:
+                condition: { lt: [rix, <.results.len] }
+                body:
+                  - decl: [res, ref<TestResult>, { at: [<.results, rix] }]
+                  - call: [sources.push, "<code>${{ call: [html_text, res.source] }}</code> (${{ call: [html_text, res.mode] }}, suite <code>${{ call: [html_text, res.suite] }}</code>)"]
+                  - set: [rix, { "+": [rix, 1] }]
+            - decl: [failed_part, string, { call: [<.failures] }]
+            - decl: [links, list<string>, ["<a href=\"#functions\">Functions</a>"]]
+            - if: { condition: { gt: [failed_part.len, 0] }, then: [{ call: [links.push, "<a href=\"#failures\">Failures</a>"] }] }
+            - call: [links.push, "<a href=\"#tensors\">Matrices and tensors</a>"]
+            - if: { condition: <.has_coverage, then: [{ call: [links.push, "<a href=\"#coverage\">Coverage</a>"] }] }
+            - decl: [out, list<string>]
+            - call: [out.push, "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Oculus test report</title><style>\n"]
+            - call: [out.push, { call: [html_style] }]
+            - call: [out.push, { call: [report_style] }]
+            - call: [out.push, "</style></head><body><main>\n<h1>Oculus test report</h1><p class=\"muted\">Generated unit tests (oculus testgen), oculus 0.0.1</p>\n"]
+            - call: [out.push, "<p class=\"muted\">Units: ${{ call: [sources.join, \"; \"] }}</p>\n"]
+            - call: [out.push, "<nav class=\"toc\">${{ call: [links.join, \" · \"] }}</nav>\n"]
+            - call: [out.push, { call: [<.tiles] }]
+            - call: [out.push, { call: [<.function_table] }]
+            - call: [out.push, failed_part]
+            - call: [out.push, { call: [<.tensors] }]
+            - call: [out.push, { call: [<.coverage_part] }]
+            - call: [out.push, "</main><script type=\"application/json\" id=\"sources\">{}</script><script>\n"]
+            - call: [out.push, { call: [html_script] }]
+            - call: [out.push, "</script></body></html>\n"]
+            - return: { call: [out.join, ""] }
+
+- def:
+    name: testgen_report_command
+    args: [[cli, CliArgs]]
+    return: i32
+    body:
+      - decl: [report, ptr<TestReport>, { new: TestReport }]
+      - decl: [problem, list<string>]
+      - decl: [pix, i32, 2]
+      - while:
+          condition: { lt: [pix, cli.positional.len] }
+          body:
+            - decl: [res, TestResult, { call: [read_test_result, { at: [cli.positional, pix] }] }]
+            - if: { condition: { gt: [res.problem.len, 0] }, then: [{ call: [problem.push, res.problem] }], else: [{ call: [report.results.push, res] }] }
+            - set: [pix, { "+": [pix, 1] }]
+      - if: { condition: { lt: [cli.positional.len, 3] }, then: [{ call: [problem.push, "usage: oculus testgen report [--coverage LCOV_FILE] [-o FILE] RESULT.json ..."] }] }
+      - if:
+          condition: { gt: [cli.coverage.len, 0] }
+          then:
+            - set: [report.coverage, { call: [read_lcov, cli.coverage] }]
+            - if: { condition: { gt: [report.coverage.problem.len, 0] }, then: [{ call: [problem.push, report.coverage.problem] }], else: [{ set: [report.has_coverage, true] }] }
+      - if:
+          condition: { gt: [problem.len, 0] }
+          then:
+            - free: [report]
+            - decl: [why, string, { call: [problem.join, "\noculus: "] }]
+            - call: [io.write, io.stderr, "oculus: ${why}\n"]
+            - return: 2
+      - decl: [page, string, { call: [report.render] }]
+      - decl: [bad, i32, 0]
+      - decl: [rix, i32, 0]
+      - while:
+          condition: { lt: [rix, report.results.len] }
+          body:
+            - decl: [res, ref<TestResult>, { at: [report.results, rix] }]
+            - decl: [fix, i32, 0]
+            - while:
+                condition: { lt: [fix, res.functions.len] }
+                body:
+                  - decl: [func, ref<ResultFunction>, { at: [res.functions, fix] }]
+                  - set: [bad, { "+": [bad, { "+": [func.failed, func.crashed] }] }]
+                  - set: [fix, { "+": [fix, 1] }]
+            - set: [rix, { "+": [rix, 1] }]
+      - free: [report]
+      - if:
+          condition: { gt: [cli.output.len, 0] }
+          then:
+            - if:
+                condition: { neq: [{ call: [io.write_file, { call: [path.from_string, cli.output] }, page] }, 0] }
+                then:
+                  - call: [io.write, io.stderr, "oculus: cannot write ${cli.output}\n"]
+                  - return: 2
+          else: [{ call: [io.write, io.stdout, page] }]
+      - if: { condition: { gt: [bad, 0] }, then: [{ return: 1 }] }
+      - return: 0

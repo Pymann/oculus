@@ -18,6 +18,7 @@
 - import: "src/testgen/suite_writer.aiml"
 - import: "src/testgen/harness_writer.aiml"
 - import: "src/testgen/suite_merge.aiml"
+- import: "src/testgen/test_report.aiml"
 
 # The directory of oc_testrt.c and oc_testrt.h: ../lib/testgen next to the
 # executable (the build layout), else the sources (src/testgen/runtime).
@@ -141,6 +142,10 @@
     args: [[cli, CliArgs]]
     return: i32
     body:
+      # `oculus testgen report ...` (src/testgen/test_report.aiml)
+      - if:
+          condition: { "&&": [{ gt: [cli.positional.len, 1] }, { eq: [{ call: [regex.search, "^report$", { at: [cli.positional, 1] }] }, 0] }] }
+          then: [{ return: { call: [testgen_report_command, cli] } }]
       - decl: [problem, list<string>]
       - decl: [loader, ptr<ConfigIO>, { new: ConfigIO }]
       - decl: [project, ProjectConfig, { call: [loader.load_project, cli, problem] }]

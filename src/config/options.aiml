@@ -64,6 +64,9 @@
       # that are not formatted (src/format/format_command.aiml)
       - [in_place, bool, false, { alias: "i" }]
       - [check, bool, false]
+      # `oculus testgen report --coverage FILE`: the LCOV trace file of the test
+      # binaries (src/testgen/test_report.aiml)
+      - [coverage, string, ""]
       # `oculus trend --last N`: only the last N runs (0: all)
       - [last, i32, 0]
       - [version, bool, false]

@@ -1187,29 +1187,34 @@ static void oc_arguments(const oc_run *run, const int *cell, oc_arg *args)
     }
 }
 
+/* Value `at` of an axis as text: a number, an enumerator, or a buffer. */
+static void oc_axis_value_text(const oc_axis *one, int at, oc_text *out)
+{
+    char value[64];
+    if (one->kind == OC_BUFFER) {
+        const oc_buffer *buf = &one->buffers[at];
+        int idx;
+        if (buf->is_null) {
+            oc_put(out, "null");
+            return;
+        }
+        oc_put(out, "[");
+        for (idx = 0; idx < buf->count; idx++) {
+            oc_put(out, "%s%lld", idx > 0 ? ", " : "", buf->items[idx]);
+        }
+        oc_put(out, "]");
+        return;
+    }
+    oc_value_text(value, sizeof(value), one->values[at], one->kind, one->symbols);
+    oc_put(out, "%s", value);
+}
+
 static void oc_cell_args_text(const oc_run *run, const int *cell, oc_text *out)
 {
     int axis;
     for (axis = 0; axis < run->rank; axis++) {
-        const oc_axis *one = &run->axes[axis];
-        char value[64];
-        if (one->kind == OC_BUFFER) {
-            const oc_buffer *buf = &one->buffers[cell[axis]];
-            int idx;
-            oc_put(out, "%s%s: ", axis > 0 ? ", " : "", one->name);
-            if (buf->is_null) {
-                oc_put(out, "null");
-                continue;
-            }
-            oc_put(out, "[");
-            for (idx = 0; idx < buf->count; idx++) {
-                oc_put(out, "%s%lld", idx > 0 ? ", " : "", buf->items[idx]);
-            }
-            oc_put(out, "]");
-            continue;
-        }
-        oc_value_text(value, sizeof(value), one->values[cell[axis]], one->kind, one->symbols);
-        oc_put(out, "%s%s: %s", axis > 0 ? ", " : "", one->name, value);
+        oc_put(out, "%s%s: ", axis > 0 ? ", " : "", run->axes[axis].name);
+        oc_axis_value_text(&run->axes[axis], cell[axis], out);
     }
 }
 
@@ -1226,8 +1231,64 @@ static void oc_json_string(oc_text *out, const char *text)
     oc_put(out, "\"");
 }
 
-/* Compares one cell; mismatches go into `failures` (JSON) and stderr. */
-static void oc_check(oc_run *run, int at, const oc_node *expect, oc_text *failures, int quiet)
+/* The state of a cell in the result. */
+static const char *const oc_state_name[] = { "passed", "failed", "crashed", "unchecked", "recorded" };
+
+/* One entry of a function's `cell_list` in the result: the cell's index, its
+ * state, what it returned, what was expected and the stub call counts. */
+static void oc_cell_json(const oc_run *run, int at, int state, const char *expected, const char *problem, oc_text *out)
+{
+    const int *cell = run->cells.index + at * run->rank;
+    const oc_observed *seen = &run->seen[at];
+    char got[64];
+    int idx;
+    got[0] = '\0';
+    if (!seen->crashed && run->fn->ret_kind != OC_VOID) {
+        oc_value_text(got, sizeof(got), oc_normal(seen->value, run->fn->ret_kind, run->fn->ret_width), run->fn->ret_kind, run->fn->ret_symbols);
+    }
+    oc_put(out, "%s\n        { \"index\": [", at > 0 ? "," : "");
+    for (idx = 0; idx < run->rank; idx++) {
+        oc_put(out, "%s%d", idx > 0 ? ", " : "", cell[idx]);
+    }
+    oc_put(out, "], \"state\": \"%s\", \"returns\": ", oc_state_name[state]);
+    oc_json_string(out, got);
+    oc_put(out, ", \"expected\": ");
+    oc_json_string(out, expected != NULL ? expected : "");
+    oc_put(out, ", \"calls\": [");
+    for (idx = 0; idx < run->call_count; idx++) {
+        oc_put(out, "%s%ld", idx > 0 ? ", " : "", seen->crashed ? 0L : seen->calls[run->stub_of_call[idx]]);
+    }
+    oc_put(out, "], \"problem\": ");
+    oc_json_string(out, problem != NULL ? problem : "");
+    oc_put(out, " }");
+}
+
+/* The axes of a function in the result: name, parameter or stub, values. */
+static void oc_axes_json(const oc_run *run, oc_text *out)
+{
+    int axis;
+    oc_put(out, "[");
+    for (axis = 0; axis < run->rank; axis++) {
+        const oc_axis *one = &run->axes[axis];
+        int idx;
+        oc_put(out, "%s\n        { \"name\": ", axis > 0 ? "," : "");
+        oc_json_string(out, one->name);
+        oc_put(out, ", \"role\": \"%s\", \"values\": [", one->param >= 0 ? "param" : "stub");
+        for (idx = 0; idx < one->count; idx++) {
+            oc_text value = { NULL, 0, 0 };
+            oc_axis_value_text(one, idx, &value);
+            oc_put(out, "%s", idx > 0 ? ", " : "");
+            oc_json_string(out, value.data != NULL ? value.data : "");
+            free(value.data);
+        }
+        oc_put(out, "] }");
+    }
+    oc_put(out, "%s]", run->rank > 0 ? "\n      " : "");
+}
+
+/* Compares one cell; mismatches go into `failures` (JSON) and stderr, every
+ * cell into `cells_json`. */
+static void oc_check(oc_run *run, int at, const oc_node *expect, oc_text *failures, oc_text *cells_json, int quiet)
 {
     const int *cell = run->cells.index + at * run->rank;
     const oc_observed *seen = &run->seen[at];
@@ -1237,6 +1298,8 @@ static void oc_check(oc_run *run, int at, const oc_node *expect, oc_text *failur
     long long actual = oc_normal(seen->value, run->fn->ret_kind, run->fn->ret_width);
     int checked = 0;
     int bad = 0;
+    int state = 2;
+    const char *expected_text = NULL;
     int idx;
     oc_text why = { NULL, 0, 0 };
     if (seen->crashed != 0) {
@@ -1250,6 +1313,7 @@ static void oc_check(oc_run *run, int at, const oc_node *expect, oc_text *failur
             const oc_node *want = oc_tensor_at(returns, cell, run->rank);
             if (want != NULL) {
                 long long expected = oc_scalar(want, run->fn->ret_symbols, run->name);
+                expected_text = want->text;
                 checked = 1;
                 if (oc_normal(expected, run->fn->ret_kind, run->fn->ret_width) != actual) {
                     oc_put(&why, "returns %s, expected %s", got, want->text);
@@ -1280,12 +1344,16 @@ static void oc_check(oc_run *run, int at, const oc_node *expect, oc_text *failur
         }
         if (bad) {
             run->failed++;
+            state = 1;
         } else if (checked) {
             run->passed++;
+            state = 0;
         } else {
             run->unchecked++;
+            state = 3;
         }
     }
+    oc_cell_json(run, at, state, expected_text, why.data, cells_json);
     if (bad) {
         oc_text args = { NULL, 0, 0 };
         oc_cell_args_text(run, cell, &args);
@@ -1526,12 +1594,17 @@ int main(int argc, char **argv)
     runs = (oc_run *)oc_alloc(sizeof(oc_run) * (size_t)functions->count);
     oc_put(&json, "{\n  \"suite\": ");
     oc_json_string(&json, suite);
+    oc_put(&json, ",\n  \"source\": ");
+    oc_json_string(&json, oc_get(root, "suite") != NULL && oc_get(root, "suite")->type == Y_SCALAR ? oc_get(root, "suite")->text : "");
     oc_put(&json, ",\n  \"mode\": \"%s\",\n  \"functions\": [", record ? "record" : "check");
     for (idx = 0; idx < functions->count; idx++) {
         oc_run *run;
         const oc_node *spec = functions->items[idx];
         int cell;
         oc_text failures = { NULL, 0, 0 };
+        oc_text cells_json = { NULL, 0, 0 };
+        oc_text axes_json = { NULL, 0, 0 };
+        const oc_node *oracle;
         if (oc_get(spec, "skipped") != NULL) {
             continue;
         }
@@ -1552,13 +1625,14 @@ int main(int argc, char **argv)
         }
         if (!record || oc_specified(spec)) {
             for (cell = 0; cell < run->cells.count; cell++) {
-                oc_check(run, cell, oc_get(spec, "expect"), &failures, quiet);
+                oc_check(run, cell, oc_get(spec, "expect"), &failures, &cells_json, quiet);
             }
         } else {
             for (cell = 0; cell < run->cells.count; cell++) {
                 if (run->seen[cell].crashed) {
                     run->crashed++;
                 }
+                oc_cell_json(run, cell, run->seen[cell].crashed ? 2 : 4, NULL, NULL, &cells_json);
             }
         }
         if (run->failed > 0 || run->crashed > 0) {
@@ -1573,10 +1647,26 @@ int main(int argc, char **argv)
         }
         oc_put(&json, "%s\n    { \"name\": ", run_count > 1 ? "," : "");
         oc_json_string(&json, run->name);
-        oc_put(&json, ", \"cells\": %d, \"passed\": %d, \"failed\": %d, \"crashed\": %d, \"unchecked\": %d, \"dropped\": %d,\n      \"failures\": [%s%s] }",
+        oracle = oc_get(oc_get(spec, "expect"), "oracle");
+        oc_axes_json(run, &axes_json);
+        oc_put(&json, ", \"line\": %d, \"combine\": \"%s\", \"oracle\": \"%s\", \"returns_void\": %s,",
+               oc_get(spec, "line") != NULL ? (int)oc_scalar(oc_get(spec, "line"), NULL, run->name) : 0,
+               oc_get(spec, "combine") != NULL ? oc_get(spec, "combine")->text : "each",
+               oracle != NULL && oracle->type == Y_SCALAR ? oracle->text : "none",
+               run->fn->ret_kind == OC_VOID ? "true" : "false");
+        oc_put(&json, "\n      \"cells\": %d, \"passed\": %d, \"failed\": %d, \"crashed\": %d, \"unchecked\": %d, \"dropped\": %d,\n      \"axes\": %s,\n      \"calls\": [",
                run->cells.count, run->passed, run->failed, run->crashed, run->unchecked, run->dropped,
+               axes_json.data != NULL ? axes_json.data : "[]");
+        for (cell = 0; cell < run->call_count; cell++) {
+            oc_put(&json, "%s", cell > 0 ? ", " : "");
+            oc_json_string(&json, run->call_names[cell]);
+        }
+        oc_put(&json, "],\n      \"cell_list\": [%s%s],\n      \"failures\": [%s%s] }",
+               cells_json.data != NULL ? cells_json.data : "", cells_json.len > 0 ? "\n      " : "",
                failures.data != NULL ? failures.data : "", failures.len > 0 ? "\n      " : "");
         free(failures.data);
+        free(cells_json.data);
+        free(axes_json.data);
     }
     oc_put(&json, "\n  ]\n}\n");
     if (record) {
