@@ -58,6 +58,8 @@
       # and how many leading groups are the constructor's arguments
       - [receiver, string, ""]
       - [object_args, i32, 0]
+      # the fixture function of the object when no constructor can be used
+      - [receiver_fixture, string, ""]
       # the exception types the function throws (its `throws` output)
       - [throws, list<string>]
       - [line, i32, 0]

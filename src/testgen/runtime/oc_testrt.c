@@ -18,6 +18,7 @@
  * values, flow mappings and sequences, plain and double-quoted scalars, `#`
  * comments.  This file is part of Oculus and copied next to the harness. */
 #define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #include "oc_testrt.h"
 
 #include <math.h>
@@ -1301,6 +1302,45 @@ static void oc_take(const oc_function *fn, const oc_out *out, int stubs, oc_obse
     memcpy(seen->args, oc_stub_seen, sizeof(seen->args));
 }
 
+/* Coverage of a cell that crashes: the counters of a forked cell are only
+ * written at exit, so a crashing cell would lose every line it ran.  The
+ * child writes them from the signal handler (when the binary is built with
+ * clang's or gcc's coverage) and then dies of the same signal. */
+extern int __llvm_profile_write_file(void) __attribute__((weak));
+extern void __gcov_dump(void) __attribute__((weak));
+
+static void oc_crash_handler(int sig)
+{
+    if (__llvm_profile_write_file != NULL) {
+        (void)__llvm_profile_write_file();
+    }
+    if (__gcov_dump != NULL) {
+        __gcov_dump();
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void oc_catch_crashes(void)
+{
+    static char alt_stack[1 << 16];
+    static const int signals[] = { SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGALRM };
+    stack_t stack;
+    struct sigaction act;
+    size_t idx;
+    memset(&stack, 0, sizeof(stack));
+    stack.ss_sp = alt_stack;
+    stack.ss_size = sizeof(alt_stack);
+    (void)sigaltstack(&stack, NULL);
+    memset(&act, 0, sizeof(act));
+    act.sa_handler = oc_crash_handler;
+    act.sa_flags = SA_ONSTACK | SA_RESETHAND;
+    sigemptyset(&act.sa_mask);
+    for (idx = 0; idx < sizeof(signals) / sizeof(signals[0]); idx++) {
+        (void)sigaction(signals[idx], &act, NULL);
+    }
+}
+
 static void oc_run_cell(const oc_function *fn, const oc_arg *args, int use_fork, oc_observed *seen)
 {
     int stubs = oc_stub_count();
@@ -1327,6 +1367,7 @@ static void oc_run_cell(const oc_function *fn, const oc_arg *args, int use_fork,
         if (child == 0) {
             oc_observed mine;
             close(pipe_fd[0]);
+            oc_catch_crashes();
             alarm(5);
             memset(&mine, 0, sizeof(mine));
             fn->run(args, &out);

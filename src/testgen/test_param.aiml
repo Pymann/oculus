@@ -29,6 +29,9 @@
 #   pointer_array   a pointer to a pointer (T **): a pointer leaf; the harness
 #                   passes an array {object, NULL, NULL, NULL} whose first
 #                   pointer is an output (an out parameter or an argv-like list)
+#   fixture         a class without a constructor without arguments: the object
+#                   of the fixture function `ctype` (src/testgen/fixture_builder.aiml);
+#                   through a pointer a null pointer leaf first
 #   std_smart       std::unique_ptr or std::shared_ptr: a pointer leaf, then the
 #                   leaves of the pointee (fields, or `p.value` for a scalar)
 #   std_optional    std::optional of a scalar: `x.has_value()` and `x.value()`
@@ -36,7 +39,7 @@
 #                   (`m.key`, strings, null: empty) to one scalar `m.value`
 - enum:
     name: ParamShape
-    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake, std_text, std_vector, pointer_array, std_smart, std_optional, std_map]
+    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake, fixture, std_text, std_vector, pointer_array, std_smart, std_optional, std_map]
 
 # `ctype` is the type of the local the adapter builds (the struct, the pointed-to
 # scalar), `fields` the member path of each field leaf (".mode", ".sub.a").

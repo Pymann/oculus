@@ -2,14 +2,16 @@
 # can live in more than one file: src/testgen/model_builder.aiml (C and the
 # common part), src/testgen/function_builder.aiml (functions and parameters)
 # src/testgen/cxx_builder.aiml (C++), src/testgen/std_builder.aiml (standard
-# library holders) and src/testgen/link_builder.aiml (constructible classes,
-# link stubs).
+# library holders), src/testgen/link_builder.aiml (constructible classes,
+# link stubs) and src/testgen/fixture_builder.aiml (objects built through
+# constructors with arguments).
 
 - import: "src/testgen/model_builder.aiml"
 - import: "src/testgen/function_builder.aiml"
 - import: "src/testgen/cxx_builder.aiml"
 - import: "src/testgen/std_builder.aiml"
 - import: "src/testgen/link_builder.aiml"
+- import: "src/testgen/fixture_builder.aiml"
 
 - classgroup:
     name: TestgenBuild

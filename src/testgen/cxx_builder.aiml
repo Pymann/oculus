@@ -23,7 +23,12 @@
               return: string
               body:
                 - decl: [ctor_uid, i32, { call: [cxx_constructor, <.info, class_uid] }]
-                - if: { condition: { eq: [ctor_uid, -1] }, then: [{ return: "no public constructor of ${func.receiver}" }] }
+                - if:
+                    condition: { eq: [ctor_uid, -1] }
+                    then:
+                      - set: [func.receiver_fixture, { call: [<.fixture_of, class_uid, 0] }]
+                      - if: { condition: { eq: [func.receiver_fixture.len, 0] }, then: [{ return: "no public constructor of ${func.receiver}" }] }
+                      - return: ""
                 - decl: [idx, i32, 0]
                 - while:
                     condition: { "&&": [{ gte: [ctor_uid, 0] }, { lt: [idx, <.info.decls.len] }] }
@@ -120,7 +125,7 @@
                       - decl: [class_uid, i32, { call: [shape_record_definition, <.info, target.decl_uid] }]
                       - decl: [pures, list<i32>, { call: [cxx_pure_methods, <.info, class_uid] }]
                       - if: { condition: { gt: [pures.len, 0] }, then: [{ return: { call: [<.add_fake, func, par, group, class_uid] } }] }
-                      - if: { condition: { eq: [{ call: [<.default_buildable, class_uid] }, false] }, then: [{ return: "type ${target.name} cannot be built (no public constructor without arguments)" }] }
+                      - if: { condition: { eq: [{ call: [<.default_buildable, class_uid] }, false] }, then: [{ return: { call: [<.add_fixture, func, group, class_uid, target.name] } }] }
                       - set: [group.shape, ParamShape.record]
                       - decl: [paths, list<string>]
                       - decl: [fine, bool, { call: [<.record_leaves, target.uid, par.name, func.name, func.params, paths] }]

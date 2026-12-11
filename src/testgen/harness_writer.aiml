@@ -249,7 +249,8 @@
       - call: [out.push, "oc_stub *const oc_stubs[] = { ${joined} };"]
       - call: [out.push, ""]
 
-# The fake subclasses of abstract classes (C++), after the stubs they call.
+# The fake subclasses of abstract classes (C++), after the stubs they call,
+# then the fixture functions.
 - def:
     name: harness_fakes
     args: [[model, TestUnit], [out, list<string>]]
@@ -266,6 +267,18 @@
             - call: [out.extend, lines]
             - call: [out.push, "};"]
             - call: [out.push, ""]
+      - set: [fix, 0]
+      - while:
+          condition: { lt: [fix, model.fixtures.len] }
+          body:
+            - decl: [fixture, TestFake, { at: [model.fixtures, fix] }]
+            - set: [fix, { "+": [fix, 1] }]
+            - if:
+                condition: { gt: [fixture.lines.len, 0] }
+                then:
+                  - decl: [body, list<string>, fixture.lines]
+                  - call: [out.extend, body]
+                  - call: [out.push, ""]
 
 # The position of the leaf `name` in `params`, -1 when there is none.
 - def:
@@ -338,6 +351,11 @@
       - decl: [group, TestParam, { at: [func.groups, gix] }]
       - decl: [first, i32, group.first]
       - decl: [local, string, "oc_p${gix}"]
+      - if:
+          condition: { eq: [group.shape, ParamShape.fixture] }
+          then:
+            - if: { condition: { eq: [group.count, 0] }, then: [{ return: "${group.ctype}()" }] }
+            - return: "arg[${first}].value ? 0 : &${group.ctype}()"
       - if:
           condition: { eq: [group.shape, ParamShape.fake] }
           then:
@@ -574,13 +592,11 @@
       - if:
           condition: { gt: [func.receiver.len, 0] }
           then:
-            - if:
-                condition: { eq: [ctor_args.len, 0] }
-                then:
-                  - call: [out.push, "    ${func.receiver} oc_obj{};"]
-                else:
-                  - decl: [joined, string, { call: [ctor_args.join, ", "] }]
-                  - call: [out.push, "    ${func.receiver} oc_obj(${joined});"]
+            - decl: [made, string, "    ${func.receiver} oc_obj{};"]
+            - decl: [joined, string, { call: [ctor_args.join, ", "] }]
+            - if: { condition: { gt: [ctor_args.len, 0] }, then: [{ set: [made, "    ${func.receiver} oc_obj(${joined});"] }] }
+            - if: { condition: { gt: [func.receiver_fixture.len, 0] }, then: [{ set: [made, "    ${func.receiver} &oc_obj = ${func.receiver_fixture}();"] }] }
+            - call: [out.push, made]
       - call: [harness_call, func, { call: [args.join, ", "] }, out]
       - decl: [oix, i32, 0]
       - while:

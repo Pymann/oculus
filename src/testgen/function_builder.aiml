@@ -15,13 +15,65 @@
     instances:
       - instance: builder
         methods:
+          # The IR of the unit, for the builder and the function scope.  Element
+          # by element: the AIML runtime drops (or corrupts) a list of more than
+          # 65536 elements when it copies the list or a struct that holds it.
+          - def:
+              name: take_info
+              args: [[unit, IrUnit]]
+              return: void
+              body:
+                - set: [<.info.frontend, unit.info.frontend]
+                - set: [<.fscope.info.frontend, unit.info.frontend]
+                - set: [<.info.language, unit.info.language]
+                - set: [<.fscope.info.language, unit.info.language]
+                - set: [<.info.standard, unit.info.standard]
+                - set: [<.fscope.info.standard, unit.info.standard]
+                - set: [<.info.problem, unit.info.problem]
+                - set: [<.fscope.info.problem, unit.info.problem]
+                - set: [<.info.compile_errors, unit.info.compile_errors]
+                - set: [<.fscope.info.compile_errors, unit.info.compile_errors]
+                - set: [<.info.first_error, unit.info.first_error]
+                - set: [<.fscope.info.first_error, unit.info.first_error]
+                - set: [<.info.dropped_flags, unit.info.dropped_flags]
+                - set: [<.fscope.info.dropped_flags, unit.info.dropped_flags]
+                - set: [<.info.files, unit.info.files]
+                - set: [<.fscope.info.files, unit.info.files]
+                - decl: [type_ix, i32, 0]
+                - while:
+                    condition: { lt: [type_ix, unit.info.types.len] }
+                    body:
+                      - call: [<.info.types.push, { at: [unit.info.types, type_ix] }]
+                      - call: [<.fscope.info.types.push, { at: [unit.info.types, type_ix] }]
+                      - set: [type_ix, { "+": [type_ix, 1] }]
+                - decl: [decl_ix, i32, 0]
+                - while:
+                    condition: { lt: [decl_ix, unit.info.decls.len] }
+                    body:
+                      - call: [<.info.decls.push, { at: [unit.info.decls, decl_ix] }]
+                      - call: [<.fscope.info.decls.push, { at: [unit.info.decls, decl_ix] }]
+                      - set: [decl_ix, { "+": [decl_ix, 1] }]
+                - decl: [node_ix, i32, 0]
+                - while:
+                    condition: { lt: [node_ix, unit.info.nodes.len] }
+                    body:
+                      - call: [<.info.nodes.push, { at: [unit.info.nodes, node_ix] }]
+                      - call: [<.fscope.info.nodes.push, { at: [unit.info.nodes, node_ix] }]
+                      - set: [node_ix, { "+": [node_ix, 1] }]
+                - decl: [macro_ix, i32, 0]
+                - while:
+                    condition: { lt: [macro_ix, unit.info.macros.len] }
+                    body:
+                      - call: [<.info.macros.push, { at: [unit.info.macros, macro_ix] }]
+                      - call: [<.fscope.info.macros.push, { at: [unit.info.macros, macro_ix] }]
+                      - set: [macro_ix, { "+": [macro_ix, 1] }]
+
           - def:
               name: build
               args: [[unit, IrUnit]]
               return: TestUnit
               body:
-                - set: [<.info, unit.info]
-                - set: [<.fscope.info, unit.info]
+                - call: [<.take_info, unit]
                 - set: [<.model.cplusplus, { eq: [{ call: [regex.search, "^c\\+\\+", <.info.language] }, 0] }]
                 - set: [<.model.source, unit.file_name]
                 - set: [<.model.max_cases, <.settings.max_cases]
@@ -30,7 +82,7 @@
                     then:
                       - set: [<.model.problem, <.info.problem]
                       - return: <.model
-                # the AIML runtime drops lists of more than 65536 elements when it copies a struct
+                # in case a list was still dropped
                 - if:
                     condition: { "||": [{ neq: [<.info.nodes.len, unit.info.nodes.len] }, { neq: [<.info.decls.len, unit.info.decls.len] }, { neq: [<.info.types.len, unit.info.types.len] }] }
                     then:
@@ -225,7 +277,7 @@
                       - decl: [class_uid, i32, { call: [shape_record_definition, <.info, elem.decl_uid] }]
                       - decl: [pures, list<i32>, { call: [cxx_pure_methods, <.info, class_uid] }]
                       - if: { condition: { gt: [pures.len, 0] }, then: [{ return: { call: [<.add_fake, func, par, group, class_uid] } }] }
-                      - if: { condition: { eq: [{ call: [<.default_buildable, class_uid] }, false] }, then: [{ return: "type ${elem.name} cannot be built (no public constructor without arguments)" }] }
+                      - if: { condition: { eq: [{ call: [<.default_buildable, class_uid] }, false] }, then: [{ return: { call: [<.add_fixture, func, group, class_uid, elem.name] } }] }
                       - decl: [guard, i32, { "-": [func.params.len, 1] }]
                       - decl: [paths, list<string>]
                       - decl: [fine, bool, { call: [<.record_leaves, elem_uid, par.name, func.name, func.params, paths] }]

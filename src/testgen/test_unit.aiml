@@ -28,6 +28,10 @@
       # (`extern int g;` defined elsewhere): "int g"
       - [externs, list<string>]
       - [fakes, list<TestFake>]
+      # the fixture functions (`name`, the class in `base`, the function in
+      # `lines`), and the names of all fixtures tried (also those that failed)
+      - [fixtures, list<TestFake>]
+      - [fixtures_tried, list<string>]
       - [problem, string, ""]
 
 # A constant the IR proves for an expression (src/testgen/model_builder.aiml):
