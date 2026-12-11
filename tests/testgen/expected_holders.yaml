@@ -81,6 +81,6 @@ functions:
   holders::blob_size:
     line: 90
     params:
-      data: { pointer: [object, null] }
-      size: { bounds: [-2147483648, 0, 2147483647], branches: [-1, 1], random: { count: 20, seed: 2365484988 } }
-    combine: pairwise
+      data: { buffers: [null, [], [0], [1, 2, 3], [255, 255, 255]] }
+      size: { length_of: data }
+    combine: each

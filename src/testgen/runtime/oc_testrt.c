@@ -1773,17 +1773,45 @@ static void oc_cell_args_text(const oc_run *run, const int *cell, oc_text *out)
     }
 }
 
+/* The length of the UTF-8 sequence at `text`, 0 when it is not one. */
+static int oc_utf8_length(const unsigned char *text)
+{
+    int count = text[0] >= 0xF0 && text[0] <= 0xF4 ? 4 : text[0] >= 0xE0 ? 3 : text[0] >= 0xC2 ? 2 : 0;
+    int idx;
+    if (text[0] >= 0xF5) {
+        return 0;
+    }
+    for (idx = 1; idx < count; idx++) {
+        if ((text[idx] & 0xC0) != 0x80) {
+            return 0;
+        }
+    }
+    return count;
+}
+
+/* A JSON string: control characters, and bytes that are not UTF-8 (a function
+ * may return any bytes), as \u escapes. */
 static void oc_json_string(oc_text *out, const char *text)
 {
+    const unsigned char *pos = (const unsigned char *)text;
     oc_put(out, "\"");
-    for (; *text != '\0'; text++) {
-        if (*text == '"' || *text == '\\') {
-            oc_put(out, "\\%c", *text);
-        } else if ((unsigned char)*text < 0x20) {
-            oc_put(out, "\\u%04x", (unsigned)(unsigned char)*text);
+    while (*pos != '\0') {
+        if (*pos == '"' || *pos == '\\') {
+            oc_put(out, "\\%c", *pos);
+        } else if (*pos < 0x20) {
+            oc_put(out, "\\u%04x", (unsigned)*pos);
+        } else if (*pos < 0x80) {
+            oc_put(out, "%c", *pos);
         } else {
-            oc_put(out, "%c", *text);
+            int count = oc_utf8_length(pos);
+            if (count == 0) {
+                oc_put(out, "\\u%04x", (unsigned)*pos);
+            } else {
+                oc_put(out, "%.*s", count, (const char *)pos);
+                pos += count - 1;
+            }
         }
+        pos++;
     }
     oc_put(out, "\"");
 }

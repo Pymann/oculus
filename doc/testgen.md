@@ -132,6 +132,7 @@ is not supported (section 9).
 | union (by value or pointer) | the leaves of its first named member (the one C initialises) |
 | `T **` | `pointer: [object, null]`; the harness passes `{object, NULL, NULL, NULL}` (an out parameter or an argv-like list); the first pointer is an output |
 | `void *` | `pointer: [object, null]`; zeroed memory of the harness (`oc_blob`, 1 KiB) |
+| `void *` followed by a length (`len`, `size`, `n`, `*_len` ...) | a buffer of bytes, like `unsigned char *` |
 
 Every parameter is a group of scalar **leaves**; each leaf is one axis of the
 matrix. A pointer leaf gets `null` only when the function tests the pointer

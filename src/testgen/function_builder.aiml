@@ -244,6 +244,22 @@
                       - call: [func.outputs.push, first_out]
                       - call: [func.groups.push, group]
                       - return: ""
+                # void * with a length after it: a buffer of bytes
+                - if:
+                    condition: { "&&": [{ eq: [{ call: [regex.search, "^void$", elem.name] }, 0] }, { call: [<.length_follows, par] }] }
+                    then:
+                      - decl: [bytes, TestAxis]
+                      - set: [bytes.name, par.name]
+                      - set: [bytes.kind, AxisKind.buffer]
+                      - set: [bytes.width, 8]
+                      - set: [bytes.ctype, written.name]
+                      - set: [bytes.element_type, "unsigned char"]
+                      - set: [bytes.element_max, "255"]
+                      - set: [group.shape, ParamShape.buffer]
+                      - set: [group.count, 1]
+                      - call: [func.params.push, bytes]
+                      - call: [func.groups.push, group]
+                      - return: ""
                 # void *: zeroed memory of the harness
                 - if:
                     condition: { eq: [{ call: [regex.search, "^void$", elem.name] }, 0] }
