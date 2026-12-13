@@ -345,8 +345,8 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   struct `oc_acc_<function>` with the pointer type and a friend `oc_open`, and
   explicitly instantiates the runtime's `oc_opener<tag, &Class::method>` (the
   access of names in an explicit instantiation is not checked), all inside the
-  adapter's `OC_SKIP_` guard. A method whose signature names a type of its own
-  class (which may be private itself) is skipped. A lambda in such a method is
+  adapter's `OC_SKIP_` guard. A method whose signature names a private or
+  protected type of its own class is skipped. A lambda in such a method is
   reached the same way.
 - **Subclasses**: a reference or pointer to a class that has no fixture (it
   is abstract through a pure method it inherits, `Expr` under `Node`, or has no

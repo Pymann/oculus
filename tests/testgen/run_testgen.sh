@@ -367,6 +367,9 @@ sed -n '/^  count_owned:/,/^  rank_of:/p' "$WORK/shapes/shapes.yaml" | grep -q '
 # a unique_ptr to the abstract Node: the fake's rank (the stub's values) or -1
 sed -n '/^  rank_of:/,$p' "$WORK/shapes/shapes.yaml" | grep -q 'Node::rank: { bounds' || fail "shapes: rank_of has no stub axis"
 sed -n '/^  rank_of:/,$p' "$WORK/shapes/shapes.yaml" | grep -q -- '- \[-2147483648, 0, 2147483647\]' || fail "shapes: rank_of"
+# Holder::pick names the public Holder::Mode, Holder::peek the private Secret
+sed -n '/^  Holder::pick:/,/^  Holder::peek:/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[1, 2, 1\]' || fail "shapes: Holder::pick"
+sed -n '/^  Holder::peek:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'skipped: "a private method with a private type of its class' || fail "shapes: Holder::peek not skipped"
 
 # 12. The memory mode: linked with oc_memrt.c, --memory finds the overflow, the
 # double free and the leak of heap.c; --fail-alloc 1 lets the first allocation

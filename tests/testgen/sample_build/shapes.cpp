@@ -108,3 +108,17 @@ int count_owned(const std::vector<std::unique_ptr<Mask>> &owned) {
 int rank_of(const std::unique_ptr<Node> &node) {
     return node ? node->rank() : -1;
 }
+
+// a private method with a public type of its class in its signature is
+// opened; one with a private type is skipped
+class Holder {
+public:
+    enum Mode { slow, fast };
+    Holder() = default;
+private:
+    struct Secret {
+        int code;
+    };
+    int pick(Mode mode) { return mode == fast ? 2 : 1; }
+    int peek(const Secret &secret) { return secret.code; }
+};

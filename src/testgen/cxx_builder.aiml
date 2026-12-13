@@ -375,8 +375,18 @@
                 - decl: [closed, string, "a ${rec.access} method"]
                 - if: { condition: { eq: [returned.len, 0] }, then: [{ return: "${closed} whose return type is not known" }] }
                 - if: { condition: { gte: [{ call: [regex.search, "\\((lambda|anonymous|unnamed) ", spaced] }, 0] }, then: [{ return: "${closed} whose type cannot be spelled" }] }
-                # a type of its class may be private itself
-                - if: { condition: { gte: [{ call: [spaced.index_of, "${owner}::"] }, 0] }, then: [{ return: "${closed} with a type of its class in its signature" }] }
+                # a private or protected type of its class cannot be named
+                - if:
+                    condition: { gte: [{ call: [spaced.index_of, "${owner}::"] }, 0] }
+                    then:
+                      - decl: [tix, i32, 0]
+                      - while:
+                          condition: { lt: [tix, <.info.decls.len] }
+                          body:
+                            - decl: [inner, ref<IrDecl>, { at: [<.info.decls, tix] }]
+                            - set: [tix, { "+": [tix, 1] }]
+                            - decl: [hidden, bool, { "&&": [{ eq: [inner.parent_uid, rec.parent_uid] }, { gt: [inner.name.len, 0] }, { gt: [inner.access.len, 0] }, { neq: [{ call: [regex.search, "^public$", inner.access] }, 0] }, { lt: [{ call: [regex.search, "^(CXXMethod|CXXConstructor|CXXDestructor|Field|Var|Function)$", inner.kind] }, 0] }] }]
+                            - if: { condition: { "&&": [hidden, { gte: [{ call: [spaced.index_of, "${owner}::${inner.name}"] }, 0] }] }, then: [{ return: "${closed} with a ${inner.access} type of its class in its signature" }] }
                 - decl: [rest, string, { call: [spaced.substr, returned.len, { "-": [spaced.len, returned.len] }] }]
                 - decl: [pointer, string, "${returned} (*)${rest}"]
                 - if: { condition: is_method, then: [{ set: [pointer, "${returned} (${owner}::*)${rest}"] }] }
