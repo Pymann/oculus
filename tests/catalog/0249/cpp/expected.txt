@@ -1,1 +1,13 @@
 bad.cpp:7:5
+bad_data_pointer.cpp:5:14
+bad_data_union.cpp:12:13
+bad_data_double.cpp:7:5
+bad_data_alias.cpp:6:13
+bad_data_elem.cpp:9:9
+bad_data_field.cpp:13:5
+bad_data_field.cpp:14:5
+bad_flow_branch.cpp:15:16
+bad_flow_branch.cpp:15:27
+bad_form_method.cpp:11:9
+bad_form_lambda.cpp:8:9
+bad_form_macro.cpp:7:12

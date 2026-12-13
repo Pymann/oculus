@@ -1,1 +1,14 @@
 bad.c:5:12
+bad_flow_branch.c:12:14
+bad_flow_loop.c:10:25
+bad_flow_switch.c:8:25
+bad_flow_switch.c:11:25
+bad_flow_switch.c:14:17
+bad_call_wrap.c:5:12
+bad_call_fptr.c:6:12
+bad_data_field.c:10:20
+bad_data_elem.c:6:26
+bad_data_global.c:9:21
+bad_form_atoll.c:5:12
+bad_form_noend.c:7:14
+bad_form_noerrno.c:6:13

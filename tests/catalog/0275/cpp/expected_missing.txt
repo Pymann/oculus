@@ -1,0 +1,2 @@
+bad_call_helper.cpp:5:9
+bad_form_tmpl.cpp:4:7

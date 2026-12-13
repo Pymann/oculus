@@ -1,0 +1,9 @@
+bad_call_helper.c:3:12
+bad_call_xfile.c:7:12
+bad_call_xfile_impl.c:7:12
+bad_data_alias.c:7:12
+bad_data_elem.c:8:12
+bad_data_global.c:8:12
+bad_flow_branch.c:9:12
+bad_flow_loop.c:6:36
+bad_form_macro.c:7:12

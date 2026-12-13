@@ -1,0 +1,8 @@
+bad_call_helper.c:15:14
+bad_call_xfile.c:11:20
+bad_data_field.c:18:23
+bad_data_global.c:11:21
+bad_data_param.c:7:21
+bad_flow_corr.c:10:21
+bad_flow_switch.c:13:21
+bad_form_macro.c:12:18

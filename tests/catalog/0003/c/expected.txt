@@ -1,2 +1,15 @@
 bad.c:10:5
 bad.c:15:5
+bad_data_global.c:5:5
+bad_data_local.c:4:5
+bad_data_field.c:10:5
+bad_data_elem.c:7:9
+bad_data_alias.c:7:5
+bad_flow_branch.c:6:9
+bad_call_helper.c:5:5
+bad_call_xfile.c:10:5
+bad_call_xfile_impl.c:8:5
+bad_call_fptr.c:11:5
+bad_flow_loop.c:10:17
+bad_form_alias.c:10:5
+bad_form_macro.c:7:5

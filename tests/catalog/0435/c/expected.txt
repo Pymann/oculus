@@ -1,1 +1,11 @@
 bad.c:8:27
+bad_data_local.c:10:34
+bad_flow_branch.c:12:28
+bad_flow_loop.c:13:28
+bad_flow_switch.c:17:28
+bad_data_field.c:14:28
+bad_data_global.c:7:28
+bad_data_elem.c:10:28
+bad_call_helper.c:13:28
+bad_data_alias.c:10:28
+bad_call_xfile.c:9:28

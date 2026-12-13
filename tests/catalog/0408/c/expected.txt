@@ -1,2 +1,14 @@
 bad_bank.c:17:5
 bad_bank.c:24:20
+bad_flow_branch.c:19:20
+bad_flow_loop.c:20:20
+bad_flow_switch.c:17:24
+bad_flow_gate.c:20:20
+bad_call_wrap.c:25:5
+bad_call_direct.c:18:30
+bad_call_fptr.c:18:24
+bad_data_param.c:12:20
+bad_data_global.c:17:20
+bad_data_field.c:21:20
+bad_data_elem.c:16:20
+bad_form_macro.c:20:5

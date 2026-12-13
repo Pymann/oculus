@@ -1,0 +1,2 @@
+bad_form_macro.c:8:20
+bad_form_mask.c:6:9

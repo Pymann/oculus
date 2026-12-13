@@ -1,0 +1,4 @@
+bad_call_helper.c:20:34
+bad_call_xfile.c:11:40
+bad_data_alias.c:22:40
+bad_form_macro.c:21:22

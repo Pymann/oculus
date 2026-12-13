@@ -1,0 +1,15 @@
+bad_call_fptr.c:11:22
+bad_call_fptr.c:9:19
+bad_call_helper.c:5:20
+bad_call_helper.c:7:22
+bad_call_wrap.c:19:20
+bad_call_xfile.c:14:20
+bad_call_xfile_impl.c:13:20
+bad_call_xfile_impl.c:15:22
+bad_data_elem.c:12:20
+bad_data_elem.c:15:22
+bad_data_field.c:17:22
+bad_flow_branch.c:13:20
+bad_flow_failed.c:12:20
+bad_flow_loop.c:14:20
+bad_flow_switch.c:26:25

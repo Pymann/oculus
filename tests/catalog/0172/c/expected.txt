@@ -1,2 +1,14 @@
 bad.c:12:16
 bad_buffer.c:15:12
+bad_flow_line.c:11:12
+bad_flow_branch.c:13:16
+bad_flow_loop.c:12:20
+bad_flow_switch.c:16:16
+bad_flow_goto.c:15:12
+bad_flow_corr.c:14:12
+bad_call_helper.c:14:12
+bad_call_xfile.c:18:12
+bad_call_xfile_impl.c:16:12
+bad_call_wrap.c:22:12
+bad_data_alias.c:14:12
+bad_form_macro.c:16:12

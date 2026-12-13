@@ -1,0 +1,5 @@
+bad_call_direct.c:11:11
+bad_call_helper.c:6:5
+bad_call_xfile.c:6:5
+bad_data_alias.c:8:5
+bad_data_param.c:4:5

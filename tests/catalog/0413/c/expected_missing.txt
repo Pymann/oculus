@@ -1,0 +1,9 @@
+bad_call_direct.c:12:9
+bad_call_fptr.c:23:5
+bad_call_fptr.c:7:5
+bad_data_alias.c:10:5
+bad_data_elem.c:8:5
+bad_data_param.c:21:5
+bad_data_param.c:7:5
+bad_flow_early.c:19:9
+bad_flow_early.c:8:5

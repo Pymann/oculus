@@ -1,2 +1,13 @@
 bad.c:6:19
 bad_forms.c:7:25
+bad_flow_branch.c:9:19
+bad_flow_loop.c:9:16
+bad_call_strncpy.c:7:19
+bad_call_printf.c:6:26
+bad_call_helper.c:11:24
+bad_call_xfile.c:9:19
+bad_call_xfile_impl.c:9:25
+bad_data_field.c:11:19
+bad_data_global.c:7:17
+bad_data_alias.c:7:19
+bad_data_memcpy.c:7:19

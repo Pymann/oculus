@@ -1,0 +1,2 @@
+bad_data_global.cpp:2:5
+bad_form_tmpl.cpp:4:7

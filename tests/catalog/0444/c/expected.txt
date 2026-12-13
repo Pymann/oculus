@@ -1,3 +1,13 @@
 bad.c:6:12
 bad_known.c:6:12
 bad_known.c:12:12
+bad_flow_branch.c:9:12
+bad_flow_loop.c:6:18
+bad_call_helper.c:5:12
+bad_data_field.c:10:12
+bad_data_global.c:5:12
+bad_data_elem.c:6:12
+bad_form_promo.c:4:12
+bad_form_compound.c:6:5
+bad_form_div.c:6:12
+bad_form_macro.c:5:12

@@ -1,0 +1,2 @@
+bad_call_helper.c:12:9
+bad_data_alias.c:8:13

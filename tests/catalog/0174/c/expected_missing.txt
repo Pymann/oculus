@@ -1,0 +1,10 @@
+bad_call_helper.c:11:20
+bad_data_field.c:12:16
+bad_data_global.c:8:20
+bad_data_param.c:6:19
+bad_flow_branch.c:10:24
+bad_flow_early.c:9:20
+bad_flow_goto.c:11:14
+bad_flow_loop.c:10:24
+bad_flow_switch.c:12:18
+bad_flow_switch.c:9:18

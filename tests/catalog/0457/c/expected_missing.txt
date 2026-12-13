@@ -1,0 +1,9 @@
+bad_call_fptr.c:10:16
+bad_call_wrap.c:14:20
+bad_call_xfile.c:9:26
+bad_data_alias.c:10:19
+bad_data_elem.c:10:16
+bad_data_elem.c:13:19
+bad_data_field.c:15:19
+bad_flow_branch.c:15:19
+bad_form_compound.c:6:19

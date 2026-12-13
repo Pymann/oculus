@@ -1,2 +1,12 @@
 bad.c:6:12
 bad_implicit.c:6:23
+bad_flow_branch.c:9:12
+bad_flow_loop.c:7:23
+bad_flow_switch.c:16:12
+bad_call_helper.c:5:12
+bad_call_direct.c:13:16
+bad_data_field.c:11:19
+bad_data_global.c:5:12
+bad_data_elem.c:7:19
+bad_form_return.c:6:12
+bad_form_signed.c:6:12

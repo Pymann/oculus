@@ -1,1 +1,11 @@
 bad.cpp:8:12
+bad_flow_branch.cpp:10:12
+bad_flow_loop.cpp:9:35
+bad_flow_switch.cpp:14:17
+bad_call_rvalue.cpp:14:12
+bad_data_param.cpp:11:12
+bad_data_elem.cpp:8:9
+bad_data_unique.cpp:11:12
+bad_form_method.cpp:9:13
+bad_form_lambda.cpp:8:14
+bad_form_tmpl.cpp:8:12

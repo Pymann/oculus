@@ -2,3 +2,13 @@ bad.c:6:5
 bad_paths.c:11:16
 bad_paths.c:19:18
 bad_paths.c:25:12
+bad_flow_branch.c:10:12
+bad_flow_loop.c:8:9
+bad_flow_early.c:11:18
+bad_flow_corr.c:11:16
+bad_call_helper.c:17:5
+bad_call_wrap.c:12:24
+bad_call_xfile.c:6:5
+bad_data_field.c:14:19
+bad_data_alias.c:7:5
+bad_data_param.c:10:5

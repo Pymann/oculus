@@ -1,0 +1,8 @@
+bad_call_fptr.c:7:18
+bad_data_alias.c:5:19
+bad_data_elem.c:7:16
+bad_data_elem.c:8:16
+bad_data_field.c:13:17
+bad_data_global.c:7:18
+bad_form_discard.c:10:5
+bad_form_errno.c:6:18

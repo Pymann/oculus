@@ -1,0 +1,2 @@
+bad_call_helper.c:8:5
+bad_call_wrap.c:10:5

@@ -1,2 +1,12 @@
 bad.c:13:15
 bad_sleep.c:12:15
+bad_flow_branch.c:14:25
+bad_flow_early.c:15:9
+bad_flow_switch.c:17:15
+bad_flow_goto.c:15:16
+bad_call_direct.c:12:15
+bad_call_direct2.c:16:13
+bad_call_helper.c:17:14
+bad_call_xfile.c:13:14
+bad_data_field.c:16:15
+bad_form_macro.c:13:5

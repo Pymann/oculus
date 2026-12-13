@@ -1,1 +1,13 @@
 bad.c:18:9
+bad_flow_early.c:26:9
+bad_flow_branch.c:28:5
+bad_flow_loop.c:36:5
+bad_flow_goto.c:33:5
+bad_data_cond.c:34:9
+bad_data_field.c:26:9
+bad_data_param.c:22:9
+bad_call_helper.c:27:9
+bad_call_wrap.c:27:9
+bad_call_xfile.c:15:9
+bad_call_xfile_impl.c:17:5
+bad_call_fptr.c:34:9

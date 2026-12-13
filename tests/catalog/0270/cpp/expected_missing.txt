@@ -1,0 +1,4 @@
+bad_call_helper.cpp:8:12
+bad_data_field.cpp:10:12
+bad_data_rvalue.cpp:6:12
+bad_form_tmpl.cpp:4:12

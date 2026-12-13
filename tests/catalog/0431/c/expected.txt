@@ -1,1 +1,12 @@
 bad.c:5:18
+bad_data_env.c:10:18
+bad_data_argv.c:10:19
+bad_data_local.c:11:18
+bad_flow_loop.c:11:22
+bad_form_macro.c:7:18
+bad_call_direct.c:5:17
+bad_call_direct2.c:5:17
+bad_data_global.c:7:18
+bad_flow_branch.c:9:18
+bad_call_helper.c:11:36
+bad_call_xfile.c:7:18

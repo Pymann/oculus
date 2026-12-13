@@ -1,0 +1,3 @@
+bad.cpp:9:20
+bad_form_method.cpp:12:17
+bad_form_tmpl.cpp:14:19

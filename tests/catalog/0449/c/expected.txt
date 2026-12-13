@@ -1,2 +1,13 @@
 bad.c:7:35
 bad_other_type.c:7:51
+bad_data_elem.c:5:26
+bad_data_param.c:10:19
+bad_flow_branch.c:11:27
+bad_flow_loop.c:7:38
+bad_data_field.c:15:28
+bad_data_global.c:13:30
+bad_data_alias.c:11:24
+bad_form_alias.c:10:34
+bad_form_macro.c:13:19
+bad_call_helper.c:15:49
+bad_call_direct.c:11:27

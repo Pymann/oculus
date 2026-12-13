@@ -1,0 +1,4 @@
+bad_data_global.cpp:2:5
+bad_data_string.cpp:5:17
+bad_form_lambda.cpp:4:13
+bad_form_tmpl.cpp:4:7

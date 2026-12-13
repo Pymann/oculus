@@ -1,0 +1,20 @@
+#include <errno.h>
+#include <stdlib.h>
+
+static int to_long(const char *text, long *out)
+{
+    errno = 0;
+    *out = strtol(text, NULL, 10);
+    return errno == 0;
+}
+
+int helper_sum(const char *left, const char *right, long *sum)
+{
+    long a;
+    long b;
+    if (!to_long(left, &a) || !to_long(right, &b)) {
+        return 0;
+    }
+    *sum = a + b;
+    return 1;
+}

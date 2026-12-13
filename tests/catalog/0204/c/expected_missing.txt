@@ -1,0 +1,7 @@
+bad_call_helper.c:11:28
+bad_call_wrap.c:14:18
+bad_data_alias.c:7:29
+bad_data_param.c:5:30
+bad_flow_branch.c:10:29
+bad_flow_early.c:9:34
+bad_flow_loop.c:8:42

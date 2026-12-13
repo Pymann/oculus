@@ -1,1 +1,9 @@
 bad.cpp:5:52
+bad_flow_branch.cpp:7:13
+bad_data_static.cpp:4:52
+bad_data_field.cpp:10:58
+bad_form_initlist.cpp:5:62
+bad_call_helper.cpp:10:58
+bad_call_xfile.cpp:5:54
+bad_call_io.cpp:5:60
+bad_form_tmpl.cpp:6:56

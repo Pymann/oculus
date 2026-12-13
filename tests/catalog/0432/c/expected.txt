@@ -1,1 +1,11 @@
 bad.c:7:16
+bad_data_local.c:11:17
+bad_flow_early.c:9:10
+bad_flow_loop.c:9:18
+bad_flow_branch.c:8:20
+bad_data_field.c:14:17
+bad_data_global.c:11:20
+bad_call_wrap.c:12:16
+bad_call_helper.c:6:10
+bad_form_ptr.c:7:31
+bad_form_macro.c:9:9

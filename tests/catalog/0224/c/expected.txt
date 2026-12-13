@@ -1,1 +1,13 @@
 bad.c:16:5
+bad_flow_line.c:10:11
+bad_flow_branch.c:14:11
+bad_flow_loop.c:10:15
+bad_flow_goto.c:9:11
+bad_flow_switch.c:14:15
+bad_flow_corr.c:12:15
+bad_call_xfile.c:11:5
+bad_call_fptr.c:18:5
+bad_call_wrap.c:17:5
+bad_data_field.c:18:11
+bad_data_alias.c:11:11
+bad_form_macro.c:12:5

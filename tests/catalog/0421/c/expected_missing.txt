@@ -1,0 +1,3 @@
+bad_call_fptr.c:6:12
+bad_flow_loop.c:10:25
+bad_form_noerrno.c:6:13

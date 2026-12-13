@@ -1,2 +1,13 @@
 bad.c:5:17
 bad_constant.c:5:17
+bad_flow_branch.c:10:17
+bad_flow_loop.c:8:20
+bad_flow_early.c:8:25
+bad_call_helper.c:5:17
+bad_call_xfile.c:7:17
+bad_data_field.c:10:17
+bad_data_global.c:12:25
+bad_data_local.c:6:17
+bad_data_alias.c:7:17
+bad_form_float.c:5:18
+bad_form_pole.c:5:16

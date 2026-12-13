@@ -1,3 +1,15 @@
 bad.c:4:19
 bad_offsets.c:11:25
 bad_offsets.c:17:27
+bad_flow_loop.c:6:25
+bad_flow_branch.c:8:19
+bad_flow_early.c:8:19
+bad_flow_switch.c:16:18
+bad_call_helper.c:3:19
+bad_call_xfile.c:7:17
+bad_call_xfile_impl.c:7:24
+bad_data_param.c:3:22
+bad_data_field.c:8:19
+bad_data_global.c:5:17
+bad_data_elem.c:4:20
+bad_data_alias.c:5:19
