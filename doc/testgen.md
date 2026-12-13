@@ -196,6 +196,9 @@ static memory, so no constructor is needed). Not stubbed: templates, deleted,
 defaulted and pure functions, friends, conversion operators, functions in an
 anonymous namespace, constructors of classes with const or reference members,
 and functions of libraries outside the project (they come from the library).
+A call into such a library is not stubbed either: the test runs the library's
+code (the harness links the library), so a function that builds LLVM IR gets
+real types and values instead of zeroed ones.
 A stub constructor gives a base without a constructor without arguments its
 arguments (`Engine::Engine() : Part(nullptr)`, pointers null, scalars `{}`). A
 class that holds a `std::unique_ptr` to a record the unit only declares (the
@@ -601,13 +604,22 @@ range; only a specified tensor does.
     "output": "testgen",
     "random_values": 20,
     "max_cases": 64,
-    "instantiate": ["template class stats::Accumulator<double>;"]
+    "instantiate": ["template class stats::Accumulator<double>;"],
+    "fixtures": { "CompilerContext": "test_context()" },
+    "fixture_header": "tests/oc_fixtures.hpp"
   }
 }
 ```
 
 `instantiate` (C++ only): explicit instantiations, as written in C++, to test
 besides the ones the unit makes (section 4.3).
+
+`fixtures` (C++ only): the project's own fixtures, by qualified class name: a
+C++ expression that gives a reference to the object, used instead of the
+generated fixture (section 4.3), for objects that need a set-up the generator
+cannot derive (a code generator with an insertion point). `fixture_header` is
+the header that declares them; the harness includes it, as written, after the
+unit when one of them is used. Null members of the object still get objects.
 
 Everything else lives in the suite, which is the place to edit axes, combine
 mode, `calls`, properties and the oracle per function.

@@ -10,6 +10,11 @@
       # C++: explicit instantiations to test besides those the unit makes, as
       # written in C++ ("template class util::Box<double>;")
       - [instantiate, list<string>]
+      # C++: the project's own fixtures, by qualified class name: an expression
+      # giving a reference to the object (`"CompilerContext": "test_context()"`),
+      # declared in `fixture_header`, which the harness includes where used
+      - [fixtures, map<string:string>]
+      - [fixture_header, string, ""]
 
 # What an axis (or a return value) is: a signed or unsigned integer, a bool, an
 # enum, a buffer of integers, the length of a buffer, nothing (void), floating

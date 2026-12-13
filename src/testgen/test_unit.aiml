@@ -36,6 +36,8 @@
       - [fixtures, list<TestFake>]
       - [fixtures_tried, list<string>]
       - [fixtures_making, list<string>]
+      # testgen.fixture_header when a fixture of testgen.fixtures is used
+      - [fixture_header, string, ""]
       - [problem, string, ""]
 
 # A constant the IR proves for an expression (src/testgen/model_builder.aiml):

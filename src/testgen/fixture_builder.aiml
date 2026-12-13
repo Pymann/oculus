@@ -83,6 +83,13 @@
               args: [[class_uid, i32], [qualified, string], [depth, i32]]
               return: string
               body:
+                # the project's own fixture (testgen.fixtures)
+                - if:
+                    condition: { call: [<.settings.fixtures.has, qualified] }
+                    then:
+                      - set: [<.model.fixture_header, <.settings.fixture_header]
+                      - decl: [given, string, { call: [<.settings.fixtures.get, qualified, ""] }]
+                      - return: "    static ${qualified} &oc_obj = ${given};\n    return oc_obj;"
                 - decl: [accessor, string, { call: [<.singleton_accessor, class_uid, qualified] }]
                 - if: { condition: { gt: [accessor.len, 0] }, then: [{ return: "    return ${accessor};" }] }
                 - decl: [kept, string, "    static ${qualified} &oc_obj = *new ${qualified}"]

@@ -820,6 +820,7 @@
       - if: { condition: model.has_main, then: [{ call: [out.push, "#define main oc_unit_main"] }] }
       - call: [out.push, "#include \"${include}\""]
       - if: { condition: model.has_main, then: [{ call: [out.push, "#undef main"] }] }
+      - if: { condition: { gt: [model.fixture_header.len, 0] }, then: [{ call: [out.push, "#include \"${model.fixture_header}\""] }] }
       - call: [out.push, ""]
       - decl: [eix, i32, 0]
       - while:

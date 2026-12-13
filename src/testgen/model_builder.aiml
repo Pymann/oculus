@@ -67,6 +67,8 @@
             - if: { condition: { eq: [{ call: [regex.search, "^system_header$", file.kind] }, 0] }, then: [{ return: false }] }
             - if: { condition: { eq: [<.roots.len, 0] }, then: [{ return: true }] }
             - decl: [full, string, { call: [io.realpath, file.path] }]
+            # a relative path is relative to the compile command's directory
+            - if: { condition: { "&&": [{ eq: [full.len, 0] }, { neq: [{ call: [file.path.index_of, "/"] }, 0] }] }, then: [{ set: [full, { call: [io.realpath, "${{ at: [<.roots, 0] }}/${file.path}"] }] }] }
             - if: { condition: { eq: [full.len, 0] }, then: [{ set: [full, file.path] }] }
             - decl: [idx, i32, 0]
             - while:
@@ -683,6 +685,8 @@
             - decl: [callee, IrDecl, { at: [<.info.decls, callee_uid] }]
             - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^(Function|CXXMethod)$", callee.kind] }, 0] }, callee.origin.in_system_header, { eq: [{ call: [regex.search, "^__builtin", callee.name] }, 0] }] }, then: [{ return: null }] }
             - if: { condition: { call: [<.defined_here, callee] }, then: [{ return: null }] }
+            # a library's functions outside the project come from the library
+            - if: { condition: { "&&": [{ eq: [{ call: [<.in_main_file, callee.pos.expansion.file_uid] }, false] }, { eq: [{ call: [<.in_project, callee.pos.expansion.file_uid] }, false] }] }, then: [{ return: null }] }
             - decl: [stub_idx, i32, { call: [<.ensure_stub, callee] }]
             - decl: [stub, TestStub, { at: [<.model.stubs, stub_idx] }]
             - if: { condition: { call: [name_listed, func.calls, stub.name] }, then: [{ return: null }] }
