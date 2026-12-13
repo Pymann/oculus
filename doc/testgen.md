@@ -258,7 +258,8 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
 - **Holders**: `std::unique_ptr<T>` and `std::shared_ptr<T>` get a pointer leaf
   (`null` when the function tests it: `!p`, `p == nullptr`) and the leaves of
   `T` (its fields, or `p.value` for a scalar); a `unique_ptr` by value is moved
-  in. `std::optional<T>` of a scalar gets `x.has_value()` and `x.value()`.
+  in; a smart pointer to an abstract class holds a new object of its fake
+  subclass (no leaves besides the pointer). `std::optional<T>` of a scalar gets `x.has_value()` and `x.value()`.
   `std::map` from integers gets `m.keys` (buffers) and from strings `m.key`
   (strings, null: an empty map, plus the literals used with `find`, `at`,
   `count` or `[]`); every key maps to the one value `m.value` (a scalar, or

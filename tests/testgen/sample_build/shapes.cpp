@@ -102,3 +102,9 @@ int count_owned(const std::vector<std::unique_ptr<Mask>> &owned) {
     }
     return found;
 }
+
+// a smart pointer to an abstract class: a new object of its fake subclass,
+// whose rank is the stub Node::rank
+int rank_of(const std::unique_ptr<Node> &node) {
+    return node ? node->rank() : -1;
+}

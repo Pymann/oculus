@@ -363,7 +363,10 @@ done
 sed -n '/^  Counter::clamp:/,/^  Counter::twice:/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[0, 0, 2147483647' || fail "shapes: Counter::clamp"
 # vectors of value-initialised structs and of owned new structs, 0..3 items
 sed -n '/^  count_masks:/,/^  count_owned:/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[0, 1, 2, 3\]' || fail "shapes: count_masks"
-sed -n '/^  count_owned:/,$p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[0, 10, 20, 30\]' || fail "shapes: count_owned"
+sed -n '/^  count_owned:/,/^  rank_of:/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[0, 10, 20, 30\]' || fail "shapes: count_owned"
+# a unique_ptr to the abstract Node: the fake's rank (the stub's values) or -1
+sed -n '/^  rank_of:/,$p' "$WORK/shapes/shapes.yaml" | grep -q 'Node::rank: { bounds' || fail "shapes: rank_of has no stub axis"
+sed -n '/^  rank_of:/,$p' "$WORK/shapes/shapes.yaml" | grep -q -- '- \[-2147483648, 0, 2147483647\]' || fail "shapes: rank_of"
 
 # 12. The memory mode: linked with oc_memrt.c, --memory finds the overflow, the
 # double free and the leak of heap.c; --fail-alloc 1 lets the first allocation
