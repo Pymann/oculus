@@ -199,8 +199,8 @@
                       - if: { condition: { call: [<.derives_from, base, base_uid, { "+": [depth, 1] }] }, then: [{ return: true }] }
                 - return: false
 
-          # C++: a stub that returns a pointer to a class with a fixture returns
-          # the fixture's object, not zeroed memory.
+          # C++: a stub that returns a pointer to a class of the project with a
+          # fixture returns the fixture's object, not zeroed memory.
           - def:
               name: stub_fixtures
               args: []
@@ -227,7 +227,14 @@
                                   - if:
                                       condition: { "&&": [pointee.is_record, { eq: [{ call: [cxx_std_kind, pointee.name] }, 0] }, { lt: [{ call: [pointee.name.index_of, "<"] }, 0] }] }
                                       then:
-                                        - set: [stub.return_fixture, { call: [<.fixture_of, { call: [shape_record_definition, <.info, pointee.decl_uid] }, 1] }]
+                                        # only classes of the project: a library's
+                                        # objects from factories may be broken
+                                        - decl: [class_uid, i32, { call: [shape_record_definition, <.info, pointee.decl_uid] }]
+                                        - if:
+                                            condition: { call: [info_has_decl, <.info, class_uid] }
+                                            then:
+                                              - decl: [klass, ref<IrDecl>, { at: [<.info.decls, class_uid] }]
+                                              - if: { condition: { call: [<.in_project, klass.pos.expansion.file_uid] }, then: [{ set: [stub.return_fixture, { call: [<.fixture_of, class_uid, 1] }] }] }
 
           # The arguments of the first `needed` parameters of constructor
           # `ctor_uid`, joined; contains "?" when one cannot be given.
