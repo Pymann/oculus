@@ -88,9 +88,9 @@
           # A public static method of any class that returns a pointer to the
           # class or to a class derived from it (`llvm::ConstantInt::getTrue(ctx)`
           # for llvm::Value) and whose arguments can all be given, none of them a
-          # null pointer: the call, "" when there is none.  The fewest parameters
-          # first, then the fewest value-initialised ones, the class itself before
-          # a derived one.
+          # null pointer: the call, "" when there is none.  Ranked by parameters,
+          # a value-initialised argument (`{}`, an empty ArrayRef) counting as
+          # three more, the class itself before a derived one.
           - def:
               name: static_factory
               args: [[class_uid, i32], [depth, i32]]
@@ -120,7 +120,7 @@
                                 condition: { "&&": [{ lt: [{ call: [args.index_of, "?"] }, 0] }, { lt: [{ call: [args.index_of, "nullptr"] }, 0] }] }
                                 then:
                                   - decl: [zeros, list<string>, { call: [regex.find_all, "\\{\\}", args] }]
-                                  - decl: [score, i32, { "+": [{ "*": [get.param_count, 10] }, { "+": [{ "*": [zeros.len, 3] }, kin] }] }]
+                                  - decl: [score, i32, { "+": [{ "*": [get.param_count, 10] }, { "+": [{ "*": [zeros.len, 30] }, kin] }] }]
                                   - if:
                                       condition: { lt: [score, best_score] }
                                       then:

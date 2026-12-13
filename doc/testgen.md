@@ -339,8 +339,9 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   the class or of a class derived from it (6 levels) that returns a non-const
   pointer and takes at most 4 parameters that fixtures or `{}` can give
   (`Box::make(Context &)` for `Shape`, `Type::getVoidTy(LLVMContext &)`); the
-  one with the fewest parameters is taken, the class itself before a derived
-  one; members of template instances are not used. The object is made once per
+  one with the fewest parameters is taken, a value-initialised argument (`{}`,
+  such as an empty `ArrayRef`) counting as three more, the class itself before
+  a derived one; members of template instances are not used. The object is made once per
   cell (the cell's forked process) and never destroyed.
 - **Private and protected methods** (and static ones) are tested like public
   ones, called through a pointer to the method: the harness declares a tag
