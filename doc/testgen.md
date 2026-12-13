@@ -257,6 +257,11 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   A vector of strings gets a `strings` axis without null whose texts are split
   at spaces (`"a b"` is `{"a", "b"}`, `""` the empty vector), plus `a b` and
   `x y z`.
+  A `std::string` member of a struct or class leaf (public, C++) is a text
+  leaf without null (`sym.type_name`), with the literals the function compares
+  that member with (`sym->type_name == "map"`, the prefix of
+  `type_name.rfind("dyn_array<", 0)`); after the call, or in a returned
+  record, it is a text output.
   A returned `std::string` is the text output `returns`, a returned vector
   `returns.size()`.
 - **Holders**: `std::unique_ptr<T>` and `std::shared_ptr<T>` get a pointer leaf

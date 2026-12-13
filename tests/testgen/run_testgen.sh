@@ -382,6 +382,10 @@ sed -n '/^  sum_floats:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'r
 grep -q 'oc_obj.source.reset(&oc_fixfake_gen_Source());' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: Station's source not filled"
 grep -q '^namespace gen {' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: fake of gen::Source not in namespace gen"
 sed -n '/^  station_reading:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[-2147483648, 0, 2147483647\]' || fail "shapes: station_reading"
+# a std::string member: a text leaf with the compared texts
+grep -q 'sym.type_name: { strings: \[.*"dyn_array<", "map"\] }' "$WORK/shapes/shapes.yaml" || fail "shapes: no text leaf for Symbol::type_name"
+sed -n '/^  classify:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 1 }' || fail "shapes: classify never sees the prefix"
+sed -n '/^  classify:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 2 }' || fail "shapes: classify never sees map"
 # the project's own fixture (testgen.fixtures): Station from test_station() of
 # testgen.fixture_header, its null source still filled; base 5
 mkdir -p "$WORK/own"

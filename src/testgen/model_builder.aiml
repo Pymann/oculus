@@ -289,6 +289,28 @@
             - decl: [ftype, IrType, { at: [<.info.types, field_canon] }]
             - decl: [name, string, "${prefix}.${field.name}"]
             - decl: [member, string, "${path}.${field.name}"]
+            # C++: a std::string member is a text leaf without null, with the
+            # texts the function compares the member with
+            - if:
+                condition: { "&&": [<.model.cplusplus, { eq: [{ call: [cxx_std_kind, ftype.name] }, 1] }] }
+                then:
+                  - decl: [words, TestAxis, { call: [<.text_axis, field] }]
+                  - set: [words.name, name]
+                  - set: [words.ctype, "std::string"]
+                  - set: [words.nullable, false]
+                  - decl: [kept, list<string>]
+                  - decl: [given, list<string>, words.texts]
+                  - decl: [wix, i32, 0]
+                  - while:
+                      condition: { lt: [wix, given.len] }
+                      body:
+                        - decl: [one, string, { at: [given, wix] }]
+                        - if: { condition: { neq: [{ call: [regex.search, "^null$", one] }, 0] }, then: [{ call: [kept.push, one] }] }
+                        - set: [wix, { "+": [wix, 1] }]
+                  - set: [words.texts, kept]
+                  - call: [<.walk_leaves.push, words]
+                  - call: [<.walk_paths.push, member]
+                  - return: null
             - if:
                 condition: ftype.is_record
                 then:

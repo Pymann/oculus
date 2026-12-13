@@ -319,6 +319,8 @@
     return: string
     body:
       - if: { condition: { eq: [axis.kind, AxisKind.floating] }, then: [{ return: "(${ctype})arg[${idx}].real" }] }
+      # a std::string member (src/testgen/model_builder.aiml field_leaf)
+      - if: { condition: { eq: [axis.kind, AxisKind.text] }, then: [{ return: "std::string(arg[${idx}].text != 0 ? arg[${idx}].text : \"\")" }] }
       - return: "(${ctype})arg[${idx}].value"
 
 # The tables of the runtime for one function: its leaves and its outputs.

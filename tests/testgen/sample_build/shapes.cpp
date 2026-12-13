@@ -179,3 +179,22 @@ int station_reading(Station &station) {
     }
     return station.base + station.source->level(nullptr);
 }
+
+#include <string>
+
+// a std::string member is a text leaf with the texts the function compares
+// it with ("map", the prefix "dyn_array<"); returned, an output text
+struct Symbol {
+    bool is_const;
+    std::string type_name;
+};
+
+int classify(const Symbol *sym) {
+    if (sym == nullptr) {
+        return -1;
+    }
+    if (sym->type_name.rfind("dyn_array<", 0) == 0) {
+        return 1;
+    }
+    return sym->type_name == "map" ? 2 : 0;
+}
