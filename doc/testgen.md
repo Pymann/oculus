@@ -274,21 +274,25 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   template; its instantiations are tested.
 - **Lambdas**: the call operator of a lambda gets a matrix of its own, keyed
   `<enclosing function>::lambda_<line>_<column>` (`lambda_<line>_<column>` at
-  namespace scope). The harness includes a copy of the unit,
-  `OUT_DIR/oc_unit/<file>`, in which `oc_lambda_keep<N>() * ` is written before
-  each such lambda on the same line (`#line` keeps the source's name and lines);
-  the first closure made there is copied and kept. A cell first calls the
-  enclosing function with the cell's values for its parameters (leaves
-  `<enclosing>.<leaf>`, the object of a method too; its result and exceptions
-  ignored), then calls the kept closure with the lambda's own leaves. A lambda
-  at namespace scope is made before main. When the values do not reach the
+  namespace scope; in a macro the place of the use, then the place in the
+  macro body). The harness includes a copy of the unit,
+  `OUT_DIR/oc_unit/<file>`, in which `oc_lambda_keep<__LINE__ * 2^20 + S>() * `
+  is written where each such lambda is spelled, on the same line (`#line` keeps
+  the source's name and lines; in a macro body `__LINE__` tells the uses
+  apart). A cell first calls the enclosing function with the cell's values for
+  its parameters (leaves `<enclosing>.<leaf>`, the object of a method too; its
+  result and exceptions ignored). A lambda that captures only by copy is then
+  called on a kept copy of the first closure made there; a lambda that captures
+  by reference or `this` is called where it is made, while what it captures is
+  alive, and the enclosing function is left by an exception. A lambda at
+  namespace scope is made before main. When the values do not reach the
   lambda, the cell exits with code 125 (`OC_LAMBDA_NOT_MADE`). Left out:
-  lambdas that capture by reference or `this` (gone once the enclosing
-  function returns), generic lambdas, lambdas written in macros, in templates,
-  in other lambdas, in class or variable initializers, called or used by an
-  operator where they are written. The build still adds `-I <directory of the
-  source>` for the unit's own includes; an LCOV trace of the copy is read as
-  the source (`testgen report` follows its `#line`; `llvm-cov` names the copy).
+  generic lambdas, lambdas in templates, in other lambdas, in class or variable
+  initializers, called or used by an operator where they are written, and
+  lambdas of a macro used twice on one line or in a template. The build still
+  adds `-I <directory of the source>` for the unit's own includes; an LCOV
+  trace of the copy is read as the source (`testgen report` follows its
+  `#line`; `llvm-cov` names the copy).
 - **Parameters without a name** get the leaf name `unnamed<position>` and any
   value of their type.
 - **Vectors of pointers**: `std::vector<T *>` gets the leaf `<name>.size()`

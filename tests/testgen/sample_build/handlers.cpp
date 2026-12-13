@@ -1,6 +1,7 @@
 // Sample for testgen (tests/testgen/run_testgen.sh): lambdas.  A handler table
-// filled by register_all, a closure that copies its capture, a lambda at
-// namespace scope, and one that captures by reference (left out).
+// filled by register_all (also through a macro), a closure that copies its
+// capture, a lambda at namespace scope, and one that captures by reference
+// (called where it is made).
 #include <functional>
 #include <map>
 #include <string>
@@ -25,6 +26,9 @@ static int raw_of(Value *value)
     return value != nullptr ? value->raw() : -1;
 }
 
+#define REGISTER_SCALED(table, name, factor) \
+    (table).funcs[name] = [](Table &self, const std::vector<Value *> &args) { return self.base * (factor) + (int)args.size(); }
+
 void register_all(Table &table)
 {
     table.funcs["sum"] = [](Table &, const std::vector<Value *> &args) -> int {
@@ -34,6 +38,8 @@ void register_all(Table &table)
         return raw_of(args[0]) + raw_of(args[1]);
     };
     table.funcs["base"] = [](Table &self, const std::vector<Value *> &args) { return self.base + (int)args.size(); };
+    REGISTER_SCALED(table, "twice", 2);
+    REGISTER_SCALED(table, "thrice", 3);
 }
 
 std::function<int(int)> make_adder(int step)
@@ -57,7 +63,10 @@ int weigh_none()
 int count_with(int limit)
 {
     int seen = 0;
-    auto bump = [&seen](int step) { seen += step; };
+    auto bump = [&seen, limit](int step) {
+        seen += step;
+        return seen > limit ? limit : seen;
+    };
     for (int idx = 0; idx < limit && idx < 3; idx++) {
         bump(1);
     }

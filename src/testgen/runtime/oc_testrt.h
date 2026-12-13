@@ -164,7 +164,8 @@ double oc_real(long long bits);
  * closure the unit makes there is kept (when it can be copied), and its type
  * becomes known to the adapter through the friend oc_lambda_type, which
  * oc_lambda_seen defines when the keep call is compiled.  OC_LAMBDA(N) is a
- * pointer to the kept closure, 0 before one was made. */
+ * pointer to the kept closure, 0 before one was made; OC_LAMBDA_TYPE(N) its
+ * type. */
 #include <stdlib.h>
 #include <type_traits>
 #include <utility>
@@ -175,36 +176,51 @@ double oc_real(long long bits);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wnon-template-friend"
 #endif
-template <int Id> struct oc_lambda_tag {
+template <long long Id> struct oc_lambda_tag {
     friend auto oc_lambda_type(oc_lambda_tag<Id>);
 };
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
-template <int Id, class T> struct oc_lambda_seen {
+template <long long Id, class T> struct oc_lambda_seen {
     friend auto oc_lambda_type(oc_lambda_tag<Id>) { return (T *)0; }
 };
-template <int Id> struct oc_lambda_slot {
+/* `visit`, when set, is called with the closure where it is made (a lambda
+ * that captures by reference); the keep call then throws oc_lambda_done to
+ * leave the enclosing function. */
+struct oc_lambda_done {};
+template <long long Id> struct oc_lambda_slot {
     static void *object;
+    static void (*visit)(void *closure, void *context);
+    static void *context;
 };
-template <int Id> void *oc_lambda_slot<Id>::object = 0;
-template <int Id, class T> void oc_lambda_put(const T &closure, std::true_type)
+template <long long Id> void *oc_lambda_slot<Id>::object = 0;
+template <long long Id> void (*oc_lambda_slot<Id>::visit)(void *, void *) = 0;
+template <long long Id> void *oc_lambda_slot<Id>::context = 0;
+template <long long Id, class T> void oc_lambda_put(const T &closure, std::true_type)
 {
     if (oc_lambda_slot<Id>::object == 0) {
         oc_lambda_slot<Id>::object = new T(closure);
     }
 }
-template <int Id, class T> void oc_lambda_put(const T &, std::false_type) {}
-template <int Id> struct oc_lambda_keep {
+template <long long Id, class T> void oc_lambda_put(const T &, std::false_type) {}
+template <long long Id> struct oc_lambda_keep {
     /* the default argument instantiates oc_lambda_seen where the call is */
     template <class L, class T = typename std::decay<L>::type, int = sizeof(oc_lambda_seen<Id, T>)>
     T operator*(L &&closure) const
     {
         oc_lambda_put<Id, T>(closure, typename std::is_copy_constructible<T>::type());
+        if (oc_lambda_slot<Id>::visit != 0) {
+            void (*visit)(void *, void *) = oc_lambda_slot<Id>::visit;
+            oc_lambda_slot<Id>::visit = 0;
+            visit(const_cast<void *>(static_cast<const void *>(&closure)), oc_lambda_slot<Id>::context);
+            throw oc_lambda_done();
+        }
         return std::forward<L>(closure);
     }
 };
-#define OC_LAMBDA(Id) ((typename std::remove_pointer<decltype(oc_lambda_type(oc_lambda_tag<Id>{}))>::type *)oc_lambda_slot<Id>::object)
+#define OC_LAMBDA_TYPE(Id) typename std::remove_pointer<decltype(oc_lambda_type(oc_lambda_tag<Id>{}))>::type
+#define OC_LAMBDA(Id) ((OC_LAMBDA_TYPE(Id) *)oc_lambda_slot<Id>::object)
 #endif
 
 #endif

@@ -310,14 +310,14 @@ grep -q '"crashed": [1-9]' "$WORK/words/result.json" && fail "words: crashed cel
 grep -q '{ at: \[6, 1\], value: 3 }' "$WORK/words/words.yaml" || fail "words: the words of x y z"
 
 # lambdas: called on a copy of the closure the unit made (the harness includes
-# oc_unit/handlers.cpp); a lambda that captures by reference is left out
+# oc_unit/handlers.cpp), one per use of a macro that spells a lambda; a lambda
+# that captures by reference is called where count_with makes it
 "$OCULUS" testgen --std c++17 -o "$WORK/handlers" "$SAMPLE_BUILD/handlers.cpp" 2>/dev/null || fail "handlers: generate: exit $?"
-for key in register_all::lambda_30_26 register_all::lambda_36_27 make_adder::lambda_41_12 lambda_44_21; do
+for key in register_all::lambda_34_26 register_all::lambda_40_27 register_all::lambda_41_5_30_27 register_all::lambda_42_5_30_27 make_adder::lambda_47_12 lambda_50_21 count_with::lambda_66_17; do
     grep -q "^  $key:" "$WORK/handlers/handlers.yaml" || fail "handlers: no $key"
 done
-grep -q 'skipped: "a lambda that captures by reference' "$WORK/handlers/handlers.yaml" || fail "handlers: the lambda capturing by reference is not left out"
-[ "$(grep -c 'skipped' "$WORK/handlers/handlers.yaml")" = 1 ] || fail "handlers: more than one function skipped"
-grep -q 'oc_lambda_keep<[0-9]*>() \* \[step\]' "$WORK/handlers/oc_unit/handlers.cpp" || fail "handlers: the copy does not keep the closure"
+grep -q 'skipped' "$WORK/handlers/handlers.yaml" && fail "handlers: a function was skipped"
+grep -q 'oc_lambda_keep<__LINE__ \* 1048576LL + [0-9]*>() \* \[step\]' "$WORK/handlers/oc_unit/handlers.cpp" || fail "handlers: the copy does not keep the closure"
 "$CC" -std=c99 -Wall -Wextra -Werror -c "$WORK/handlers/oc_testrt.c" -o "$WORK/handlers/oc_testrt.o" &&
 "$CXX" -std=c++17 -Wall -Wextra -Werror -I"$WORK/handlers" -I"$SAMPLE_BUILD" \
     "$WORK/handlers/handlers_harness.cpp" "$WORK/handlers/oc_testrt.o" -o "$WORK/handlers/handlers_test" || fail "handlers: build"
@@ -325,7 +325,9 @@ grep -q 'oc_lambda_keep<[0-9]*>() \* \[step\]' "$WORK/handlers/oc_unit/handlers.
 (cd "$WORK/handlers" && ./handlers_test --suite handlers.yaml --result result.json --quiet) || fail "handlers: check: exit $?"
 grep -q '"crashed": [1-9]' "$WORK/handlers/result.json" && fail "handlers: crashed cells"
 # the size of the list of items: one per item, with weight 0
-sed -n '/^  lambda_44_21:/,/^  weigh_none:/p' "$WORK/handlers/handlers.yaml" | grep -q 'returns: \[0, 1, 2, 3\]' || fail "handlers: weigh"
+sed -n '/^  lambda_50_21:/,/^  weigh_none:/p' "$WORK/handlers/handlers.yaml" | grep -q 'returns: \[0, 1, 2, 3\]' || fail "handlers: weigh"
+# bump(step) on the fresh seen of count_with(limit): limit 0 caps at 0, else step
+sed -n '/^  count_with::lambda_66_17:/,$p' "$WORK/handlers/handlers.yaml" | grep -q 'oracle: recorded' || fail "handlers: count_with's lambda not recorded"
 # a mutant: make_adder's lambda adds step + 1; the recorded closure must catch it
 sed -i 's/value + step;/value + step + 1;/' "$WORK/handlers/oc_unit/handlers.cpp"
 "$CXX" -std=c++17 -I"$WORK/handlers" -I"$SAMPLE_BUILD" \

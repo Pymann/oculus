@@ -39,6 +39,7 @@
       - [type_indexed, i32, 0]
       # lambda_node: the LambdaExpr node at "file:line:column" (+1), built once
       - [lambda_index, map<string:i32>]
+      - [lambda_uses, map<string:i32>]
       - [lambda_indexed, bool, false]
     methods:
       - def:

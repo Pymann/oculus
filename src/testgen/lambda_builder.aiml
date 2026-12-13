@@ -1,13 +1,16 @@
 # Lambdas in the test model builder (doc/testgen.md section 4.3): the call
-# operator of a lambda is tested on a copy of a closure the unit made.  The
-# harness includes a copy of the unit in which `oc_lambda_keep<N>() *` is
-# written before the lambda (src/testgen/lambda_unit.aiml); each cell first
-# calls the enclosing function with the cell's values for its parameters (a
-# lambda at namespace scope is made before main), then calls the kept closure.
-# Left out: lambdas that capture by reference or `this` (gone once the
-# enclosing function returns), generic lambdas, lambdas in macros, in
-# templates, in other lambdas, in class or variable initializers, and lambdas
-# called or used by an operator where they are written.
+# operator of a lambda is tested on a closure the unit made.  The harness
+# includes a copy of the unit in which `oc_lambda_keep<__LINE__ * 2^20 + S>() *`
+# is written where the lambda is spelled (src/testgen/lambda_unit.aiml; in a
+# macro body __LINE__ tells the uses apart); each cell first calls the
+# enclosing function with the cell's values for its parameters (a lambda at
+# namespace scope is made before main), then calls a kept copy of the closure.
+# A lambda that captures by reference or `this` is called where the enclosing
+# function makes it, while what it captures is alive; the enclosing function
+# is then left by an exception (oc_lambda_done).  Left out: generic lambdas,
+# lambdas in templates, in other lambdas, in class or variable initializers,
+# lambdas called or used by an operator where they are written, and lambdas of
+# a macro used twice on one line or in a template.
 # Methods of the builder instance of TestgenBuild (src/testgen/build_group.aiml).
 
 - import: "src/ir/ir.aiml"
@@ -19,8 +22,22 @@
     instances:
       - instance: builder
         methods:
+          # The key of a lambda's place: where it is used and where it is spelled
+          # (the same outside macros).
+          - def:
+              name: lambda_place
+              args: [[place, IrSrcPos]]
+              return: string
+              body:
+                - decl: [used, IrPos, place.expansion]
+                - decl: [spelled, IrPos, place.spelling]
+                - return: "${used.file_uid}:${used.line}:${used.column}/${spelled.file_uid}:${spelled.line}:${spelled.column}"
+
           # The LambdaExpr node written where the closure class `closure` is
-          # declared (the `[`), -1 when there is none.
+          # declared (the `[`), -1 when there is none.  Indexed once, with each
+          # spelling in a macro body counted per line it is used on (`lambda_uses`;
+          # the harness tells the uses apart by __LINE__) and marked when a use is
+          # in a template (`lambda_uses` 1000).
           - def:
               name: lambda_node
               args: [[closure, IrDecl]]
@@ -39,10 +56,25 @@
                             - if:
                                 condition: { eq: [{ call: [regex.search, "^LambdaExpr$", one.kind] }, 0] }
                                 then:
-                                  - decl: [spot, IrPos, one.pos.expansion]
-                                  - call: [<.lambda_index.set, "${spot.file_uid}:${spot.line}:${spot.column}", nix]
-                - decl: [place, IrPos, closure.pos.expansion]
-                - return: { "-": [{ call: [<.lambda_index.get, "${place.file_uid}:${place.line}:${place.column}", 0] }, 1] }
+                                  - call: [<.lambda_index.set, { call: [<.lambda_place, one.pos] }, nix]
+                                  - decl: [spelled, IrPos, one.pos.spelling]
+                                  - decl: [spelling, string, "${spelled.file_uid}:${spelled.line}:${spelled.column}"]
+                                  - decl: [use_key, string, "${spelling}@${one.pos.expansion.line}"]
+                                  - decl: [uses, i32, { "+": [{ call: [<.lambda_uses.get, use_key, 0] }, 1] }]
+                                  - call: [<.lambda_uses.set, use_key, uses]
+                                  - if: { condition: { gt: [uses, 1] }, then: [{ call: [<.lambda_uses.set, spelling, 1000] }] }
+                                  - if: { condition: { call: [<.lambda_in_template, one.function_uid] }, then: [{ call: [<.lambda_uses.set, spelling, 1000] }] }
+                - return: { "-": [{ call: [<.lambda_index.get, { call: [<.lambda_place, closure.pos] }, 0] }, 1] }
+
+          # Whether function `fn_uid` is a template or in one.
+          - def:
+              name: lambda_in_template
+              args: [[fn_uid, i32]]
+              return: bool
+              body:
+                - if: { condition: { eq: [{ call: [info_has_decl, <.info, fn_uid] }, false] }, then: [{ return: false }] }
+                - decl: [owner, ref<IrDecl>, { at: [<.info.decls, fn_uid] }]
+                - return: { "||": [{ gt: [owner.template_state.len, 0] }, { gte: [{ call: [regex.search, "type-parameter-|\\[[A-Za-z_]", owner.type_key] }, 0] }] }
 
           # Why the lambda of node `nix` cannot be kept and called, else "".
           - def:
@@ -53,11 +85,11 @@
                 - decl: [node, ref<IrNode>, { at: [<.info.nodes, nix] }]
                 - decl: [spelled, IrPos, node.pos.spelling]
                 - decl: [placed, IrPos, node.pos.expansion]
-                - if: { condition: { "||": [node.from_macro, { neq: [spelled.line, placed.line] }, { neq: [spelled.column, placed.column] }] }, then: [{ return: "a lambda written in a macro" }] }
-                - if: { condition: { eq: [{ call: [<.in_main_file, placed.file_uid] }, false] }, then: [{ return: "a lambda outside the unit's own file" }] }
+                - if: { condition: { "||": [{ eq: [{ call: [<.in_main_file, placed.file_uid] }, false] }, { eq: [{ call: [<.in_main_file, spelled.file_uid] }, false] }] }, then: [{ return: "a lambda outside the unit's own file" }] }
+                - if: { condition: { gt: [{ call: [<.lambda_uses.get, "${spelled.file_uid}:${spelled.line}:${spelled.column}", 0] }, 999] }, then: [{ return: "a lambda of a macro used twice on one line or in a template" }] }
                 - if: { condition: { eq: [{ call: [regex.search, "^generic$", node.detail] }, 0] }, then: [{ return: "a generic lambda (auto parameters)" }] }
                 - if: { condition: { eq: [{ call: [regex.search, "^by_copy$", node.detail] }, 0] }, then: [{ return: "" }] }
-                - if: { condition: { eq: [{ call: [regex.search, "^by_reference$", node.detail] }, 0] }, then: [{ return: "a lambda that captures by reference or this (gone once the enclosing function returns)" }] }
+                - if: { condition: { eq: [{ call: [regex.search, "^by_reference$", node.detail] }, 0] }, then: [{ return: "" }] }
                 - return: "a lambda whose captures are not known"
 
           # Why the lambda of node `nix` cannot be prefixed where it is written:
@@ -89,7 +121,13 @@
                 - decl: [nix, i32, { call: [<.lambda_node, closure] }]
                 - if: { condition: { lt: [nix, 0] }, then: [{ return: "${lambda_msg}: its expression is not known" }] }
                 - decl: [node, ref<IrNode>, { at: [<.info.nodes, nix] }]
-                - decl: [place, string, "lambda_${node.pos.expansion.line}_${node.pos.expansion.column}"]
+                - decl: [used, IrPos, node.pos.expansion]
+                - decl: [spelled, IrPos, node.pos.spelling]
+                # where it is used; in a macro also where the macro spells it
+                - decl: [lambda_name, string, "lambda_${used.line}_${used.column}"]
+                - decl: [in_macro, bool, { "||": [{ neq: [spelled.line, used.line] }, { neq: [spelled.column, used.column] }] }]
+                - if: { condition: in_macro, then: [{ set: [lambda_name, "${lambda_name}_${spelled.line}_${spelled.column}"] }] }
+                - decl: [place, string, lambda_name]
                 - if: { condition: { call: [info_has_decl, <.info, closure.parent_uid] }, then: [{ set: [place, "${{ call: [cxx_qualified, <.info, closure.parent_uid] }}::${place}"] }] }
                 - set: [func.key, place]
                 - set: [func.name, place]
@@ -97,15 +135,22 @@
                 - decl: [unfit, string, { call: [<.lambda_unfit, nix] }]
                 - if: { condition: { eq: [unfit.len, 0] }, then: [{ set: [unfit, { call: [<.lambda_bound, nix] }] }] }
                 - if: { condition: { gt: [unfit.len, 0] }, then: [{ return: unfit }] }
-                - if: { condition: { gte: [node.pos.expansion.column, 4096] }, then: [{ return: "a lambda past column 4095" }] }
+                - if: { condition: { gte: [spelled.column, 4096] }, then: [{ return: "a lambda past column 4095" }] }
                 - set: [func.lambda_id, nix]
-                - set: [func.lambda_line, node.pos.expansion.line]
-                - set: [func.lambda_column, node.pos.expansion.column]
+                - set: [func.lambda_visit, { eq: [{ call: [regex.search, "^by_reference$", node.detail] }, 0] }]
+                # the copy is changed where the lambda is spelled; its slot is told
+                # apart by the line it is used on (__LINE__ in a macro)
+                - set: [func.lambda_line, spelled.line]
+                - set: [func.lambda_column, spelled.column]
+                - decl: [slot, i64, used.line]
+                - set: [slot, { "+": [{ "*": [slot, 1048576] }, { "+": [{ "*": [{ "%": [spelled.line, 256] }, 4096] }, spelled.column] }] }]
+                - set: [func.lambda_slot, "${slot}LL"]
                 - set: [func.callee, "(*oc_lam)"]
                 - set: [func.receiver, ""]
                 - if: { condition: { eq: [{ call: [info_has_decl, <.info, closure.parent_uid] }, false] }, then: [{ return: "" }] }
                 - decl: [outer, IrDecl, { at: [<.info.decls, closure.parent_uid] }]
                 - if: { condition: { eq: [{ call: [regex.search, "^(Namespace|TranslationUnit|LinkageSpec)$", outer.kind] }, 0] }, then: [{ return: "" }] }
+                - if: { condition: { "&&": [func.lambda_visit, { eq: [outer.name.len, 0] }] }, then: [{ return: "a lambda without an enclosing function" }] }
                 - if: { condition: { neq: [{ call: [regex.search, "^(Function|CXXMethod)$", outer.kind] }, 0] }, then: [{ return: "a lambda in a class or variable initializer (${outer.kind})" }] }
                 - if: { condition: outer.is_main, then: [{ return: "a lambda of main" }] }
                 - if: { condition: { "||": [{ gt: [outer.template_state.len, 0] }, { gte: [{ call: [regex.search, "type-parameter-|\\[[A-Za-z_]", outer.type_key] }, 0] }] }, then: [{ return: "a lambda in a template" }] }
@@ -117,7 +162,7 @@
                 - decl: [made, TestFunction, { call: [<.build_function, outer] }]
                 - if: { condition: { gt: [made.skipped.len, 0] }, then: [{ return: "its enclosing function ${made.key}: ${made.skipped}" }] }
                 # an overload: the enclosing function's key has its signature
-                - set: [place, "${made.key}::lambda_${func.lambda_line}_${func.lambda_column}"]
+                - set: [place, "${made.key}::${lambda_name}"]
                 - set: [func.key, place]
                 - set: [func.name, place]
                 - set: [func.ident, { call: [cxx_ident, place] }]

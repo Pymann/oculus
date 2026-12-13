@@ -1,7 +1,8 @@
 # The copy of a C++ unit whose lambdas are tested (doc/testgen.md section 4.3):
-# `oc_lambda_keep<N>() * ` is written before each such lambda, on the same
-# line, so the lines stay those of the source; `#line` keeps its name in
-# diagnostics.  The harness includes the copy (OUT_DIR/oc_unit/<file>) in
+# `oc_lambda_keep<__LINE__ * 2^20 + S>() * ` is written where each such lambda
+# is spelled (S from the spelling's line and column; in a macro body __LINE__
+# is the line the macro is used on), on the same line, so the lines stay those
+# of the source; `#line` keeps its name in diagnostics.  The harness includes the copy (OUT_DIR/oc_unit/<file>) in
 # place of the source; the build still adds -I <directory of the source> for
 # the unit's own quoted includes.
 
@@ -46,7 +47,7 @@
                       condition: { eq: [{ call: [numbers.has, "${place}"] }, 0] }
                       then:
                         - call: [places.push, place]
-                        - call: [numbers.set, "${place}", func.lambda_id]
+                        - call: [numbers.set, "${place}", 1]
       - call: [places.sort]
       - decl: [lines, list<string>, { call: [text.split, "\n"] }]
       # from the last place back, so the columns before it stay right
@@ -66,9 +67,9 @@
                       condition: { "&&": [{ gte: [column, 1] }, { lte: [column, row.len] }] }
                       then:
                         - decl: [cut, i32, { "-": [column, 1] }]
-                        - decl: [number, i32, { call: [numbers.get, "${place}", 0] }]
+                        - decl: [spelled, i32, { "+": [{ "*": [{ "%": [line_no, 256] }, 4096] }, column] }]
                         - decl: [head, string, { call: [row.substr, 0, cut] }]
                         - decl: [tail, string, { call: [row.substr, cut, { "-": [row.len, cut] }] }]
-                        - idx: [lines, { "-": [line_no, 1] }, "${head}oc_lambda_keep<${number}>() * ${tail}"]
+                        - idx: [lines, { "-": [line_no, 1] }, "${head}oc_lambda_keep<__LINE__ * 1048576LL + ${spelled}>() * ${tail}"]
       - decl: [body, string, { call: [lines.join, "\n"] }]
       - return: "#line 1 \"${source_path}\"\n${body}"

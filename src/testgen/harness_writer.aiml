@@ -632,8 +632,35 @@
     return: void
     body:
       - if: { condition: { gt: [func.enclosing_call.len, 0] }, then: [{ call: [out.push, "    try { (void)${func.enclosing_call}(${outer_args}); } catch (...) {}"] }] }
-      - call: [out.push, "    auto *oc_lam = OC_LAMBDA(${func.lambda_id});"]
+      - call: [out.push, "    auto *oc_lam = OC_LAMBDA(${func.lambda_slot});"]
       - call: [out.push, "    if (oc_lam == 0) {"]
+      - call: [out.push, "        exit(OC_LAMBDA_NOT_MADE);"]
+      - call: [out.push, "    }"]
+
+# A lambda that captures by reference: the call and its outputs (`called`) run
+# inside the enclosing function, where the unit makes the closure; the keep
+# call then throws oc_lambda_done (oc_testrt.h).
+- def:
+    name: harness_lambda_visit
+    args: [[func, TestFunction], [outer_args, string], [called, list<string>], [out, list<string>]]
+    return: void
+    body:
+      - call: [out.push, "    int oc_visited = 0;"]
+      - call: [out.push, "    auto oc_visit = [&](void *oc_closure) {"]
+      - call: [out.push, "        auto *oc_lam = (OC_LAMBDA_TYPE(${func.lambda_slot}) *)oc_closure;"]
+      - call: [out.push, "        oc_visited = 1;"]
+      - decl: [cix, i32, 0]
+      - while:
+          condition: { lt: [cix, called.len] }
+          body:
+            - call: [out.push, "    ${{ at: [called, cix] }}"]
+            - set: [cix, { "+": [cix, 1] }]
+      - call: [out.push, "    };"]
+      - call: [out.push, "    oc_lambda_slot<${func.lambda_slot}>::context = &oc_visit;"]
+      - call: [out.push, "    oc_lambda_slot<${func.lambda_slot}>::visit = [](void *oc_closure, void *oc_context) { (*(decltype(oc_visit) *)oc_context)(oc_closure); };"]
+      - call: [out.push, "    try { (void)${func.enclosing_call}(${outer_args}); } catch (const oc_lambda_done &) {} catch (...) {}"]
+      - call: [out.push, "    oc_lambda_slot<${func.lambda_slot}>::visit = 0;"]
+      - call: [out.push, "    if (oc_visited == 0) {"]
       - call: [out.push, "        exit(OC_LAMBDA_NOT_MADE);"]
       - call: [out.push, "    }"]
 
@@ -685,15 +712,22 @@
             - if: { condition: { gt: [ctor_args.len, 0] }, then: [{ set: [made, "    ${func.receiver} oc_obj(${joined});"] }] }
             - if: { condition: { gt: [func.receiver_fixture.len, 0] }, then: [{ set: [made, "    ${func.receiver} &oc_obj = ${func.receiver_fixture}();"] }] }
             - call: [out.push, made]
-      - if: { condition: { gte: [func.lambda_id, 0] }, then: [{ call: [harness_lambda, func, { call: [outer_args.join, ", "] }, out] }] }
-      - call: [harness_call, func, { call: [args.join, ", "] }, out]
+      - decl: [called, list<string>]
+      - call: [harness_call, func, { call: [args.join, ", "] }, called]
       - decl: [oix, i32, 0]
       - while:
           condition: { lt: [oix, func.outputs.len] }
           body:
             - decl: [held, TestOutput, { at: [func.outputs, oix] }]
-            - call: [out.push, { call: [harness_output, held, oix] }]
+            - call: [called.push, { call: [harness_output, held, oix] }]
             - set: [oix, { "+": [oix, 1] }]
+      - if:
+          condition: func.lambda_visit
+          then:
+            - call: [harness_lambda_visit, func, { call: [outer_args.join, ", "] }, called, out]
+          else:
+            - if: { condition: { gte: [func.lambda_id, 0] }, then: [{ call: [harness_lambda, func, { call: [outer_args.join, ", "] }, out] }] }
+            - call: [out.extend, called]
       # objects made by a factory are released by its paired function
       - set: [gix, 0]
       - while:
