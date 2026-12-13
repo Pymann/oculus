@@ -1413,6 +1413,8 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
 - `IrNode.detail` of a `LambdaExpr`: `generic` (auto parameters),
   `by_reference` (a variable captured by reference, or `this`), else `by_copy`;
   the test generator calls a kept copy of the closure only when it is `by_copy`.
+  The call operator of a lambda has its `IrDecl.type_key` also when it has no
+  linkage (a lambda inside another lambda).
 
 ## 12. Notes on the AIML side
 

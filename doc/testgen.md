@@ -284,11 +284,13 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   result and exceptions ignored). A lambda that captures only by copy is then
   called on a kept copy of the first closure made there; a lambda that captures
   by reference or `this` is called where it is made, while what it captures is
-  alive, and the enclosing function is left by an exception. A lambda at
-  namespace scope is made before main. When the values do not reach the
+  alive, and the enclosing function is left by an exception. A lambda inside
+  another lambda is reached by calling that one with its leaves
+  (`<outer lambda>.<leaf>`; one level). A lambda at namespace scope is made
+  before main. When the values do not reach the
   lambda, the cell exits with code 125 (`OC_LAMBDA_NOT_MADE`). Left out:
-  generic lambdas, lambdas in templates, in other lambdas, in class or variable
-  initializers, called or used by an operator where they are written, and
+  generic lambdas, lambdas in templates, three lambdas deep, in class or
+  variable initializers, called or used by an operator where they are written, and
   lambdas of a macro used twice on one line or in a template. The build still
   adds `-I <directory of the source>` for the unit's own includes; an LCOV
   trace of the copy is read as the source (`testgen report` follows its

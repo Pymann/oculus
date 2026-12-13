@@ -311,9 +311,10 @@ grep -q '{ at: \[6, 1\], value: 3 }' "$WORK/words/words.yaml" || fail "words: th
 
 # lambdas: called on a copy of the closure the unit made (the harness includes
 # oc_unit/handlers.cpp), one per use of a macro that spells a lambda; a lambda
-# that captures by reference is called where count_with makes it
+# that captures by reference is called where count_with makes it; a lambda
+# inside a lambda is reached through it
 "$OCULUS" testgen --std c++17 -o "$WORK/handlers" "$SAMPLE_BUILD/handlers.cpp" 2>/dev/null || fail "handlers: generate: exit $?"
-for key in register_all::lambda_34_26 register_all::lambda_40_27 register_all::lambda_41_5_30_27 register_all::lambda_42_5_30_27 make_adder::lambda_47_12 lambda_50_21 count_with::lambda_66_17; do
+for key in register_all::lambda_34_26 register_all::lambda_40_27 register_all::lambda_41_5_30_27 register_all::lambda_42_5_30_27 make_adder::lambda_47_12 lambda_50_21 count_with::lambda_66_17 apply_twice::lambda_78_18::lambda_79_22 apply_twice::lambda_83_16::lambda_84_21; do
     grep -q "^  $key:" "$WORK/handlers/handlers.yaml" || fail "handlers: no $key"
 done
 grep -q 'skipped' "$WORK/handlers/handlers.yaml" && fail "handlers: a function was skipped"
@@ -328,6 +329,9 @@ grep -q '"crashed": [1-9]' "$WORK/handlers/result.json" && fail "handlers: crash
 sed -n '/^  lambda_50_21:/,/^  weigh_none:/p' "$WORK/handlers/handlers.yaml" | grep -q 'returns: \[0, 1, 2, 3\]' || fail "handlers: weigh"
 # bump(step) on the fresh seen of count_with(limit): limit 0 caps at 0, else step
 sed -n '/^  count_with::lambda_66_17:/,$p' "$WORK/handlers/handlers.yaml" | grep -q 'oracle: recorded' || fail "handlers: count_with's lambda not recorded"
+# a lambda inside a lambda: made by the call of the outer one with the cell's
+# value (INT_MIN * 2 wraps to 0, plus INT_MAX)
+sed -n '/^  apply_twice::lambda_78_18::lambda_79_22:/,/^  apply_twice::lambda_83_16:/p' "$WORK/handlers/handlers.yaml" | grep -q '{ at: \[0, 0, 2\], value: 2147483647 }' || fail "handlers: the inner lambda of apply_twice"
 # a mutant: make_adder's lambda adds step + 1; the recorded closure must catch it
 sed -i 's/value + step;/value + step + 1;/' "$WORK/handlers/oc_unit/handlers.cpp"
 "$CXX" -std=c++17 -I"$WORK/handlers" -I"$SAMPLE_BUILD" \

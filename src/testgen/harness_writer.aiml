@@ -8,6 +8,7 @@
 # (src/testgen/runtime/oc_testrt.c) sees only the tables at the end.
 
 - import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/harness_lambda.aiml"
 
 # The runtime's oc_kind of an AxisKind.
 - def:
@@ -623,47 +624,6 @@
       - call: [out.push, "    oc_mem_call(0);"]
       - if: { condition: { gt: [keep.len, 0] }, then: [{ call: [out.push, keep] }] }
 
-# A lambda: the enclosing function makes the closure (its result and
-# exceptions ignored), the kept copy is called; exit code OC_LAMBDA_NOT_MADE
-# when these values do not reach the lambda (oc_testrt.h).
-- def:
-    name: harness_lambda
-    args: [[func, TestFunction], [outer_args, string], [out, list<string>]]
-    return: void
-    body:
-      - if: { condition: { gt: [func.enclosing_call.len, 0] }, then: [{ call: [out.push, "    try { (void)${func.enclosing_call}(${outer_args}); } catch (...) {}"] }] }
-      - call: [out.push, "    auto *oc_lam = OC_LAMBDA(${func.lambda_slot});"]
-      - call: [out.push, "    if (oc_lam == 0) {"]
-      - call: [out.push, "        exit(OC_LAMBDA_NOT_MADE);"]
-      - call: [out.push, "    }"]
-
-# A lambda that captures by reference: the call and its outputs (`called`) run
-# inside the enclosing function, where the unit makes the closure; the keep
-# call then throws oc_lambda_done (oc_testrt.h).
-- def:
-    name: harness_lambda_visit
-    args: [[func, TestFunction], [outer_args, string], [called, list<string>], [out, list<string>]]
-    return: void
-    body:
-      - call: [out.push, "    int oc_visited = 0;"]
-      - call: [out.push, "    auto oc_visit = [&](void *oc_closure) {"]
-      - call: [out.push, "        auto *oc_lam = (OC_LAMBDA_TYPE(${func.lambda_slot}) *)oc_closure;"]
-      - call: [out.push, "        oc_visited = 1;"]
-      - decl: [cix, i32, 0]
-      - while:
-          condition: { lt: [cix, called.len] }
-          body:
-            - call: [out.push, "    ${{ at: [called, cix] }}"]
-            - set: [cix, { "+": [cix, 1] }]
-      - call: [out.push, "    };"]
-      - call: [out.push, "    oc_lambda_slot<${func.lambda_slot}>::context = &oc_visit;"]
-      - call: [out.push, "    oc_lambda_slot<${func.lambda_slot}>::visit = [](void *oc_closure, void *oc_context) { (*(decltype(oc_visit) *)oc_context)(oc_closure); };"]
-      - call: [out.push, "    try { (void)${func.enclosing_call}(${outer_args}); } catch (const oc_lambda_done &) {} catch (...) {}"]
-      - call: [out.push, "    oc_lambda_slot<${func.lambda_slot}>::visit = 0;"]
-      - call: [out.push, "    if (oc_visited == 0) {"]
-      - call: [out.push, "        exit(OC_LAMBDA_NOT_MADE);"]
-      - call: [out.push, "    }"]
-
 - def:
     name: harness_adapter
     args: [[func, TestFunction], [out, list<string>], [cplusplus, bool]]
@@ -673,6 +633,7 @@
       - decl: [args, list<string>]
       - decl: [ctor_args, list<string>]
       - decl: [outer_args, list<string>]
+      - decl: [lambda_args, list<string>]
       - decl: [decls, list<string>]
       - decl: [fills, list<string>]
       - decl: [gix, i32, 0]
@@ -694,7 +655,12 @@
                             then:
                               - call: [outer_args.push, expr]
                             else:
-                              - call: [args.push, expr]
+                              - if:
+                                  condition: { lt: [gix, func.outer_groups] }
+                                  then:
+                                    - call: [lambda_args.push, expr]
+                                  else:
+                                    - call: [args.push, expr]
             - set: [gix, { "+": [gix, 1] }]
       - call: [out.push, "static void oc_run_${func.ident}(const oc_arg *arg, oc_out *out)"]
       - call: [out.push, "{"]
@@ -722,11 +688,13 @@
             - call: [called.push, { call: [harness_output, held, oix] }]
             - set: [oix, { "+": [oix, 1] }]
       - if:
-          condition: func.lambda_visit
+          condition: { gte: [func.lambda_id, 0] }
           then:
-            - call: [harness_lambda_visit, func, { call: [outer_args.join, ", "] }, called, out]
+            - decl: [passed, list<string>]
+            - call: [passed.push, { call: [outer_args.join, ", "] }]
+            - call: [passed.push, { call: [lambda_args.join, ", "] }]
+            - call: [harness_lambda, func, passed, called, out]
           else:
-            - if: { condition: { gte: [func.lambda_id, 0] }, then: [{ call: [harness_lambda, func, { call: [outer_args.join, ", "] }, out] }] }
             - call: [out.extend, called]
       # objects made by a factory are released by its paired function
       - set: [gix, 0]

@@ -1,7 +1,7 @@
 // Sample for testgen (tests/testgen/run_testgen.sh): lambdas.  A handler table
 // filled by register_all (also through a macro), a closure that copies its
-// capture, a lambda at namespace scope, and one that captures by reference
-// (called where it is made).
+// capture, a lambda at namespace scope, one that captures by reference (called
+// where it is made), and lambdas inside lambdas.
 #include <functional>
 #include <map>
 #include <string>
@@ -71,4 +71,18 @@ int count_with(int limit)
         bump(1);
     }
     return seen;
+}
+
+int apply_twice(int start)
+{
+    auto outer = [start](int value) {
+        auto inner = [value](int extra) { return value * 2 + extra; };
+        return inner(start);
+    };
+    int total = 0;
+    auto add = [&total](int value) {
+        auto more = [&total](int step) { total += step; return total; };
+        return more(value) + more(1);
+    };
+    return outer(1) + add(start);
 }

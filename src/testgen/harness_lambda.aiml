@@ -1,0 +1,81 @@
+# The adapter code of a lambda (doc/testgen.md section 4.3, oc_testrt.h): reach
+# the place where the unit makes the closure, then call it.  A lambda inside
+# another lambda is reached through that lambda, called with its leaves.  Exit
+# code OC_LAMBDA_NOT_MADE when the cell's values do not reach the lambda.
+
+- import: "src/testgen/test_unit.aiml"
+
+# Runs the enclosing function (and the enclosing lambda): `passed` holds the
+# arguments of the enclosing function, then those of the enclosing lambda.
+# Results and exceptions are ignored; oc_lambda_done ends a visit.
+- def:
+    name: harness_reach
+    args: [[func, TestFunction], [passed, list<string>], [out, list<string>]]
+    return: void
+    body:
+      - decl: [outer_call, string, ""]
+      - if: { condition: { gt: [func.enclosing_call.len, 0] }, then: [{ set: [outer_call, "try { (void)${func.enclosing_call}(${{ at: [passed, 0] }}); } catch (const oc_lambda_done &) {} catch (...) {}"] }] }
+      - if:
+          condition: { eq: [func.outer_slot.len, 0] }
+          then:
+            - if: { condition: { gt: [outer_call.len, 0] }, then: [{ call: [out.push, "    ${outer_call}"] }] }
+            - return: null
+      - decl: [slot, string, func.outer_slot]
+      # the closure this call makes, not one the enclosing function made before
+      - decl: [lambda_call, string, "oc_lambda_slot<${func.lambda_slot}>::object = 0; (void)(*oc_lam_o)(${{ at: [passed, 1] }});"]
+      - if:
+          condition: func.outer_visit
+          then:
+            - call: [out.push, "    auto oc_outer = [&](void *oc_closure) {"]
+            - call: [out.push, "        auto *oc_lam_o = (OC_LAMBDA_TYPE(${slot}) *)oc_closure;"]
+            - call: [out.push, "        ${lambda_call}"]
+            - call: [out.push, "    };"]
+            - call: [out.push, "    oc_lambda_slot<${slot}>::context = &oc_outer;"]
+            - call: [out.push, "    oc_lambda_slot<${slot}>::visit = [](void *oc_closure, void *oc_context) { (*(decltype(oc_outer) *)oc_context)(oc_closure); };"]
+            - if: { condition: { gt: [outer_call.len, 0] }, then: [{ call: [out.push, "    ${outer_call}"] }] }
+            - call: [out.push, "    oc_lambda_slot<${slot}>::visit = 0;"]
+            - return: null
+      - if: { condition: { gt: [outer_call.len, 0] }, then: [{ call: [out.push, "    ${outer_call}"] }] }
+      - call: [out.push, "    auto *oc_lam_o = OC_LAMBDA(${slot});"]
+      - call: [out.push, "    if (oc_lam_o != 0) {"]
+      - call: [out.push, "        try { ${lambda_call} } catch (const oc_lambda_done &) {} catch (...) {}"]
+      - call: [out.push, "    }"]
+
+# The lambda itself: `called` is the call and the reading of its outputs.  A
+# lambda that captures by reference runs them inside the enclosing function,
+# where the unit makes the closure (the keep call then throws oc_lambda_done);
+# any other is called on the kept copy after the enclosing function returned.
+- def:
+    name: harness_lambda
+    args: [[func, TestFunction], [passed, list<string>], [called, list<string>], [out, list<string>]]
+    return: void
+    body:
+      - decl: [slot, string, func.lambda_slot]
+      - if:
+          condition: { eq: [func.lambda_visit, false] }
+          then:
+            - call: [harness_reach, func, passed, out]
+            - call: [out.push, "    auto *oc_lam = OC_LAMBDA(${slot});"]
+            - call: [out.push, "    if (oc_lam == 0) {"]
+            - call: [out.push, "        exit(OC_LAMBDA_NOT_MADE);"]
+            - call: [out.push, "    }"]
+            - call: [out.extend, called]
+            - return: null
+      - call: [out.push, "    int oc_visited = 0;"]
+      - call: [out.push, "    auto oc_visit = [&](void *oc_closure) {"]
+      - call: [out.push, "        auto *oc_lam = (OC_LAMBDA_TYPE(${slot}) *)oc_closure;"]
+      - call: [out.push, "        oc_visited = 1;"]
+      - decl: [cix, i32, 0]
+      - while:
+          condition: { lt: [cix, called.len] }
+          body:
+            - call: [out.push, "    ${{ at: [called, cix] }}"]
+            - set: [cix, { "+": [cix, 1] }]
+      - call: [out.push, "    };"]
+      - call: [out.push, "    oc_lambda_slot<${slot}>::context = &oc_visit;"]
+      - call: [out.push, "    oc_lambda_slot<${slot}>::visit = [](void *oc_closure, void *oc_context) { (*(decltype(oc_visit) *)oc_context)(oc_closure); };"]
+      - call: [harness_reach, func, passed, out]
+      - call: [out.push, "    oc_lambda_slot<${slot}>::visit = 0;"]
+      - call: [out.push, "    if (oc_visited == 0) {"]
+      - call: [out.push, "        exit(OC_LAMBDA_NOT_MADE);"]
+      - call: [out.push, "    }"]

@@ -7,8 +7,9 @@
 # namespace scope is made before main), then calls a kept copy of the closure.
 # A lambda that captures by reference or `this` is called where the enclosing
 # function makes it, while what it captures is alive; the enclosing function
-# is then left by an exception (oc_lambda_done).  Left out: generic lambdas,
-# lambdas in templates, in other lambdas, in class or variable initializers,
+# is then left by an exception (oc_lambda_done).  A lambda inside another
+# lambda is reached by calling that one (one level).  Left out: generic
+# lambdas, lambdas in templates, in class or variable initializers,
 # lambdas called or used by an operator where they are written, and lambdas of
 # a macro used twice on one line or in a template.
 # Methods of the builder instance of TestgenBuild (src/testgen/build_group.aiml).
@@ -154,13 +155,18 @@
                 - if: { condition: { neq: [{ call: [regex.search, "^(Function|CXXMethod)$", outer.kind] }, 0] }, then: [{ return: "a lambda in a class or variable initializer (${outer.kind})" }] }
                 - if: { condition: outer.is_main, then: [{ return: "a lambda of main" }] }
                 - if: { condition: { "||": [{ gt: [outer.template_state.len, 0] }, { gte: [{ call: [regex.search, "type-parameter-|\\[[A-Za-z_]", outer.type_key] }, 0] }] }, then: [{ return: "a lambda in a template" }] }
-                - if:
-                    condition: { "&&": [{ eq: [{ call: [regex.search, "^CXXMethod$", outer.kind] }, 0] }, { call: [info_has_decl, <.info, outer.parent_uid] }] }
-                    then:
-                      - decl: [owner, string, { call: [cxx_qualified, <.info, outer.parent_uid] }]
-                      - if: { condition: { "||": [{ eq: [owner.len, 0] }, { gte: [{ call: [regex.search, "::$", owner] }, 0] }] }, then: [{ return: "a lambda inside a lambda" }] }
                 - decl: [made, TestFunction, { call: [<.build_function, outer] }]
                 - if: { condition: { gt: [made.skipped.len, 0] }, then: [{ return: "its enclosing function ${made.key}: ${made.skipped}" }] }
+                # inside another lambda: reached through it (one level)
+                - if:
+                    condition: { gte: [made.lambda_id, 0] }
+                    then:
+                      - if: { condition: { gt: [made.outer_slot.len, 0] }, then: [{ return: "a lambda inside a lambda inside a lambda" }] }
+                      - set: [func.outer_slot, made.lambda_slot]
+                      - set: [func.outer_visit, made.lambda_visit]
+                      - set: [func.outer_groups, made.groups.len]
+                      - set: [func.enclosing_call, made.enclosing_call]
+                      - set: [func.enclosing_groups, made.enclosing_groups]
                 # an overload: the enclosing function's key has its signature
                 - set: [place, "${made.key}::${lambda_name}"]
                 - set: [func.key, place]
@@ -170,8 +176,11 @@
                 - set: [func.object_args, made.object_args]
                 - set: [func.receiver_fixture, made.receiver_fixture]
                 - set: [func.groups, made.groups]
-                - set: [func.enclosing_call, made.callee]
-                - set: [func.enclosing_groups, made.groups.len]
+                - if:
+                    condition: { lt: [made.lambda_id, 0] }
+                    then:
+                      - set: [func.enclosing_call, made.callee]
+                      - set: [func.enclosing_groups, made.groups.len]
                 - decl: [pix, i32, 0]
                 - while:
                     condition: { lt: [pix, made.params.len] }

@@ -873,6 +873,13 @@ public:
             rec.access = decl->getAccess() == AS_public ? "public" : decl->getAccess() == AS_protected ? "protected" : "private";
         }
         if (rec.external_linkage || rec.internal_linkage) fill_link_facts(decl, rec);
+        // the call operator of a lambda without linkage (one inside another
+        // lambda): its type still, for the test generator
+        if (const auto *call = dyn_cast<CXXMethodDecl>(decl); call != nullptr && rec.type_key.empty() && call->getParent()->isLambda()) {
+            PrintingPolicy policy(context_.getLangOpts());
+            policy.SuppressTagKeyword = false;
+            rec.type_key = call->getType().getCanonicalType().getAsString(policy);
+        }
         rec.template_state = template_state(decl);
         {
             const TemplateArgumentList *args = nullptr;
