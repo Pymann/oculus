@@ -87,6 +87,7 @@
                 - decl: [spelled, IrPos, node.pos.spelling]
                 - decl: [placed, IrPos, node.pos.expansion]
                 - if: { condition: { "||": [{ eq: [{ call: [<.in_main_file, placed.file_uid] }, false] }, { eq: [{ call: [<.in_main_file, spelled.file_uid] }, false] }] }, then: [{ return: "a lambda outside the unit's own file" }] }
+                - if: { condition: node.is_dependent, then: [{ return: "a lambda in a template" }] }
                 - if: { condition: { gt: [{ call: [<.lambda_uses.get, "${spelled.file_uid}:${spelled.line}:${spelled.column}", 0] }, 999] }, then: [{ return: "a lambda of a macro used twice on one line or in a template" }] }
                 - if: { condition: { eq: [{ call: [regex.search, "^generic$", node.detail] }, 0] }, then: [{ return: "a generic lambda (auto parameters)" }] }
                 - if: { condition: { eq: [{ call: [regex.search, "^by_copy$", node.detail] }, 0] }, then: [{ return: "" }] }

@@ -326,8 +326,13 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   arguments can be given: a fixture for a reference to a class (recursively,
   depth 4, `CompilerContext(LLVMContext &, Module &, IRBuilder<> &)`), its
   address or a null pointer for a pointer, `{}` for a scalar or a class with a
-  constructor without arguments. The object is made once per cell (the cell's
-  forked process) and never destroyed.
+  constructor without arguments. Without either, a public static factory of
+  the class or of a class derived from it (6 levels) that returns a non-const
+  pointer and takes at most 3 parameters that fixtures or `{}` can give
+  (`Box::make(Context &)` for `Shape`, `Type::getVoidTy(LLVMContext &)`); the
+  one with the fewest parameters is taken, the class itself before a derived
+  one; members of template instances are not used. The object is made once per
+  cell (the cell's forked process) and never destroyed.
   A pointer to a class for which no fixture can be made is passed as null
   only (`pointer: [null]`) when the function tests it for null; otherwise the
   function is skipped.

@@ -81,7 +81,123 @@
                           then:
                             - decl: [args, string, { call: [<.fixture_arguments, ctor.uid, ctor.min_args, depth] }]
                             - if: { condition: { lt: [{ call: [args.index_of, "?"] }, 0] }, then: [{ return: "${kept}(${args});\n    return oc_obj;" }] }
+                - decl: [made, string, { call: [<.static_factory, class_uid, depth] }]
+                - if: { condition: { gt: [made.len, 0] }, then: [{ return: "    static ${qualified} &oc_obj = *${made};\n    return oc_obj;" }] }
                 - return: ""
+
+          # A public static method of any class that returns a pointer to the
+          # class or to a class derived from it (`llvm::ConstantInt::getTrue(ctx)`
+          # for llvm::Value) and whose arguments can all be given, none of them a
+          # null pointer: the call, "" when there is none.  The fewest parameters
+          # first, then the fewest value-initialised ones, the class itself before
+          # a derived one.
+          - def:
+              name: static_factory
+              args: [[class_uid, i32], [depth, i32]]
+              return: string
+              body:
+                - call: [<.find_factories]
+                - decl: [best, string, ""]
+                - decl: [best_score, i32, 1000000]
+                - decl: [fix, i32, 0]
+                - while:
+                    condition: { lt: [fix, <.factories.len] }
+                    body:
+                      - decl: [get, ref<IrDecl>, { at: [<.info.decls, { at: [<.factories, fix] }] }]
+                      - set: [fix, { "+": [fix, 1] }]
+                      - decl: [returned, string, { call: [<.return_text, get.type_key] }]
+                      - decl: [pointee, string, { call: [regex.replace, "^(class|struct) | *\\*$", returned, ""] }]
+                      - decl: [made_uid, i32, -1]
+                      - if: { condition: { gt: [pointee.len, 0] }, then: [{ set: [made_uid, { call: [<.class_by_name, pointee] }] }] }
+                      - decl: [kin, i32, -1]
+                      - if: { condition: { eq: [made_uid, class_uid] }, then: [{ set: [kin, 0] }] }
+                      - if: { condition: { "&&": [{ gte: [made_uid, 0] }, { lt: [kin, 0] }, { call: [<.derives_from, made_uid, class_uid, 0] }] }, then: [{ set: [kin, 1] }] }
+                      - if:
+                          condition: { "&&": [{ gte: [kin, 0] }, { lt: [{ "*": [get.param_count, 10] }, best_score] }] }
+                          then:
+                            - decl: [args, string, { call: [<.fixture_arguments, get.uid, get.param_count, { "+": [depth, 1] }] }]
+                            - if:
+                                condition: { "&&": [{ lt: [{ call: [args.index_of, "?"] }, 0] }, { lt: [{ call: [args.index_of, "nullptr"] }, 0] }] }
+                                then:
+                                  - decl: [zeros, list<string>, { call: [regex.find_all, "\\{\\}", args] }]
+                                  - decl: [score, i32, { "+": [{ "*": [get.param_count, 10] }, { "+": [{ "*": [zeros.len, 3] }, kin] }] }]
+                                  - if:
+                                      condition: { lt: [score, best_score] }
+                                      then:
+                                        - set: [best_score, score]
+                                        - set: [best, "${{ call: [cxx_qualified, <.info, get.parent_uid] }}::${get.name}(${args})"]
+                - return: best
+
+          # The public static methods (not of a template, nor an operator, nor a
+          # sentinel of an LLVM map) with at most 3 parameters that return a
+          # pointer to a non-const class: `factories`, found once.
+          - def:
+              name: find_factories
+              args: []
+              return: void
+              body:
+                - if: { condition: <.factories_found, then: [{ return: null }] }
+                - set: [<.factories_found, true]
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { lt: [idx, <.info.decls.len] }
+                    body:
+                      - decl: [get, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - decl: [fits, bool, { "&&": [{ eq: [{ call: [regex.search, "^CXXMethod$", get.kind] }, 0] }, { eq: [{ call: [regex.search, "^public$", get.access] }, 0] }, { eq: [get.is_deleted, false] }, { eq: [get.template_state.len, 0] }, { lte: [get.param_count, 3] }, { lt: [{ call: [regex.search, "^operator|^get(Empty|Tombstone)Key$|^castFailed$", get.name] }, 0] }] }]
+                      - if: { condition: fits, then: [{ set: [fits, { gte: [{ call: [regex.search, "\\*\\(", get.type_key] }, 0] }] }] }
+                      - if: { condition: fits, then: [{ set: [fits, { call: [cxx_static_member, <.info, get] }] }] }
+                      - if:
+                          condition: fits
+                          then:
+                            - decl: [owner, string, { call: [cxx_qualified, <.info, get.parent_uid] }]
+                            - decl: [returned, string, { call: [<.return_text, get.type_key] }]
+                            - if:
+                                condition: { "&&": [{ lt: [{ call: [owner.index_of, "<"] }, 0] }, { gte: [{ call: [regex.search, "\\*$", returned] }, 0] }, { lt: [{ call: [regex.search, "^const |<", returned] }, 0] }] }
+                                then:
+                                  - call: [<.factories.push, get.uid]
+
+          # The class definition named `qualified`, -1 when there is none; every
+          # definition is indexed by its qualified name once.
+          - def:
+              name: class_by_name
+              args: [[qualified, string]]
+              return: i32
+              body:
+                - if:
+                    condition: { eq: [<.named_indexed, false] }
+                    then:
+                      - set: [<.named_indexed, true]
+                      - decl: [idx, i32, 0]
+                      - while:
+                          condition: { lt: [idx, <.info.decls.len] }
+                          body:
+                            - decl: [rec, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                            - set: [idx, { "+": [idx, 1] }]
+                            - if:
+                                condition: { "&&": [rec.is_definition, { gte: [{ call: [regex.search, "Record$", rec.kind] }, 0] }, { gt: [rec.name.len, 0] }] }
+                                then:
+                                  - decl: [named, string, { call: [cxx_qualified, <.info, rec.uid] }]
+                                  - if: { condition: { eq: [{ call: [<.named_index.has, named] }, 0] }, then: [{ call: [<.named_index.set, named, { "+": [rec.uid, 1] }] }] }
+                - return: { "-": [{ call: [<.named_index.get, qualified, 0] }, 1] }
+
+          # Whether class `child_uid` derives from class `base_uid` (6 levels).
+          - def:
+              name: derives_from
+              args: [[child_uid, i32], [base_uid, i32], [depth, i32]]
+              return: bool
+              body:
+                - if: { condition: { gt: [depth, 6] }, then: [{ return: false }] }
+                - decl: [bases, list<i32>, { call: [<.base_classes, child_uid] }]
+                - decl: [bix, i32, 0]
+                - while:
+                    condition: { lt: [bix, bases.len] }
+                    body:
+                      - decl: [base, i32, { at: [bases, bix] }]
+                      - set: [bix, { "+": [bix, 1] }]
+                      - if: { condition: { eq: [base, base_uid] }, then: [{ return: true }] }
+                      - if: { condition: { call: [<.derives_from, base, base_uid, { "+": [depth, 1] }] }, then: [{ return: true }] }
+                - return: false
 
           # The arguments of the first `needed` parameters of constructor
           # `ctor_uid`, joined; contains "?" when one cannot be given.

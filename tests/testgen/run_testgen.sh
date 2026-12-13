@@ -338,6 +338,18 @@ sed -i 's/value + step;/value + step + 1;/' "$WORK/handlers/oc_unit/handlers.cpp
     "$WORK/handlers/handlers_harness.cpp" "$WORK/handlers/oc_testrt.o" -o "$WORK/handlers/handlers_mutant" || fail "handlers: mutant build"
 (cd "$WORK/handlers" && ./handlers_mutant --suite handlers.yaml --quiet) && fail "handlers: the mutant of make_adder's lambda passed"
 
+# a class whose objects only a static factory makes: area gets a Shape from
+# Box::make; a lambda in a function template is skipped
+"$OCULUS" testgen --std c++17 -o "$WORK/shapes" "$SAMPLE_BUILD/shapes.cpp" 2>/dev/null || fail "shapes: generate: exit $?"
+grep -q 'static Shape &oc_obj = \*Box::make(oc_fix_Context());' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: no fixture from Box::make"
+sed -n '/^  sort_numbers<int>::lambda_28_50:/,/^  sort_all:/p' "$WORK/shapes/shapes.yaml" | grep -q 'skipped: "a lambda in a template"' || fail "shapes: the lambda in a template not skipped"
+"$CC" -std=c99 -Wall -Wextra -Werror -c "$WORK/shapes/oc_testrt.c" -o "$WORK/shapes/oc_testrt.o" &&
+"$CXX" -std=c++17 -Wall -Wextra -Werror -I"$WORK/shapes" -I"$SAMPLE_BUILD" \
+    "$WORK/shapes/shapes_harness.cpp" "$WORK/shapes/oc_testrt.o" -o "$WORK/shapes/shapes_test" || fail "shapes: build"
+(cd "$WORK/shapes" && ./shapes_test --suite shapes.yaml --record --quiet) || fail "shapes: record: exit $?"
+(cd "$WORK/shapes" && ./shapes_test --suite shapes.yaml --result result.json --quiet) || fail "shapes: check: exit $?"
+sed -n '/^  area:/,/^  sort_numbers<int>:/p' "$WORK/shapes/shapes.yaml" | grep -q 'oracle: recorded' || fail "shapes: area not recorded"
+
 # 12. The memory mode: linked with oc_memrt.c, --memory finds the overflow, the
 # double free and the leak of heap.c; --fail-alloc 1 lets the first allocation
 # of each call fail: heap_checked returns -1, heap_unchecked crashes.

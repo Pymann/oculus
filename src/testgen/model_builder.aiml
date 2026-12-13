@@ -40,6 +40,16 @@
       # lambda_node: the LambdaExpr node at "file:line:column" (+1), built once
       - [lambda_index, map<string:i32>]
       - [lambda_uses, map<string:i32>]
+      # static_factory: the direct base names of each class ("|"-joined, by uid)
+      # and the classes found by name (+1), built once
+      - [base_index, map<string:string>]
+      - [base_indexed, bool, false]
+      - [named_index, map<string:i32>]
+      - [named_indexed, bool, false]
+      # static_factory: the public static methods that return a pointer to a
+      # class, found once
+      - [factories, list<i32>]
+      - [factories_found, bool, false]
       - [lambda_indexed, bool, false]
     methods:
       - def:
@@ -80,6 +90,10 @@
           return: string
           body:
             - decl: [spaced, string, { call: [shape_spaced, type_key] }]
+            - decl: [first, i32, { call: [spaced.index_of, " ("] }]
+            - if: { condition: { lte: [first, 0] }, then: [{ return: "" }] }
+            - decl: [head, string, { call: [spaced.substr, 0, first] }]
+            - if: { condition: { lt: [{ call: [head.index_of, "<"] }, 0] }, then: [{ return: head }] }
             # the " (" of the parameters, outside template arguments
             # ("std::function<int *(int)> (int)" returns std::function<int *(int)>)
             - decl: [cut, i32, -1]
@@ -841,8 +855,19 @@
                   - set: [tix, { "+": [tix, 1] }]
             - set: [stub.signature, "void"]
             - if: { condition: { gt: [pieces.len, 0] }, then: [{ set: [stub.signature, { call: [pieces.join, ", "] }] }] }
-            - call: [<.model.stubs.push, stub]
-            - decl: [index, i32, { "-": [<.model.stubs.len, 1] }]
+            - decl: [index, i32, -1]
+            - decl: [six, i32, 0]
+            - while:
+                condition: { "&&": [{ lt: [six, <.model.stubs.len] }, { lt: [index, 0] }] }
+                body:
+                  - decl: [seen, ref<TestStub>, { at: [<.model.stubs, six] }]
+                  - if: { condition: { eq: [seen.c_name, stub.c_name] }, then: [{ set: [index, six] }] }
+                  - set: [six, { "+": [six, 1] }]
+            - if:
+                condition: { lt: [index, 0] }
+                then:
+                  - call: [<.model.stubs.push, stub]
+                  - set: [index, { "-": [<.model.stubs.len, 1] }]
             - call: [func.calls.push, par.name]
             - if:
                 condition: { "&&": [{ neq: [stub.return_kind, AxisKind.nothing] }, { neq: [stub.return_kind, AxisKind.unsupported] }, { neq: [stub.return_kind, AxisKind.pointer] }, { neq: [stub.return_kind, AxisKind.buffer] }] }
