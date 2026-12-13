@@ -5,8 +5,9 @@
 # library holders), src/testgen/link_builder.aiml (constructible classes,
 # link stubs), src/testgen/fixture_builder.aiml (objects built through
 # constructors with arguments), src/testgen/factory_builder.aiml (structs
-# made by their factory) and src/testgen/lambda_builder.aiml (lambdas through
-# their enclosing function).
+# made by their factory), src/testgen/lambda_builder.aiml (lambdas through
+# their enclosing function) and src/testgen/subclass_builder.aiml (objects of
+# the subclasses of a class that cannot be built).
 
 - import: "src/testgen/model_builder.aiml"
 - import: "src/testgen/function_builder.aiml"
@@ -16,6 +17,7 @@
 - import: "src/testgen/fixture_builder.aiml"
 - import: "src/testgen/factory_builder.aiml"
 - import: "src/testgen/lambda_builder.aiml"
+- import: "src/testgen/subclass_builder.aiml"
 
 - classgroup:
     name: TestgenBuild

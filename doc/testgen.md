@@ -333,6 +333,14 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   one with the fewest parameters is taken, the class itself before a derived
   one; members of template instances are not used. The object is made once per
   cell (the cell's forked process) and never destroyed.
+- **Subclasses**: a reference or pointer to a class that has no fixture (it
+  is abstract through a pure method it inherits, `Expr` under `Node`, or has no
+  usable constructor) gets the object of one of its concrete subclasses
+  (`src/testgen/subclass_builder.aiml`): the enum leaf `<param>.kind` names the
+  subclass (`node.kind: { enum: [Literal, Variable] }`), each object comes from
+  the subclass's fixture. At most 8 subclasses (24 tried), in declaration
+  order. The generator does not see the access of a base: a subclass that does
+  not derive publicly gives a null pointer (`oc_upcast` of the runtime).
   A pointer to a class for which no fixture can be made is passed as null
   only (`pointer: [null]`) when the function tests it for null; otherwise the
   function is skipped.

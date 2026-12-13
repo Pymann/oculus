@@ -342,6 +342,28 @@
                   - call: [out.push, "    { \"${held.name}\", ${{ call: [harness_kind, held.kind] }}, ${held.width}, ${table} },"]
             - call: [out.push, "};"]
 
+# A subclass object: the fixture the kind leaf (the last of the group) names,
+# converted to the class (null when the subclass does not derive from it
+# publicly); through a pointer the pointer leaf first.
+- def:
+    name: harness_subclass
+    args: [[group, TestParam], [local, string], [decls, list<string>], [fills, list<string>]]
+    return: string
+    body:
+      - decl: [kind_leaf, i32, { "-": [{ "+": [group.first, group.count] }, 1] }]
+      - call: [decls.push, "    ${group.inner} *${local} = 0;"]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, group.fields.len] }
+          body:
+            - call: [fills.push, "    if (arg[${kind_leaf}].value == ${fix}) {"]
+            - decl: [fixture, string, { at: [group.fields, fix] }]
+            - call: [fills.push, "        ${local} = oc_upcast<${group.inner}>(&${fixture}());"]
+            - call: [fills.push, "    }"]
+            - set: [fix, { "+": [fix, 1] }]
+      - if: { condition: { eq: [group.count, 1] }, then: [{ return: "*${local}" }] }
+      - return: "arg[${group.first}].value ? 0 : ${local}"
+
 # How one parameter becomes an argument: locals in `decls`, statements in
 # `fills`, the argument expression returned.  Globals give "" (no argument).
 - def:
@@ -368,6 +390,7 @@
           then:
             - if: { condition: { eq: [group.count, 0] }, then: [{ return: "${group.ctype}()" }] }
             - return: "arg[${first}].value ? 0 : &${group.ctype}()"
+      - if: { condition: { eq: [group.shape, ParamShape.subclass] }, then: [{ return: { call: [harness_subclass, group, local, decls, fills] } }] }
       - if:
           condition: { eq: [group.shape, ParamShape.fake] }
           then:

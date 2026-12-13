@@ -140,6 +140,7 @@
                                 then:
                                   - decl: [base_name, string, { call: [regex.replace, "^[^|]*\\|", one.spelling, ""] }]
                                   - decl: [held, string, { call: [<.base_index.get, "${one.ref_uid}", ""] }]
+                                  - if: { condition: { eq: [held.len, 0] }, then: [{ call: [<.based_uids.push, one.ref_uid] }] }
                                   - call: [<.base_index.set, "${one.ref_uid}", "${held}|${base_name}"]
                 - decl: [out, list<i32>]
                 - decl: [joined, string, { call: [<.base_index.get, "${class_uid}", ""] }]

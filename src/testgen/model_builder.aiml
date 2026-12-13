@@ -50,6 +50,11 @@
       # class, found once
       - [factories, list<i32>]
       - [factories_found, bool, false]
+      # subclass_fixtures: the classes that have a base, in declaration order,
+      # and the fixtures of the concrete subclasses of each class ("|"-joined,
+      # "-" none), found once per class
+      - [based_uids, list<i32>]
+      - [subclass_memo, map<string:string>]
       - [lambda_indexed, bool, false]
     methods:
       - def:

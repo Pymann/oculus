@@ -1,0 +1,94 @@
+# Subclass objects in the test model builder (doc/testgen.md section 4.3): a
+# reference or pointer to a class that cannot be built itself (abstract through
+# a pure method it inherits, or without a usable constructor) gets the object of
+# one of its concrete subclasses, picked by an enum leaf `p.kind` whose values
+# are the subclass names.  Each subclass object comes from its fixture.
+# Methods of the builder instance of TestgenBuild (src/testgen/build_group.aiml).
+
+- import: "src/ir/ir.aiml"
+- import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/type_shapes.aiml"
+- import: "src/testgen/cxx_names.aiml"
+
+- groupmethods:
+    group: TestgenBuild
+    instances:
+      - instance: builder
+        methods:
+          # The fixtures of at most 8 concrete subclasses of class `class_uid`
+          # (6 levels), in declaration order; at most 24 subclasses are tried.
+          - def:
+              name: subclass_fixtures
+              args: [[class_uid, i32]]
+              return: list<string>
+              body:
+                - decl: [out, list<string>]
+                - decl: [memo_key, string, "${class_uid}"]
+                - decl: [known, string, { call: [<.subclass_memo.get, memo_key, ""] }]
+                - if:
+                    condition: { gt: [known.len, 0] }
+                    then:
+                      - if: { condition: { eq: [known, "-"] }, then: [{ return: out }] }
+                      - return: { call: [known.split, "|"] }
+                # marked first: a subclass whose fixture needs this class again
+                - call: [<.subclass_memo.set, memo_key, "-"]
+                - call: [<.base_classes, class_uid]
+                - decl: [tried, i32, 0]
+                - decl: [bix, i32, 0]
+                - while:
+                    condition: { "&&": [{ lt: [bix, <.based_uids.len] }, { lt: [out.len, 8] }, { lt: [tried, 24] }] }
+                    body:
+                      - decl: [child, i32, { at: [<.based_uids, bix] }]
+                      - set: [bix, { "+": [bix, 1] }]
+                      - if:
+                          condition: { "&&": [{ neq: [child, class_uid] }, { call: [<.derives_from, child, class_uid, 0] }] }
+                          then:
+                            - set: [tried, { "+": [tried, 1] }]
+                            - decl: [name, string, { call: [<.fixture_of, child, 1] }]
+                            - if: { condition: { gt: [name.len, 0] }, then: [{ call: [out.push, name] }] }
+                - if: { condition: { gt: [out.len, 0] }, then: [{ call: [<.subclass_memo.set, memo_key, { call: [out.join, "|"] }] }] }
+                - return: out
+
+          # A parameter of class `class_uid` that has no fixture of its own: the
+          # object of one of its subclasses, by an enum leaf (after the pointer
+          # leaf of a pointer).  `failed`, the reason, when it has none.
+          - def:
+              name: add_subclass
+              args: [[func, ref<TestFunction>], [group, TestParam], [class_uid, i32], [failed, string]]
+              return: string
+              body:
+                - decl: [fixtures, list<string>, { call: [<.subclass_fixtures, class_uid] }]
+                - if: { condition: { eq: [fixtures.len, 0] }, then: [{ return: failed }] }
+                - decl: [table, string, "oc_kinds_${class_uid}"]
+                - decl: [entry, TestEnum]
+                - set: [entry.table, table]
+                - decl: [kind, TestAxis]
+                - set: [kind.name, "${group.name}.kind"]
+                - set: [kind.kind, AxisKind.enumeration]
+                - set: [kind.ctype, "int"]
+                - set: [kind.enum_table, table]
+                - decl: [fix, i32, 0]
+                - while:
+                    condition: { lt: [fix, fixtures.len] }
+                    body:
+                      - decl: [made, string, { call: [regex.replace, "^oc_fix_", { at: [fixtures, fix] }, ""] }]
+                      - call: [entry.names.push, made]
+                      - call: [entry.values.push, "${fix}"]
+                      - call: [kind.enumerators.push, made]
+                      - set: [fix, { "+": [fix, 1] }]
+                - decl: [eix, i32, 0]
+                - decl: [listed, bool, false]
+                - while:
+                    condition: { lt: [eix, <.model.enums.len] }
+                    body:
+                      - decl: [seen, ref<TestEnum>, { at: [<.model.enums, eix] }]
+                      - if: { condition: { eq: [seen.table, table] }, then: [{ set: [listed, true] }] }
+                      - set: [eix, { "+": [eix, 1] }]
+                - if: { condition: { eq: [listed, false] }, then: [{ call: [<.model.enums.push, entry] }] }
+                - call: [func.params.push, kind]
+                - set: [group.shape, ParamShape.subclass]
+                - set: [group.inner, { call: [cxx_qualified, <.info, class_uid] }]
+                - set: [group.fields, fixtures]
+                - set: [group.count, { "-": [func.params.len, group.first] }]
+                - call: [func.groups.push, group]
+                - return: ""

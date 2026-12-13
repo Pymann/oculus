@@ -29,3 +29,40 @@ template <typename T> void sort_numbers(std::vector<T> &items) {
 }
 
 void sort_all(std::vector<int> &items) { sort_numbers(items); }
+
+// an abstract class through a pure method it inherits: its objects are those
+// of its subclasses, picked by the leaf node.kind (Variable from the fixture
+// Variable(nullptr))
+class Node {
+public:
+    virtual ~Node() = default;
+    virtual int rank() const = 0;
+};
+
+class Expr : public Node {
+public:
+    Expr() = default;
+};
+
+class Literal : public Expr {
+public:
+    explicit Literal(int value) : value_(value) {}
+    int rank() const override { return value_; }
+private:
+    int value_;
+};
+
+class Variable : public Expr {
+public:
+    explicit Variable(const char *name) : name_(name) {}
+    int rank() const override { return name_ != nullptr ? 100 : 7; }
+private:
+    const char *name_;
+};
+
+int weigh(const Expr &node, int scale) {
+    if (dynamic_cast<const Literal *>(&node) != nullptr) {
+        return scale;
+    }
+    return node.rank() + scale;
+}

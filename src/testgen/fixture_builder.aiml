@@ -298,7 +298,7 @@
               return: string
               body:
                 - decl: [name, string, { call: [<.fixture_of, class_uid, 0] }]
-                - if: { condition: { eq: [name.len, 0] }, then: [{ return: "type ${type_name} cannot be built (no public constructor without arguments)" }] }
+                - if: { condition: { eq: [name.len, 0] }, then: [{ return: { call: [<.add_subclass, func, group, class_uid, "type ${type_name} cannot be built (no public constructor without arguments)"] } }] }
                 - set: [group.shape, ParamShape.fixture]
                 - set: [group.ctype, name]
                 - set: [group.count, { "-": [func.params.len, group.first] }]

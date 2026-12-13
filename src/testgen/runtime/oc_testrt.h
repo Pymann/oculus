@@ -170,6 +170,15 @@ double oc_real(long long bits);
 #include <type_traits>
 #include <utility>
 
+/* A subclass object as its class: null when the subclass does not derive from
+ * it publicly (the generator does not see the access of a base). */
+template <class B, class D> B *oc_upcast_to(D *object, std::true_type) { return object; }
+template <class B, class D> B *oc_upcast_to(D *, std::false_type) { return 0; }
+template <class B, class D> B *oc_upcast(D *object)
+{
+    return oc_upcast_to<B>(object, typename std::is_convertible<D *, B *>::type());
+}
+
 #define OC_LAMBDA_NOT_MADE 125 /* exit code: these values did not make the lambda */
 
 #if defined(__GNUC__) && !defined(__clang__)
