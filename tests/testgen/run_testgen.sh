@@ -375,6 +375,8 @@ sed -n '/^  context_bits:/,$p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[
 # a reference to a pointer: the fixture's Box (width 8) or null; null after
 sed -n '/^  take_shape:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[8, -1\]' || fail "shapes: take_shape"
 sed -n '/^  take_shape:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'shape: \[NULL, NULL\]' || fail "shapes: take_shape's pointer after the call"
+# a buffer of floats from the integer items: null, [], [0], [1, 2, 3], [1e6 x3]
+sed -n '/^  sum_floats:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[-1.0, 0.0, 0.0, 6.0, 3000000.0\]' || fail "shapes: sum_floats"
 # Holder::pick names the public Holder::Mode, Holder::peek the private Secret
 sed -n '/^  Holder::pick:/,/^  Holder::peek:/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[1, 2, 1\]' || fail "shapes: Holder::pick"
 sed -n '/^  Holder::peek:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'skipped: "a private method with a private type of its class' || fail "shapes: Holder::peek not skipped"

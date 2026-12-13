@@ -582,6 +582,15 @@
                         - decl: [elem_limits, list<string>, { call: [axis_limits, inner.int_signed, inner.int_width] }]
                         - set: [axis.element_max, { at: [elem_limits, { "-": [elem_limits.len, 1] }] }]
                         - return: axis
+                  # floating items: the integer items of the buffer, converted
+                  - if:
+                      condition: { gt: [{ call: [shape_real_width, <.info, elem_uid] }, 0] }
+                      then:
+                        - set: [axis.kind, AxisKind.buffer]
+                        - set: [axis.width, 32]
+                        - set: [axis.element_type, inner.name]
+                        - set: [axis.element_max, "1000000"]
+                        - return: axis
             - return: axis
 
       # The harness table of an enum: "oc_enum_<uid>", added once per unit.

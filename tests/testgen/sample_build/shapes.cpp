@@ -139,3 +139,15 @@ int take_shape(Shape *&shape) {
     shape = nullptr;
     return width;
 }
+
+// a buffer of floats: the integer items of the buffer, converted
+float sum_floats(const float *values, int count) {
+    float total = 0.0f;
+    if (values == nullptr) {
+        return -1.0f;
+    }
+    for (int idx = 0; idx < count; idx++) {
+        total += values[idx];
+    }
+    return total;
+}

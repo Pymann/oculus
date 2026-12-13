@@ -129,6 +129,7 @@ includes the source.
 | `_Bool` | `bounds: [0, 1]` |
 | enum | `enum: [all enumerators, max + 1]` (one invalid value) |
 | pointer to (const) integer | `buffers: [null, [], [0], [1, 2, 3], [max, max, max]]` |
+| pointer to (const) float or double | `buffers: [null, [], [0], [1, 2, 3], [1000000, 1000000, 1000000]]`, the items converted |
 | integer named `len`, `length`, `size`, `count`, `num`, `n` or `*_len`, `*_size`, `*_count`, next to a buffer | `length_of: <buffer>`, no own axis |
 | `float`, `double` | `bounds: [-max, -1.0, -0.0, 0.0, tiny, 1.0, max, nan, inf, -inf]`, `branches`, `random` |
 | `const char *` | `strings: [null, "", "a", "hello", <72 characters>, "\u00e4\u00f6\u00fc", literals]` |
