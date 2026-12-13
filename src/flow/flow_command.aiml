@@ -45,7 +45,7 @@
 # Reads and solves every graph of the unit.
 - def:
     name: flow_unit_totals
-    args: [[unit, IrUnit], [flow, ptr<FlowAnalysis>]]
+    args: [[unit, IrUnit], [flow, ref<FlowAnalysis>]]
     return: FlowTotals
     body:
       - decl: [sum, FlowTotals]

@@ -1,0 +1,70 @@
+# The path engine on the graphs of small functions (the texts are what the
+# frontend writes for the functions in the comments).
+
+- import: "src/flow/path_engine.aiml"
+
+- def:
+    name: expect_number
+    args: [[what, string], [got, i32], [want, i32]]
+    return: i32
+    body:
+      - if: { condition: { eq: [got, want] }, then: [{ return: 0 }] }
+      - call: [io.write, io.stderr, "FAIL ${what}: got ${got} want ${want}\n"]
+      - return: 1
+
+# The number of hits of the graph `text`, and the line of the first one in `line`.
+- def:
+    name: hits_of
+    args: [[engine, ref<PathEngine>], [text, string], [line, list<i32>]]
+    return: i32
+    body:
+      - decl: [cfg, FlowCfg, { call: [cfg_parse, text] }]
+      - call: [engine.run, cfg]
+      - if: { condition: { gt: [engine.hit_event.len, 0] }, then: [{ call: [line.push, { at: [cfg.ev_line, { at: [engine.hit_event, 0] }] }] }] }
+      - return: engine.hit_event.len
+
+- def:
+    name: main
+    args: []
+    return: i32
+    body:
+      - decl: [bad, i32, 0]
+      - decl: [engine, ptr<PathEngine>, { new: PathEngine }]
+      - set: [engine.callee_facts, [0, 0, 0, 0, 0, 0, 0, 0, 0, 3]]
+      - set: [engine.callee_deref, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]
+      - decl: [lines, list<i32>]
+      # int corr_value(int have) { int stored = 5; const int *source = NULL;
+      #   if (have != 0) { source = &stored; }  if (have == 0) { return *source; }  return 0; }
+      - decl: [corr_bad, string, "C;7;6;0\nV;0;3;l;p\nV;1;1;p;i\nV;2;2;l;i\nB;0;\nB;1;0\nB;2;0\nU;0;11;17\nR;0;11;16\nB;3;2,1\nU;1;10;9\nT;1;2;1;1;0\nB;4;3\nA;2;8;19\nD;0;8;16;4;0\nB;5;4,3\nD;2;5;9;1;5\nD;0;6;16;1;0\nU;1;7;9\nT;4;3;1;1;0\nB;6;5\n"]
+      - set: [bad, { "+": [bad, { call: [expect_number, "corr bad", { call: [hits_of, engine, corr_bad, lines] }, 1] }] }]
+      - if: { condition: { eq: [lines.len, 1] }, then: [{ set: [bad, { "+": [bad, { call: [expect_number, "corr line", { at: [lines, 0] }, 11] }] }] }] }
+      - set: [bad, { "+": [bad, { call: [expect_number, "corr reason", { at: [engine.hit_reason, 0] }, 1] }] }]
+      # the same with `if (have != 0) { return *source; }`: the two tests agree
+      - decl: [corr_good, string, "C;7;6;0\nV;0;3;l;p\nV;1;1;p;i\nV;2;2;l;i\nB;0;\nB;1;0\nB;2;0\nU;0;11;17\nR;0;11;16\nB;3;2,1\nU;1;10;9\nT;2;1;1;1;0\nB;4;3\nA;2;8;19\nD;0;8;16;4;0\nB;5;4,3\nD;2;5;9;1;5\nD;0;6;16;1;0\nU;1;7;9\nT;4;3;1;1;0\nB;6;5\n"]
+      - set: [bad, { "+": [bad, { call: [expect_number, "corr good", { call: [hits_of, engine, corr_good, lines] }, 0] }] }]
+      # void store(int *out, int value) { if (out == NULL) { misses++; } *out = value; }
+      - decl: [tested, string, "C;5;4;0\nV;0;1;p;p\nV;1;2;p;i\nB;0;\nB;1;0\nU;0;10;6\nR;0;10;5\nU;1;10;12\nH;0;10;10\nB;2;1\nH;0;8;21\nB;3;2,1\nU;0;7;9\nT;1;2;1;0;0\nB;4;3\n"]
+      - set: [bad, { "+": [bad, { call: [expect_number, "tested", { call: [hits_of, engine, tested, lines] }, 1] }] }]
+      - set: [bad, { "+": [bad, { call: [expect_number, "tested reason", { at: [engine.hit_reason, 0] }, 2] }] }]
+      # the branch calls a project function instead (H;1): it may not return
+      - decl: [stopped, string, "C;5;4;0\nV;0;1;p;p\nV;1;2;p;i\nB;0;\nB;1;0\nU;0;10;6\nR;0;10;5\nU;1;10;12\nH;0;10;10\nB;2;1\nH;1;8;9\nB;3;2,1\nU;0;7;9\nT;1;2;1;0;0\nB;4;3\n"]
+      - set: [bad, { "+": [bad, { call: [expect_number, "stopped", { call: [hits_of, engine, stopped, lines] }, 0] }] }]
+      # int *made = alloc(); int *other = made; *other = 7;   (callee 9 may return null)
+      - decl: [alias, string, "C;3;2;0\nV;0;1;l;p\nV;1;2;l;p\nB;0;\nB;1;0\nH;0;5;20\nD;0;5;10;2;9\nU;0;6;18\nD;1;6;10;3;0\nU;1;7;6\nR;1;7;5\nB;2;1\n"]
+      - set: [bad, { "+": [bad, { call: [expect_number, "alias", { call: [hits_of, engine, alias, lines] }, 1] }] }]
+      - set: [bad, { "+": [bad, { call: [expect_number, "alias reason", { at: [engine.hit_reason, 0] }, 3] }] }]
+      # the same with `if (made == NULL) return;` before the copy is used: the
+      # test of one name covers the other
+      - decl: [alias_ok, string, "C;5;4;0\nV;0;1;l;p\nV;1;2;l;p\nB;0;\nB;1;0\nU;1;8;6\nR;1;8;5\nB;2;0\nB;3;2,1\nH;0;5;20\nD;0;5;10;2;9\nU;0;6;18\nD;1;6;10;3;0\nU;0;7;9\nT;1;2;1;0;0\nB;4;3\n"]
+      - set: [bad, { "+": [bad, { call: [expect_number, "alias tested", { call: [hits_of, engine, alias_ok, lines] }, 0] }] }]
+      # if (__builtin_expect(!!(iter && iter->pre && 0 < iter->idx && iter->idx <= iter->max), 1)) { return iter->pre; }
+      # the value of the `&&` chain holds only when every member did
+      - decl: [chain, string, "C;9;8;0\nV;0;5;p;p\nX;0;2;0;0;0;0\nX;1;2;0;0;0;0\nX;2;2;0;0;0;0\nG;0;1;0;0;0\nG;0;5;0;0;0\nG;0;5;1;0;0\nG;0;5;2;0;0\nB;0;\nB;1;0\nB;2;0\nU;0;4;16\nR;0;4;16\nB;3;2,1\nT;2;1;7;0;0\nB;4;3\nU;0;3;67\nR;0;3;67\nU;0;3;80\nR;0;3;80\nB;5;4,3\nU;0;3;54\nR;0;3;54\nT;4;3;5;1;0\nB;6;5,3\nU;0;3;37\nR;0;3;37\nT;5;3;5;0;0\nB;7;6,3\nU;0;3;29\nT;6;3;1;0;0\nB;8;7\n"]
+      - set: [bad, { "+": [bad, { call: [expect_number, "and chain", { call: [hits_of, engine, chain, lines] }, 0] }] }]
+      # the same with the branch taken when the chain fails (T;1;2): iter may be null there
+      - decl: [chain_bad, string, "C;9;8;0\nV;0;5;p;p\nX;0;2;0;0;0;0\nX;1;2;0;0;0;0\nX;2;2;0;0;0;0\nG;0;1;0;0;0\nG;0;5;0;0;0\nG;0;5;1;0;0\nG;0;5;2;0;0\nB;0;\nB;1;0\nB;2;0\nU;0;4;16\nR;0;4;16\nB;3;2,1\nT;1;2;7;0;0\nB;4;3\nU;0;3;67\nR;0;3;67\nU;0;3;80\nR;0;3;80\nB;5;4,3\nU;0;3;54\nR;0;3;54\nT;4;3;5;1;0\nB;6;5,3\nU;0;3;37\nR;0;3;37\nT;5;3;5;0;0\nB;7;6,3\nU;0;3;29\nT;6;3;1;0;0\nB;8;7\n"]
+      - set: [bad, { "+": [bad, { call: [expect_number, "and chain fails", { call: [hits_of, engine, chain_bad, lines] }, 1] }] }]
+      - free: [engine]
+      - if: { condition: { gt: [bad, 0] }, then: [{ return: 1 }] }
+      - call: [io.write, io.stdout, "PASS path_engine\n"]
+      - return: 0

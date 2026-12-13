@@ -1,0 +1,84 @@
+# What the path engine (src/flow/path_engine.aiml) is told about the functions a
+# unit calls: per declaration uid, `facts` bit 0 the result may be null, bit 1 a
+# function of a system header; `deref` bit N the function reads or writes through
+# argument N.
+#
+# The names are a table here until the library model is data
+# (doc/ir.md section 7, catalog/lib).
+
+- import: "src/ir/ir.aiml"
+
+# name -> bit 30 when the result is null on failure, bits 0 .. 7 the arguments
+# the function dereferences
+- def:
+    name: library_table
+    args: []
+    return: map<string:i32>
+    body:
+      - decl: [table, map<string:i32>]
+      - decl: [may_null, i32, 1073741824]
+      - decl: [nulls, list<string>, ["malloc", "calloc", "realloc", "aligned_alloc", "fopen", "freopen", "tmpfile", "getenv", "strchr", "strrchr", "strstr", "strpbrk", "memchr", "strdup", "localtime", "gmtime", "bsearch"]]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, nulls.len] }
+          body:
+            - call: [table.set, { at: [nulls, idx] }, may_null]
+            - set: [idx, { "+": [idx, 1] }]
+      - decl: [both, list<string>, ["memcpy", "memmove", "memcmp", "strcpy", "strcat", "strcmp", "strncpy", "strncat", "strncmp"]]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, both.len] }
+          body:
+            - call: [table.set, { at: [both, idx] }, 3]
+            - set: [idx, { "+": [idx, 1] }]
+      - decl: [first, list<string>, ["memset", "strlen", "fclose", "fflush", "fgetc", "getc", "rewind", "ftell", "feof", "ferror", "fprintf", "fscanf"]]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, first.len] }
+          body:
+            - call: [table.set, { at: [first, idx] }, 1]
+            - set: [idx, { "+": [idx, 1] }]
+      - decl: [second, list<string>, ["fputs", "fputc", "putc"]]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, second.len] }
+          body:
+            - call: [table.set, { at: [second, idx] }, 2]
+            - set: [idx, { "+": [idx, 1] }]
+      - call: [table.set, "fgets", 5]
+      - call: [table.set, "fread", 9]
+      - call: [table.set, "fwrite", 9]
+      # these dereference their arguments and may return null
+      - call: [table.set, "strchr", { "+": [may_null, 1] }]
+      - call: [table.set, "strrchr", { "+": [may_null, 1] }]
+      - call: [table.set, "strstr", { "+": [may_null, 3] }]
+      - call: [table.set, "strpbrk", { "+": [may_null, 3] }]
+      - call: [table.set, "memchr", { "+": [may_null, 1] }]
+      - call: [table.set, "strdup", { "+": [may_null, 1] }]
+      - return: table
+
+# Fills `facts` and `deref`, one entry per declaration of the unit.
+- def:
+    name: library_facts
+    args: [[unit, IrUnit], [facts, list<i32>], [deref, list<i32>]]
+    return: void
+    body:
+      - decl: [table, map<string:i32>, { call: [library_table] }]
+      - decl: [may_null, i32, 1073741824]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, unit.info.decls.len] }
+          body:
+            - decl: [rec, ref<IrDecl>, { at: [unit.info.decls, idx] }]
+            - decl: [fact, i32, 0]
+            - decl: [reads, i32, 0]
+            - if:
+                condition: rec.origin.in_system_header
+                then:
+                  - set: [fact, 2]
+                  - decl: [entry, i32, { call: [table.get, rec.name, 0] }]
+                  - if: { condition: { gte: [entry, may_null] }, then: [{ set: [fact, 3] }] }
+                  - set: [reads, { band: [entry, 255] }]
+            - call: [facts.push, fact]
+            - call: [deref.push, reads]
+            - set: [idx, { "+": [idx, 1] }]

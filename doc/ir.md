@@ -317,6 +317,20 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   `oculus flow-stats` on a 16,000 line unit (7,491 functions, 32,608 blocks): export
   0.9 s of 23 s frontend time, reading the graphs 65 ms, solving 7 ms.  The structure
   below (elements as `NodeId`, edge kinds) is the target, not yet exported.
+- State (2026-12-13, path engine): the text also carries what a path analysis needs: the
+  class of every assigned value (constant, call result, copy, address, sometimes null),
+  dereferences, call arguments, points where memory may change, the condition each block
+  branches on (a variable against a constant, two variables, a keyed expression, groups
+  for the value of `&&` and `||` chains), switches with their case constants, and the
+  arms of a conditional as separate definitions.  `src/flow/path_engine.aiml` follows the
+  paths with up to 8 states per block; a condition drops the states it contradicts.
+  OC-0422 runs on it (`src/rules/null_dereference.aiml`); the library facts it needs are
+  a table in `src/flow/library_model.aiml` until section 7 makes them data.  Open on
+  purpose until function summaries exist: a pointer passed to a project function is not
+  followed, and a null known from a test ends at a call into the project.  Fields of
+  records are not followed yet.  The worker still computes the mark `null_dereference`
+  of the former analysis; nothing reads it, it goes with the port of the resource
+  analysis that shares its helpers.
 - A unit with compile errors gets no graphs.
 - `exception` edges from calls that may throw (by `ExceptSpec` and the library model)
   to the handlers, for chapter 17. `noreturn` edges for `abort`, `exit` and functions
