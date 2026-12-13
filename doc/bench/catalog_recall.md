@@ -4,7 +4,7 @@ Measured with `CATALOG_STATS` of `tests/run_catalog.sh` on 2026-12-13.
 Missing findings are listed per case in `tests/catalog/<id>/<lang>/expected_missing.txt`,
 false findings in `known_false.txt`.
 
-157 cases, 1484 expected findings, 757 found (recall 51 %), 22 false (precision 97 %).
+157 cases, 1484 expected findings, 762 found (recall 51 %), 22 false (precision 97 %).
 13 cases find every variant, 12 find none.
 
 | rule | lang | expected | found | recall | false | precision |
@@ -35,7 +35,7 @@ false findings in `known_false.txt`.
 | OC-0135 | c | 14 | 5 | 36 % | 0 | 100 % |
 | OC-0135 | cpp | 5 | 2 | 40 % | 0 | 100 % |
 | OC-0138 | c | 12 | 6 | 50 % | 0 | 100 % |
-| OC-0172 | c | 14 | 8 | 57 % | 0 | 100 % |
+| OC-0172 | c | 14 | 10 | 71 % | 0 | 100 % |
 | OC-0172 | cpp | 4 | 4 | 100 % | 0 | 100 % |
 | OC-0173 | c | 13 | 4 | 31 % | 0 | 100 % |
 | OC-0173 | cpp | 4 | 0 | 0 % | 0 | - |
@@ -135,7 +135,7 @@ false findings in `known_false.txt`.
 | OC-0444 | cpp | 4 | 2 | 50 % | 0 | 100 % |
 | OC-0445 | c | 12 | 4 | 33 % | 0 | 100 % |
 | OC-0445 | cpp | 4 | 1 | 25 % | 0 | 100 % |
-| OC-0447 | c | 17 | 9 | 53 % | 0 | 100 % |
+| OC-0447 | c | 17 | 12 | 71 % | 0 | 100 % |
 | OC-0447 | cpp | 5 | 5 | 100 % | 0 | 100 % |
 | OC-0449 | c | 13 | 7 | 54 % | 0 | 100 % |
 | OC-0449 | cpp | 4 | 2 | 50 % | 0 | 100 % |

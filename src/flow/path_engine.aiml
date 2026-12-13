@@ -8,6 +8,13 @@
 #                           (P: the event that assigned it)
 #   2 not zero           5 less than P        6 greater than P
 #                        7 null, known from a test
+#   8 released (P: the event that released it)
+#   9 released if the call it was passed to succeeded (realloc; P: the event
+#     that assigned the result of that call, -1 before)
+# and a symbol: variables with the same symbol (not 0) hold the same pointer,
+# because one was copied from the other.  And what it holds: the event (plus 1)
+# of the call that obtained memory or a stream which is not released yet, 0 for
+# nothing.
 # and for every expression the function branches on whether it held (1), did not
 # (2) or is open (0).  A block keeps up to 8 states apart; a branch condition
 # drops the states it contradicts and sharpens the others, so two tests of the
@@ -16,12 +23,18 @@
 # What the engine reports (hit_*): a pointer dereferenced, or passed to a callee
 # that dereferences that argument, in a state where it is null: reason 1 a null
 # constant was assigned, 2 a test found it null, 3 it is the unchecked result of a
-# call that may return null (hit_origin: the event of that call).
+# call that may return null (hit_origin: the event of that call).  And a
+# released pointer that is dereferenced or passed to a call (reason 4) or
+# released again (reason 5); hit_origin is the event of the first release.  And
+# a return while a variable still holds what a call obtained (reason 6;
+# hit_origin the event of that call).
 #
 # The caller says what it knows of the callees, by declaration uid: callee_facts
 # bit 0 the result may be null, bit 1 a library function (it does not test its
-# pointer arguments and stop); callee_deref bit N the callee dereferences
-# argument N.
+# pointer arguments and stop), bit 2 the result is memory or a stream the caller
+# has to release, bit 3 the callee keeps the pointers it is given; callee_deref bit N the callee dereferences
+# argument N; callee_release bits 0 .. 7 the arguments it releases (free), bits
+# 8 .. 15 those it releases when its result is not null (realloc).
 #
 # Limits, on purpose until function summaries exist (doc/ir.md section 7): a
 # pointer passed to a project function is not followed further, and a null known
@@ -34,6 +47,7 @@
     members:
       - [callee_facts, list<i32>, null, { access: public }]
       - [callee_deref, list<i32>, null, { access: public }]
+      - [callee_release, list<i32>, null, { access: public }]
       - [hit_event, list<i32>, null, { access: public }]
       - [hit_reason, list<i32>, null, { access: public }]
       - [hit_origin, list<i32>, null, { access: public }]
@@ -68,8 +82,84 @@
                 body:
                   - if:
                       condition: { "&&": [{ eq: [{ at: [<.cur, { "*": [var, 2] }] }, 3] }, { eq: [{ at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }, origin] }] }
-                      then: [{ call: [<.put, var, kind, payload] }]
+                      then:
+                        - call: [<.put, var, kind, payload]
+                        - if: { condition: { eq: [kind, 7] }, then: [{ idx: [<.cur, { call: [<.held_at, var] }, 0] }] }
+                      else:
+                        - if:
+                            condition: { "&&": [{ eq: [{ at: [<.cur, { "*": [var, 2] }] }, 9] }, { eq: [{ at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }, origin] }] }
+                            then:
+                              - if: { condition: { eq: [kind, 2] }, then: [{ call: [<.release_same, var, origin] }] }
+                              - if: { condition: { eq: [kind, 7] }, then: [{ call: [<.put, var, 0, 0] }] }
                   - set: [var, { "+": [var, 1] }]
+
+      # The slot of the symbol of variable `var` in a state.
+      - def:
+          name: symbol_at
+          args: [[var, i32]]
+          return: i32
+          body:
+            - return: { "+": [{ "-": [<.width, { "*": [<.vars, 2] }] }, var] }
+
+      - def:
+          name: held_at
+          args: [[var, i32]]
+          return: i32
+          body:
+            - return: { "+": [{ "-": [<.width, <.vars] }, var] }
+
+      # Nothing holds what variable `var` holds any more: released or handed on.
+      - def:
+          name: let_go
+          args: [[var, i32]]
+          return: void
+          body:
+            - decl: [held, i32, { at: [<.cur, { call: [<.held_at, var] }] }]
+            - if: { condition: { eq: [held, 0] }, then: [{ return: null }] }
+            - decl: [each, i32, 0]
+            - while:
+                condition: { lt: [each, <.vars] }
+                body:
+                  - if: { condition: { eq: [{ at: [<.cur, { call: [<.held_at, each] }] }, held] }, then: [{ idx: [<.cur, { call: [<.held_at, each] }, 0] }] }
+                  - set: [each, { "+": [each, 1] }]
+
+      # `var` and every variable with its symbol are released at `event`.
+      - def:
+          name: release_same
+          args: [[var, i32], [event, i32]]
+          return: void
+          body:
+            - decl: [symbol, i32, { at: [<.cur, { call: [<.symbol_at, var] }] }]
+            - call: [<.put, var, 8, event]
+            - if: { condition: { eq: [symbol, 0] }, then: [{ return: null }] }
+            - decl: [each, i32, 0]
+            - while:
+                condition: { lt: [each, <.vars] }
+                body:
+                  - if: { condition: { eq: [{ at: [<.cur, { call: [<.symbol_at, each] }] }, symbol] }, then: [{ call: [<.put, each, 8, event] }] }
+                  - set: [each, { "+": [each, 1] }]
+
+      # The pointer `var` is used at `event`: a hit when it was released.
+      - def:
+          name: used
+          args: [[var, i32], [event, i32], [report, bool]]
+          return: void
+          body:
+            - if:
+                condition: { "&&": [report, { eq: [{ at: [<.cur, { "*": [var, 2] }] }, 8] }] }
+                then: [{ call: [<.note_hit, event, 4, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }] }]
+
+      # The pointer `var` is released at `event`.
+      - def:
+          name: release
+          args: [[var, i32], [event, i32], [report, bool]]
+          return: void
+          body:
+            - if:
+                condition: { "&&": [report, { eq: [{ at: [<.cur, { "*": [var, 2] }] }, 8] }] }
+                then: [{ call: [<.note_hit, event, 5, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }] }]
+            - call: [<.release_same, var, event]
+            - call: [<.let_go, var]
 
       # The variable changed: what was known of expressions that read it is gone.
       - def:
@@ -110,6 +200,7 @@
             - decl: [kind, i32, { at: [<.cur, { "*": [var, 2] }] }]
             - decl: [payload, i32, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }]
             - decl: [reason, i32, 0]
+            - call: [<.used, var, event, report]
             - if: { condition: { "&&": [{ eq: [kind, 1] }, { eq: [payload, 0] }] }, then: [{ set: [reason, 1] }] }
             - if: { condition: { eq: [kind, 7] }, then: [{ set: [reason, 2] }] }
             - if: { condition: { eq: [kind, 3] }, then: [{ set: [reason, 3] }] }
@@ -159,7 +250,22 @@
                               - call: [<.forget_keys, cfg, each]
                         - set: [each, { "+": [each, 1] }]
                   - return: null
+            - if:
+                condition: { eq: [kind, 8] }
+                then:
+                  - if: { condition: { "&&": [{ gte: [var, 0] }, { lt: [var, <.vars] }] }, then: [{ call: [<.let_go, var] }] }
+                  - decl: [each, i32, 0]
+                  - while:
+                      condition: { lt: [each, <.vars] }
+                      body:
+                        - decl: [held, i32, { at: [<.cur, { call: [<.held_at, each] }] }]
+                        - if:
+                            condition: { "&&": [report, { gt: [held, 0] }, { eq: [{ at: [<.escaped, each] }, 0] }] }
+                            then: [{ call: [<.note_hit, eix, 6, { "-": [held, 1] }] }]
+                        - set: [each, { "+": [each, 1] }]
+                  - return: null
             - if: { condition: { "||": [{ lt: [var, 0] }, { gte: [var, <.vars] }] }, then: [{ return: null }] }
+            - if: { condition: { eq: [kind, 7] }, then: [{ call: [<.let_go, var] }] }
             - if:
                 condition: { eq: [kind, 0] }
                 then:
@@ -191,10 +297,50 @@
                         - set: [payload, eix]
                   - call: [<.put, var, value, payload]
                   - call: [<.forget_keys, cfg, var]
+                  # a copy shares the symbol of what it was copied from
+                  - decl: [symbol, i32, 0]
+                  - if:
+                      condition: { "&&": [{ eq: [one, 3] }, { gte: [two, 0] }, { lt: [two, <.vars] }, { neq: [two, var] }] }
+                      then:
+                        - set: [symbol, { at: [<.cur, { call: [<.symbol_at, two] }] }]
+                        - if:
+                            condition: { eq: [symbol, 0] }
+                            then:
+                              - set: [symbol, { "+": [eix, 1] }]
+                              - idx: [<.cur, { call: [<.symbol_at, two] }, symbol]
+                  - idx: [<.cur, { call: [<.symbol_at, var] }, symbol]
+                  # what the variable holds: what it was copied from holds, or the result of an obtaining call
+                  - decl: [holds, i32, 0]
+                  - if:
+                      condition: { "&&": [{ eq: [one, 3] }, { gte: [two, 0] }, { lt: [two, <.vars] }, { neq: [two, var] }] }
+                      then: [{ set: [holds, { at: [<.cur, { call: [<.held_at, two] }] }] }]
+                  - if:
+                      condition: { "&&": [{ eq: [one, 2] }, { gte: [two, 0] }, { lt: [two, <.callee_facts.len] }] }
+                      then:
+                        - if: { condition: { eq: [{ band: [{ at: [<.callee_facts, two] }, 4] }, 4] }, then: [{ set: [holds, { "+": [eix, 1] }] }] }
+                  - idx: [<.cur, { call: [<.held_at, var] }, holds]
+                  # the result of realloc: what was passed is released when it is not null
+                  - if:
+                      condition: { "&&": [{ eq: [one, 2] }, { gte: [two, 0] }, { lt: [two, <.callee_release.len] }] }
+                      then:
+                        - if:
+                            condition: { gt: [{ at: [<.callee_release, two] }, 255] }
+                            then:
+                              - decl: [each, i32, 0]
+                              - while:
+                                  condition: { lt: [each, <.vars] }
+                                  body:
+                                    - if:
+                                        condition: { "&&": [{ neq: [each, var] }, { eq: [{ at: [<.cur, { "*": [each, 2] }] }, 9] }, { eq: [{ at: [<.cur, { "+": [{ "*": [each, 2] }, 1] }] }, -1] }] }
+                                        then: [{ call: [<.put, each, 9, eix] }]
+                                    - set: [each, { "+": [each, 1] }]
+            - if: { condition: { eq: [kind, 6] }, then: [{ call: [<.release, var, eix, report] }] }
             - if:
                 condition: { eq: [kind, 2] }
                 then:
                   - call: [<.put, var, 0, 0]
+                  - call: [<.let_go, var]
+                  - idx: [<.cur, { call: [<.symbol_at, var] }, 0]
                   - call: [<.forget_keys, cfg, var]
             - if: { condition: { eq: [kind, 3] }, then: [{ call: [<.dereference, var, eix, report] }] }
             - if:
@@ -202,15 +348,34 @@
                 then:
                   - decl: [facts, i32, 0]
                   - decl: [reads, i32, 0]
+                  - decl: [frees, i32, 0]
                   - if:
                       condition: { "&&": [{ gte: [one, 0] }, { lt: [one, <.callee_facts.len] }] }
                       then:
                         - set: [facts, { at: [<.callee_facts, one] }]
                         - set: [reads, { at: [<.callee_deref, one] }]
+                        - set: [frees, { at: [<.callee_release, one] }]
+                  - decl: [handled, bool, false]
                   - if:
-                      condition: { "&&": [{ gte: [two, 0] }, { lt: [two, 30] }] }
+                      condition: { "&&": [{ gte: [two, 0] }, { lt: [two, 8] }] }
                       then:
                         - if: { condition: { eq: [{ band: [{ shr: [reads, two] }, 1] }, 1] }, then: [{ call: [<.dereference, var, eix, report] }] }
+                        - if:
+                            condition: { eq: [{ band: [{ shr: [frees, two] }, 1] }, 1] }
+                            then:
+                              - call: [<.release, var, eix, report]
+                              - set: [handled, true]
+                        - if:
+                            condition: { eq: [{ band: [{ shr: [frees, { "+": [two, 8] }] }, 1] }, 1] }
+                            then:
+                              - call: [<.used, var, eix, report]
+                              - if: { condition: { neq: [{ at: [<.cur, { "*": [var, 2] }] }, 8] }, then: [{ call: [<.put, var, 9, -1] }] }
+                              - call: [<.let_go, var]
+                              - set: [handled, true]
+                  - if: { condition: handled, then: [{ return: null }] }
+                  - call: [<.used, var, eix, report]
+                  # the callee keeps the pointer, or may: the variable holds nothing any more
+                  - if: { condition: { neq: [{ band: [facts, 10] }, 2] }, then: [{ call: [<.let_go, var] }] }
                   # a project function may test the pointer and not return
                   - if: { condition: { eq: [{ band: [facts, 2] }, 0] }, then: [{ call: [<.put, var, 0, 0] }] }
 
@@ -234,7 +399,7 @@
           return: i32
           body:
             - decl: [opr, i32, { at: [cfg.key_op, key] }]
-            - if: { condition: { eq: [opr, 0] }, then: [{ return: 0 }] }
+            - if: { condition: { "||": [{ eq: [opr, 0] }, { gt: [opr, 6] }] }, then: [{ return: 0 }] }
             - decl: [lefts, list<i32>]
             - decl: [rights, list<i32>]
             - call: [<.number_of, { at: [cfg.key_left, key] }, lefts]
@@ -339,6 +504,12 @@
                   - decl: [known, i32, { at: [<.cur, slot] }]
                   - if: { condition: { "&&": [{ neq: [known, 0] }, { neq: [known, want] }] }, then: [{ return: false }] }
                   - idx: [<.cur, slot, want]
+                  # a pointer equal to one kept elsewhere is not only this function's to release
+                  - decl: [opr, i32, { at: [cfg.key_op, ref] }]
+                  - decl: [named, i32, { at: [cfg.key_left, ref] }]
+                  - if:
+                      condition: { "&&": [{ gte: [named, 0] }, { lt: [named, <.vars] }, { "||": [{ "&&": [{ eq: [opr, 7] }, holds] }, { "&&": [{ eq: [opr, 8] }, { eq: [holds, false] }] }] }] }
+                      then: [{ call: [<.let_go, named] }]
                   - return: true
             - if: { condition: { "||": [{ lt: [form, 1] }, { gt: [form, 4] }, { lt: [ref, 0] }, { gte: [ref, <.vars] }] }, then: [{ return: true }] }
             - decl: [kind, i32, { at: [<.cur, { "*": [ref, 2] }] }]
@@ -508,7 +679,7 @@
             - set: [<.base, []]
             - set: [<.escaped, []]
             - set: [<.vars, cfg.var_decl.len]
-            - set: [<.width, { "+": [{ "*": [<.vars, 2] }, cfg.key_purity.len] }]
+            - set: [<.width, { "+": [{ "*": [<.vars, 4] }, cfg.key_purity.len] }]
             - decl: [idx, i32, 0]
             - while:
                 condition: { lt: [idx, <.width] }

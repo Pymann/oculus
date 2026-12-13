@@ -13,7 +13,10 @@
 # Event kinds (ev_kind): 0 a definition (ev_one its class, ev_two the argument of
 # the class), 1 a read, 2 an escape, 3 a dereference, 4 the variable is an
 # argument (ev_one the callee's declaration, ev_two the argument's index), 5
-# memory may change (ev_var is 1 for a call into the project, else 0).
+# memory may change (ev_var is 1 for a call into the project, else 0), 6 the
+# pointer is the operand of delete, 7 its value goes where the events do not
+# follow it, 8 the function returns (ev_var the returned variable or -1).  A dereference has the place where the
+# variable is named in ev_one (line) and ev_two (column).
 #
 # A block that ends in a branch on a condition has cond_form > 0: cond_true and
 # cond_false are the successors when the condition holds and when not (-1 dead);
@@ -242,8 +245,9 @@
       - if: { condition: { eq: [text.len, 0] }, then: [{ return: cfg }] }
       - decl: [lines, list<string>, { call: [text.split, "\n"] }]
       - decl: [current, i32, -1]
-      # the line tags, in the order of their codes; D U A R P H are the event kinds 0 .. 5
-      - decl: [tags, string, "CVBDUARPHTXWG"]
+      # the event tags in the order of their kinds, and the other line tags
+      - decl: [events, string, "DUARPHFEQ"]
+      - decl: [tags, string, "CVBTXWG"]
       - decl: [lix, i32, 0]
       - while:
           condition: { lt: [lix, lines.len] }
@@ -254,14 +258,17 @@
                 condition: { gt: [line.len, 1] }
                 then:
                   - decl: [parts, list<string>, { call: [line.split, ";"] }]
-                  - decl: [tag, i32, { call: [tags.index_of, { at: [parts, 0] }] }]
+                  - decl: [kind, i32, { call: [events.index_of, { at: [parts, 0] }] }]
+                  - decl: [tag, i32, -1]
+                  - if: { condition: { lt: [kind, 0] }, then: [{ set: [tag, { call: [tags.index_of, { at: [parts, 0] }] }] }] }
                   - if: { condition: { "&&": [{ eq: [tag, 0] }, { gte: [parts.len, 4] }] }, then: [{ call: [cfg_start, cfg, parts] }] }
-                  - if: { condition: { "||": [{ eq: [tag, 1] }, { eq: [tag, 10] }] }, then: [{ call: [cfg_names, cfg, parts, tag] }] }
+                  - if: { condition: { eq: [tag, 1] }, then: [{ call: [cfg_names, cfg, parts, 1] }] }
+                  - if: { condition: { eq: [tag, 4] }, then: [{ call: [cfg_names, cfg, parts, 10] }] }
                   - if: { condition: { "&&": [{ eq: [tag, 2] }, { gte: [parts.len, 2] }] }, then: [{ set: [current, { call: [cfg_block, cfg, parts] }] }] }
                   - if:
-                      condition: { "&&": [{ gte: [tag, 3] }, { lte: [tag, 8] }, { gte: [current, 0] }, { gte: [parts.len, 4] }] }
+                      condition: { "&&": [{ gte: [kind, 0] }, { gte: [current, 0] }, { gte: [parts.len, 4] }] }
                       then:
-                        - call: [cfg.ev_kind.push, { "-": [tag, 3] }]
+                        - call: [cfg.ev_kind.push, kind]
                         - call: [cfg.ev_var.push, { call: [cfg_field, parts, 1, -1] }]
                         - call: [cfg.ev_line.push, { call: [cfg_field, parts, 2, 0] }]
                         - call: [cfg.ev_col.push, { call: [cfg_field, parts, 3, 0] }]
@@ -269,16 +276,16 @@
                         - call: [cfg.ev_two.push, { call: [cfg_field, parts, 5, 0] }]
                         - idx: [cfg.ev_end, current, cfg.ev_kind.len]
                   - if:
-                      condition: { "&&": [{ eq: [tag, 9] }, { gte: [current, 0] }, { gte: [parts.len, 6] }] }
+                      condition: { "&&": [{ eq: [tag, 3] }, { gte: [current, 0] }, { gte: [parts.len, 6] }] }
                       then:
                         - idx: [cfg.cond_true, current, { call: [cfg_field, parts, 1, -1] }]
                         - idx: [cfg.cond_false, current, { call: [cfg_field, parts, 2, -1] }]
                         - idx: [cfg.cond_form, current, { call: [cfg_field, parts, 3, 0] }]
                         - idx: [cfg.cond_ref, current, { call: [cfg_field, parts, 4, 0] }]
                         - idx: [cfg.cond_value, current, { call: [cfg_field, parts, 5, 0] }]
-                  - if: { condition: { "&&": [{ eq: [tag, 11] }, { gte: [current, 0] }, { gte: [parts.len, 4] }] }, then: [{ call: [cfg_switch, cfg, parts, current] }] }
+                  - if: { condition: { "&&": [{ eq: [tag, 5] }, { gte: [current, 0] }, { gte: [parts.len, 4] }] }, then: [{ call: [cfg_switch, cfg, parts, current] }] }
                   - if:
-                      condition: { "&&": [{ eq: [tag, 12] }, { gte: [parts.len, 6] }] }
+                      condition: { "&&": [{ eq: [tag, 6] }, { gte: [parts.len, 6] }] }
                       then:
                         - call: [cfg.group_id.push, { call: [cfg_field, parts, 1, -1] }]
                         - call: [cfg.group_form.push, { call: [cfg_field, parts, 2, 0] }]

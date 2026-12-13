@@ -324,13 +324,16 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   for the value of `&&` and `||` chains), switches with their case constants, and the
   arms of a conditional as separate definitions.  `src/flow/path_engine.aiml` follows the
   paths with up to 8 states per block; a condition drops the states it contradicts.
-  OC-0422 runs on it (`src/rules/null_dereference.aiml`); the library facts it needs are
+  OC-0422 runs on it (`src/rules/path_rules.aiml`, with OC-0447 and OC-0172); the library facts it needs are
   a table in `src/flow/library_model.aiml` until section 7 makes them data.  Open on
   purpose until function summaries exist: a pointer passed to a project function is not
   followed, and a null known from a test ends at a call into the project.  Fields of
-  records are not followed yet.  The worker still computes the mark `null_dereference`
-  of the former analysis; nothing reads it, it goes with the port of the resource
-  analysis that shares its helpers.
+  records are not followed yet.  The engine also follows released pointers (free, delete,
+  a realloc that succeeded; copies share a symbol) and what a variable still holds of the
+  memory and streams a call obtained, up to every return.  The three former analyses of
+  the worker and their marks (`null_dereference`, `use_after_free`, `double_free`,
+  `unreleased_resource`; batches 88, 104 and 108 below) are gone: OC-0422, OC-0447 and
+  OC-0172 are computed by the engine.
 - A unit with compile errors gets no graphs.
 - `exception` edges from calls that may throw (by `ExceptSpec` and the library model)
   to the handlers, for chapter 17. `noreturn` edges for `abort`, `exit` and functions

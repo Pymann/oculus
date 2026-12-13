@@ -345,7 +345,7 @@ expect testgen 0 - sh -c "bash tests/testgen/run_testgen.sh \"$OCULUS\" >/dev/nu
 # `oculus flow-stats`: the control flow graphs of both frontends and reaching
 # definitions on them (src/flow); two reads may see no value in reads.c.
 for fe in inproc json; do
-    expect "flow-stats/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe flow-stats tests/e2e/flow/reads.c | grep -q 'functions 4 blocks 21 events 14 definitions 5 rounds 9 unset-reads 2 '"
+    expect "flow-stats/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe flow-stats tests/e2e/flow/reads.c | grep -q 'functions 4 blocks 21 events 18 definitions 5 rounds 9 unset-reads 2 '"
 done
 expect flow-stats-usage 2 - "$OCULUS" flow-stats
 # The path engine behind OC-0422 (src/flow/path_engine.aiml): tests that agree
@@ -354,6 +354,8 @@ expect flow-stats-usage 2 - "$OCULUS" flow-stats
 for fe in inproc json; do
     expect "paths-null/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 422 tests/e2e/flow/paths_null.c 2>/dev/null | cut -d: -f2,3 | tr '\\n' ' ' | grep -qx '13:16 27:16 38:16 48:5 '"
     expect "paths-clean/$fe" 0 - "$OCULUS" --frontend "$fe" --single-rule 422 tests/e2e/flow/paths_clean.c
+    # released memory that is read (OC-0447) and a return that still holds memory or a stream (OC-0172)
+    expect "paths-memory/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_memory.c 2>/dev/null | grep -E 'OC-(0447|0172|0422)' | cut -d: -f2-4 | tr -d ' ' | tr '\\n' ' ' | grep -qx '13:17:OC-0447 23:12:OC-0447 31:16:OC-0447 47:12:OC-0172 57:1:OC-0172 '"
 done
 
 # Without its JSON worker oculus must fail the unit, not report it clean.

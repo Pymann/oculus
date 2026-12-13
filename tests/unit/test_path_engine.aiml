@@ -32,6 +32,7 @@
       - decl: [engine, ptr<PathEngine>, { new: PathEngine }]
       - set: [engine.callee_facts, [0, 0, 0, 0, 0, 0, 0, 0, 0, 3]]
       - set: [engine.callee_deref, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]
+      - set: [engine.callee_release, [0, 0, 0, 0, 0, 0, 0, 0, 256, 0]]
       - decl: [lines, list<i32>]
       # int corr_value(int have) { int stored = 5; const int *source = NULL;
       #   if (have != 0) { source = &stored; }  if (have == 0) { return *source; }  return 0; }

@@ -14,7 +14,9 @@
 //                                when it reads only the listed variables, 2 when
 //                                it also reads other memory.  When it compares
 //                                two variables: op 1 <, 2 <=, 3 >, 4 >=, 5 ==,
-//                                6 != and the two variables, else op 0
+//                                6 != and the two variables; op 7 (==) and 8
+//                                (!=): the pointer variable `left` against
+//                                something that is not a variable; else op 0
 //   B;id;succ,succ,...           a block and the blocks control may go to next;
 //                                the events that follow belong to it, in the
 //                                order they are evaluated
@@ -29,7 +31,17 @@
 //   U;var;line;col               its value is read
 //   A;var;line;col               it escapes: its address is taken, it is bound
 //                                to a reference or captured by reference
-//   R;var;line;col               the pointer is dereferenced (`*`, `->`, `[]`)
+//   R;var;line;col;vline;vcol    the pointer is dereferenced (`*`, `->`, `[]`);
+//                                vline, vcol: where the variable is named
+//   F;var;line;col               the pointer is the operand of delete
+//   E;var;line;col               the value of the pointer goes somewhere the
+//                                events do not follow: stored in an object,
+//                                part of a computation, an operand of a
+//                                constructor
+//   Q;var;line;col               the function returns here (a return statement,
+//                                or the closing brace when control runs off the
+//                                end); `var` is the variable it returns, -1 for
+//                                anything else
 //   P;var;line;col;callee;arg    the variable is argument `arg` (0, 1, ...) of a
 //                                call to declaration `callee` (-1 unknown)
 //   H;project;line;col           memory may change here: a store that is not a D
@@ -109,10 +121,22 @@ public:
                 first = false;
             }
             blocks += "\n";
+            const Stmt *last = nullptr;
             for (const CFGElement &element : *block) {
                 std::optional<CFGStmt> item = element.getAs<CFGStmt>();
                 if (!item) continue;
                 events(item->getStmt(), blocks);
+                last = item->getStmt();
+            }
+            // control runs off the end of the body: a return at the closing brace
+            if (block != &cfg->getEntry() && !block->hasNoReturnElement() && block->getTerminatorStmt() == nullptr &&
+                (last == nullptr || !isa<ReturnStmt>(last)) && (last == nullptr || !isa<CXXThrowExpr>(last))) {
+                for (const CFGBlock::AdjacentBlock &next : block->succs()) {
+                    if (next.getReachableBlock() == &cfg->getExit()) {
+                        blocks += "Q;-1;" + place(fn->getBody()->getEndLoc()) + "\n";
+                        break;
+                    }
+                }
             }
             branch(block, blocks);
         }
@@ -329,7 +353,7 @@ private:
         }
         if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
             if (unary->getOpcode() == UO_Deref) {
-                if (const VarDecl *var = pointer_read(unary->getSubExpr())) event(text, 'R', var, unary->getBeginLoc());
+                if (const VarDecl *var = pointer_read(unary->getSubExpr())) event(text, 'R', var, unary->getBeginLoc(), ";" + place(unary->getSubExpr()->IgnoreParenImpCasts()->getBeginLoc()));
                 return;
             }
             if (!unary->isIncrementDecrementOp()) return;
@@ -344,11 +368,11 @@ private:
         }
         if (const auto *member = dyn_cast<MemberExpr>(stmt)) {
             if (!member->isArrow()) return;
-            if (const VarDecl *var = pointer_read(member->getBase())) event(text, 'R', var, member->getBeginLoc());
+            if (const VarDecl *var = pointer_read(member->getBase())) event(text, 'R', var, member->getBeginLoc(), ";" + place(member->getBase()->IgnoreParenImpCasts()->getBeginLoc()));
             return;
         }
         if (const auto *element = dyn_cast<ArraySubscriptExpr>(stmt)) {
-            if (const VarDecl *var = pointer_read(element->getBase())) event(text, 'R', var, element->getBeginLoc());
+            if (const VarDecl *var = pointer_read(element->getBase())) event(text, 'R', var, element->getBeginLoc(), ";" + place(element->getBase()->IgnoreParenImpCasts()->getBeginLoc()));
             return;
         }
         if (const auto *call = dyn_cast<CallExpr>(stmt)) {
@@ -366,6 +390,9 @@ private:
             havoc(text, !library, call->getBeginLoc());
             return;
         }
+        if (const auto *gone = dyn_cast<CXXDeleteExpr>(stmt)) {
+            if (const VarDecl *var = pointer_read(gone->getArgument())) event(text, 'F', var, gone->getArgument()->IgnoreParenImpCasts()->getBeginLoc());
+        }
         if (isa<CXXConstructExpr>(stmt) || isa<CXXNewExpr>(stmt) || isa<CXXDeleteExpr>(stmt)) {
             havoc(text, true, stmt->getBeginLoc());
             return;
@@ -374,6 +401,13 @@ private:
             const VarDecl *var = tracked(ref);
             if (var == nullptr || targets_.count(ref) > 0) return;
             event(text, reads_.count(ref) > 0 ? 'U' : 'A', var, ref->getBeginLoc());
+            if (reads_.count(ref) > 0 && var->getType()->isAnyPointerType() && value_leaves(ref)) event(text, 'E', var, ref->getBeginLoc());
+            return;
+        }
+        if (const auto *back = dyn_cast<ReturnStmt>(stmt)) {
+            const Expr *value = back->getRetValue();
+            const VarDecl *var = value != nullptr ? tracked(value->IgnoreParenCasts()) : nullptr;
+            text += "Q;" + std::to_string(var != nullptr ? index_of(var) : -1) + ";" + place(value != nullptr ? value->getBeginLoc() : back->getBeginLoc()) + "\n";
             return;
         }
         if (const auto *lambda = dyn_cast<LambdaExpr>(stmt)) {
@@ -383,6 +417,41 @@ private:
                 if (var != nullptr) event(text, 'A', var, capture.getLocation());
             }
         }
+    }
+
+    // Whether the value read by `ref` goes where the events do not follow it:
+    // anything but a dereference, a test, a comparison, a call argument, a copy
+    // into another named variable, a return value or delete.
+    bool value_leaves(const DeclRefExpr *ref) const {
+        DynTypedNode below = DynTypedNode::create<Stmt>(*ref);
+        for (int guard = 0; guard < 64; ++guard) {
+            auto parents = context_.getParents(below);
+            if (parents.empty()) return true;
+            const DynTypedNode &up = parents[0];
+            if (const auto *holder = up.get<VarDecl>()) return tracked_var(holder) == nullptr;
+            const Stmt *user = up.get<Stmt>();
+            if (user == nullptr) return true;
+            if (isa<ParenExpr>(user) || isa<ImplicitCastExpr>(user) || isa<CStyleCastExpr>(user) || isa<CXXStaticCastExpr>(user) ||
+                isa<CXXReinterpretCastExpr>(user) || isa<CXXConstCastExpr>(user)) {
+                below = up;
+                continue;
+            }
+            if (const auto *binary = dyn_cast<BinaryOperator>(user)) {
+                if (binary->isComparisonOp() || binary->isLogicalOp()) return false;
+                if (binary->getOpcode() == BO_Assign) return tracked(binary->getLHS()) == nullptr;
+                if (binary->getOpcode() == BO_Comma) return binary->getRHS() == below.get<Stmt>();
+                return true;
+            }
+            if (const auto *unary = dyn_cast<UnaryOperator>(user)) return unary->getOpcode() != UO_LNot && unary->getOpcode() != UO_Deref;
+            if (const auto *element = dyn_cast<ArraySubscriptExpr>(user)) return element->getBase() != below.get<Stmt>();
+            if (const auto *member = dyn_cast<MemberExpr>(user)) return !member->isArrow();
+            if (const auto *choice = dyn_cast<ConditionalOperator>(user)) return choice->getCond() != below.get<Stmt>();
+            if (isa<CallExpr>(user) && !isa<CXXOperatorCallExpr>(user)) return false;
+            if (isa<IfStmt>(user) || isa<WhileStmt>(user) || isa<ForStmt>(user) || isa<DoStmt>(user) || isa<ReturnStmt>(user) ||
+                isa<UnaryExprOrTypeTraitExpr>(user) || isa<CXXDeleteExpr>(user) || isa<DeclStmt>(user) || isa<CompoundStmt>(user)) return false;
+            return true;
+        }
+        return true;
     }
 
     // The branch a block ends in, as a T line.
@@ -523,6 +592,12 @@ private:
                 BinaryOperatorKind op = binary->getOpcode();
                 int code = op == BO_LT ? 1 : op == BO_LE ? 2 : op == BO_GT ? 3 : op == BO_GE ? 4 : op == BO_EQ ? 5 : 6;
                 compared = ";" + std::to_string(code) + ";" + std::to_string(index_of(left)) + ";" + std::to_string(index_of(right));
+            } else if (binary->isEqualityOp() && (left != nullptr) != (right != nullptr)) {
+                // a variable against other memory: equal means the value is known there too
+                const VarDecl *named = left != nullptr ? left : right;
+                if (named->getType()->isAnyPointerType()) {
+                    compared = std::string(binary->getOpcode() == BO_EQ ? ";7;" : ";8;") + std::to_string(index_of(named)) + ";-1";
+                }
             }
         }
         std::string spelled;
