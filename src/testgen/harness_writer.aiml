@@ -466,6 +466,20 @@
           condition: { eq: [group.shape, ParamShape.std_pointers] }
           then:
             - call: [decls.push, "    ${group.ctype} ${local};"]
+            - if:
+                condition: { gt: [group.fields.len, 1] }
+                then:
+                  - if:
+                      condition: { eq: [{ call: [regex.search, "^value$", { at: [group.fields, 1] }] }, 0] }
+                      then:
+                        - call: [fills.push, "    ${local}.resize((size_t)(arg[${first}].value < 3 ? arg[${first}].value : 3));"]
+                        - return: local
+                  - decl: [owned, string, "nullptr"]
+                  - if: { condition: { gt: [group.inner.len, 0] }, then: [{ set: [owned, "new ${group.inner}()"] }] }
+                  - call: [fills.push, "    for (oc_i = 0; oc_i < (int)arg[${first}].value && oc_i < 3; oc_i++) {"]
+                  - call: [fills.push, "        ${local}.emplace_back(${owned});"]
+                  - call: [fills.push, "    }"]
+                  - return: local
             - decl: [item, string, "nullptr"]
             - if:
                 condition: { gt: [group.inner.len, 0] }
@@ -570,7 +584,8 @@
           then:
             - decl: [keys, TestAxis, { at: [func.params, first] }]
             - decl: [value, TestAxis, { at: [func.params, second] }]
-            - decl: [value_text, string, { call: [harness_leaf_value, value, second, value.ctype] }]
+            - decl: [value_text, string, "std::string(arg[${second}].text != 0 ? arg[${second}].text : \"\")"]
+            - if: { condition: { neq: [value.kind, AxisKind.text] }, then: [{ set: [value_text, { call: [harness_leaf_value, value, second, value.ctype] }] }] }
             - if:
                 condition: { eq: [keys.kind, AxisKind.text] }
                 then:

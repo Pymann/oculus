@@ -55,6 +55,62 @@
                 - call: [func.groups.push, group]
                 - return: ""
 
+          # A std::vector of objects (`fields` [element, "value"]: value-
+          # initialised items, by resize) or of smart pointers ([element,
+          # "owner"]: each item owns a new `inner`, or is null when `inner` is
+          # ""): one leaf, its size 0..3.
+          - def:
+              name: add_object_vector
+              args: [[func, ref<TestFunction>], [par, IrDecl], [group, TestParam], [element, string]]
+              return: string
+              body:
+                - decl: [unfit, string, "type std::vector<${element}> is not supported yet (items that cannot be value-initialised)"]
+                - decl: [mode, string, "value"]
+                - decl: [item, string, ""]
+                - if:
+                    condition: { eq: [{ call: [regex.search, "^std::(__1::)?(unique_ptr|shared_ptr)<", element] }, 0] }
+                    then:
+                      - set: [mode, "owner"]
+                      - decl: [targs, list<string>, { call: [cxx_template_list, element] }]
+                      - if: { condition: { eq: [targs.len, 0] }, then: [{ return: unfit }] }
+                      - decl: [pointee_uid, i32, { call: [<.type_named, { at: [targs, 0] }] }]
+                      - if:
+                          condition: { gte: [pointee_uid, 0] }
+                          then:
+                            - decl: [pointed, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, pointee_uid] }] }]
+                            - if:
+                                condition: pointed.is_record
+                                then:
+                                  - decl: [class_uid, i32, { call: [shape_record_definition, <.info, pointed.decl_uid] }]
+                                  - decl: [pures, list<i32>, { call: [cxx_pure_methods, <.info, class_uid] }]
+                                  - if:
+                                      condition: { gt: [pures.len, 0] }
+                                      then:
+                                        - set: [item, { call: [<.ensure_fake, class_uid] }]
+                                      else:
+                                        - if: { condition: { call: [<.default_buildable, class_uid] }, then: [{ set: [item, pointed.name] }] }
+                    else:
+                      - decl: [elem_uid, i32, { call: [<.type_named, element] }]
+                      - if: { condition: { lt: [elem_uid, 0] }, then: [{ return: unfit }] }
+                      - decl: [elem, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, elem_uid] }] }]
+                      - if:
+                          condition: { "&&": [elem.is_record, { eq: [{ call: [cxx_std_kind, elem.name] }, 0] }] }
+                          then:
+                            - if: { condition: { eq: [{ call: [<.default_buildable, { call: [shape_record_definition, <.info, elem.decl_uid] }] }, false] }, then: [{ return: unfit }] }
+                - decl: [size, TestAxis]
+                - set: [size.name, "${par.name}.size()"]
+                - set: [size.kind, AxisKind.unsigned_int]
+                - set: [size.ctype, "unsigned int"]
+                - set: [size.bounds, ["0", "1", "2", "3"]]
+                - set: [size.nullable, false]
+                - set: [group.shape, ParamShape.std_pointers]
+                - set: [group.inner, item]
+                - set: [group.fields, [element, mode]]
+                - set: [group.count, 1]
+                - call: [func.params.push, size]
+                - call: [func.groups.push, group]
+                - return: ""
+
           # A smart pointer (a pointer leaf, then the pointee's leaves), an
           # optional (`has_value()` and `value()`) or a map (keys and one value).
           - def:
@@ -116,7 +172,8 @@
                 - return: ""
 
           # A map: integer keys as a buffers leaf `m.keys`, a string key as a
-          # strings leaf `m.key` (null: an empty map); every key maps to `m.value`.
+          # strings leaf `m.key` (null: an empty map); every key maps to `m.value`
+          # (a scalar, or a string as a strings leaf).
           - def:
               name: add_map
               args: [[func, ref<TestFunction>], [par, IrDecl], [group, TestParam], [targs, list<string>]]
@@ -127,8 +184,28 @@
                 - decl: [value_uid, i32, { call: [<.type_named, { at: [targs, 1] }] }]
                 - if: { condition: { "||": [{ lt: [key_uid, 0] }, { lt: [value_uid, 0] }] }, then: [{ return: "type ${group.ctype} is not supported yet" }] }
                 - decl: [key_type, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, key_uid] }] }]
-                - decl: [value, TestAxis, { call: [<.value_axis, value_uid, par.uid, "${par.name}.value", "${func.name}.${par.name}"] }]
-                - if: { condition: { eq: [{ call: [axis_scalar, value.kind] }, false] }, then: [{ return: "type ${group.ctype} is not supported yet (only maps to scalars)" }] }
+                - decl: [value_type, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, value_uid] }] }]
+                - decl: [value, TestAxis]
+                - if:
+                    condition: { eq: [{ call: [cxx_std_kind, value_type.name] }, 1] }
+                    then:
+                      # a map to strings: one text leaf `m.value` without null
+                      - set: [value, { call: [<.text_axis, par] }]
+                      - set: [value.name, "${par.name}.value"]
+                      - set: [value.nullable, false]
+                      - decl: [words, list<string>]
+                      - decl: [given_values, list<string>, value.texts]
+                      - decl: [vix, i32, 0]
+                      - while:
+                          condition: { lt: [vix, given_values.len] }
+                          body:
+                            - decl: [word, string, { at: [given_values, vix] }]
+                            - if: { condition: { neq: [{ call: [regex.search, "^null$", word] }, 0] }, then: [{ call: [words.push, word] }] }
+                            - set: [vix, { "+": [vix, 1] }]
+                      - set: [value.texts, words]
+                    else:
+                      - set: [value, { call: [<.value_axis, value_uid, par.uid, "${par.name}.value", "${func.name}.${par.name}"] }]
+                      - if: { condition: { eq: [{ call: [axis_scalar, value.kind] }, false] }, then: [{ return: "type ${group.ctype} is not supported yet (only maps to scalars and strings)" }] }
                 - if:
                     condition: { eq: [{ call: [cxx_std_kind, key_type.name] }, 1] }
                     then:

@@ -1,6 +1,7 @@
 // testgen sample: a class whose objects only a static factory of a derived class
 // makes, and a lambda in a function template (skipped).
 #include <algorithm>
+#include <memory>
 #include <vector>
 
 struct Context { int bits = 8; };
@@ -80,3 +81,24 @@ private:
     int twice(int value) { auto doubled = [value]() { return value * 2; }; return doubled(); }
     int count_;
 };
+
+// vectors of structs and of smart pointers: their size is the leaf
+struct Mask {
+    int bits;
+};
+
+int count_masks(const std::vector<Mask> &masks) {
+    int total = 0;
+    for (const Mask &mask : masks) {
+        total += mask.bits + 1;
+    }
+    return total;
+}
+
+int count_owned(const std::vector<std::unique_ptr<Mask>> &owned) {
+    int found = 0;
+    for (const auto &one : owned) {
+        found += one ? one->bits + 10 : 0;
+    }
+    return found;
+}

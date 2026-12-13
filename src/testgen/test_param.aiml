@@ -31,7 +31,10 @@
 #   std_words       a std::vector of strings: one text leaf, its words
 #   std_pointers    a std::vector of pointers: one leaf, its size; the items
 #                   point to objects of type `inner` the harness makes (null
-#                   when `inner` is ""); `fields` holds the element type
+#                   when `inner` is ""); `fields` holds the element type, and
+#                   a second entry for other vectors: "value" (value-
+#                   initialised items) or "owner" (smart pointers that own a
+#                   new `inner`, null when `inner` is "")
 #   std_vector      a std::vector of integers: one buffer leaf without null;
 #                   through a reference to non-const its size is an output
 #   pointer_array   a pointer to a pointer (T **): a pointer leaf; the harness
@@ -47,7 +50,8 @@
 #                   leaves of the pointee (fields, or `p.value` for a scalar)
 #   std_optional    std::optional of a scalar: `x.has_value()` and `x.value()`
 #   std_map         std::map from integers (`m.keys`, buffers) or strings
-#                   (`m.key`, strings, null: empty) to one scalar `m.value`
+#                   (`m.key`, strings, null: empty) to one scalar or string
+#                   `m.value`
 #   subclass        a reference or pointer to a class that cannot be built
 #                   itself: an enum leaf `p.kind` picks the object of one of
 #                   the fixtures in `fields`, of the concrete subclasses of the

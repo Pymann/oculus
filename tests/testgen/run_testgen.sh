@@ -164,6 +164,8 @@ build_hold "$WORK/hold" "$SAMPLE_CPP" || fail "holders: build"
 (cd "$WORK/hold" && ./holders_test --suite holders.yaml --record --quiet) || fail "holders: record: exit $?"
 (cd "$WORK/hold" && ./holders_test --suite holders.yaml --result result.json --quiet) || fail "holders: check: exit $?"
 grep -q '"crashed": [1-9]' "$WORK/hold/result.json" && fail "holders: crashed cells"
+# a map to strings: the key "name" finds the value, whose length is returned
+sed -n '/^  holders::alias_length:/,$p' "$WORK/hold/holders.yaml" | grep -q -- '- \[0, 1, 5, 72, 6, 4\]' || fail "holders: alias_length"
 mkdir -p "$WORK/hold_mutant" "$WORK/hold_mutant_out"
 cp "$SAMPLE_CPP"/*.hpp "$WORK/hold_mutant/"
 sed 's/config->limit + 10/config->limit + 11/' "$SAMPLE_CPP/holders.cpp" > "$WORK/hold_mutant/holders.cpp"
@@ -340,10 +342,11 @@ sed -i 's/value + step;/value + step + 1;/' "$WORK/handlers/oc_unit/handlers.cpp
 
 # a class whose objects only a static factory makes: area gets a Shape from
 # Box::make; a lambda in a function template is skipped; weigh gets an Expr
-# of one of its subclasses; Counter's private methods are opened
+# of one of its subclasses; Counter's private methods are opened; vectors of
+# structs and of unique_ptrs get their size as the leaf
 "$OCULUS" testgen --std c++17 -o "$WORK/shapes" "$SAMPLE_BUILD/shapes.cpp" 2>/dev/null || fail "shapes: generate: exit $?"
 grep -q 'static Shape &oc_obj = \*Box::make(oc_fix_Context());' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: no fixture from Box::make"
-sed -n '/^  sort_numbers<int>::lambda_28_50:/,/^  sort_all:/p' "$WORK/shapes/shapes.yaml" | grep -q 'skipped: "a lambda in a template"' || fail "shapes: the lambda in a template not skipped"
+sed -n '/^  sort_numbers<int>::lambda_29_50:/,/^  sort_all:/p' "$WORK/shapes/shapes.yaml" | grep -q 'skipped: "a lambda in a template"' || fail "shapes: the lambda in a template not skipped"
 "$CC" -std=c99 -Wall -Wextra -Werror -c "$WORK/shapes/oc_testrt.c" -o "$WORK/shapes/oc_testrt.o" &&
 "$CXX" -std=c++17 -Wall -Wextra -Werror -I"$WORK/shapes" -I"$SAMPLE_BUILD" \
     "$WORK/shapes/shapes_harness.cpp" "$WORK/shapes/oc_testrt.o" -o "$WORK/shapes/shapes_test" || fail "shapes: build"
@@ -358,6 +361,9 @@ for key in 'Counter::bump(int)' 'Counter::bump(int, int)' Counter::clamp Counter
     grep -q "^  $key:" "$WORK/shapes/shapes.yaml" || fail "shapes: no $key"
 done
 sed -n '/^  Counter::clamp:/,/^  Counter::twice:/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[0, 0, 2147483647' || fail "shapes: Counter::clamp"
+# vectors of value-initialised structs and of owned new structs, 0..3 items
+sed -n '/^  count_masks:/,/^  count_owned:/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[0, 1, 2, 3\]' || fail "shapes: count_masks"
+sed -n '/^  count_owned:/,$p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[0, 10, 20, 30\]' || fail "shapes: count_owned"
 
 # 12. The memory mode: linked with oc_memrt.c, --memory finds the overflow, the
 # double free and the leak of heap.c; --fail-alloc 1 lets the first allocation

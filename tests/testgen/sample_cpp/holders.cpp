@@ -95,4 +95,11 @@ int blob_size(const void *data, int size)
     return size < 0 ? 0 : size;
 }
 
+// a map to strings: one key and one value text each
+int alias_length(const std::map<std::string, std::string> &aliases)
+{
+    auto found = aliases.find("name");
+    return found == aliases.end() ? -1 : static_cast<int>(found->second.size());
+}
+
 } // namespace holders

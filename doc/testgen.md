@@ -261,7 +261,8 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   in. `std::optional<T>` of a scalar gets `x.has_value()` and `x.value()`.
   `std::map` from integers gets `m.keys` (buffers) and from strings `m.key`
   (strings, null: an empty map, plus the literals used with `find`, `at`,
-  `count` or `[]`); every key maps to the one value `m.value`. As outputs: a
+  `count` or `[]`); every key maps to the one value `m.value` (a scalar, or
+  a string as strings without null). As outputs: a
   returned smart pointer is `returns` (object or NULL), an optional
   `returns.has_value()` and `returns.value()`, a map `returns.size()`. Text outputs are written quoted and compared exactly (at
   most 127 bytes).
@@ -299,7 +300,12 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   value of their type.
 - **Vectors of pointers**: `std::vector<T *>` gets the leaf `<name>.size()`
   (0 to 3); the items point to value-initialised objects of `T`, or of the
-  fake subclass when `T` is abstract, null when neither can be made.
+  fake subclass when `T` is abstract, null when neither can be made. Other
+  vectors get the same size leaf: a vector of `std::unique_ptr<T>` or
+  `std::shared_ptr<T>` holds new objects of `T` (or of its fake subclass, else
+  null pointers), a vector of structs, floats, enums or standard containers
+  holds value-initialised items (a struct that cannot be value-initialised is
+  not supported).
 - **Methods**: the harness builds the object with the first public constructor
   that is not a copy or move constructor; its parameters are leaves
   `object.<param>` before the method's own. A class without a declared
@@ -679,9 +685,10 @@ library threads (PulseAudio, a dump thread).
 
 Not supported yet:
 
-- Standard library types other than strings, vectors of integers, smart
-  pointers, optionals of scalars and maps to scalars (`std::set`,
-  `std::variant`, vectors of floats or structs, maps with several values);
+- Standard library types other than strings, vectors, smart pointers,
+  optionals of scalars and maps to scalars or strings (`std::set`,
+  `std::variant`, maps with several values); the items of a vector other than
+  integers and strings are not axes (only its size);
   template instantiations whose arguments the unit never names, unless listed
   in `testgen.instantiate`.
 - C++: pure virtual methods inherited from a base class, fixtures for classes

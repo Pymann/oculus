@@ -84,3 +84,9 @@ functions:
       data: { buffers: [null, [], [0], [1, 2, 3], [255, 255, 255]] }
       size: { length_of: data }
     combine: each
+  holders::alias_length:
+    line: 99
+    params:
+      aliases.key: { strings: [null, "", "a", "hello", "0123456789abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", "\u00e4\u00f6\u00fc", "name"] }
+      aliases.value: { strings: ["", "a", "hello", "0123456789abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", "\u00e4\u00f6\u00fc", "name"] }
+    combine: full
