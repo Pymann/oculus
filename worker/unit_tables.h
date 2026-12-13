@@ -16605,7 +16605,17 @@ public:
         if (const auto *generic = dyn_cast<GenericSelectionExpr>(stmt)) {
             rec.detail = generic->getNumAssocs() == 1 && generic->getAssociation(0).getTypeSourceInfo() == nullptr ? "default_only" : "";
         }
-        if (const auto *lambda = dyn_cast<LambdaExpr>(stmt)) rec.detail = lambda_capture_kind(lambda);
+        if (const auto *lambda = dyn_cast<LambdaExpr>(stmt)) {
+            rec.detail = lambda_capture_kind(lambda);
+            // just after its closing brace, where it is spelled (testgen wraps a
+            // lambda that is called where it is written)
+            SourceLocation open = sm_.getSpellingLoc(lambda->getBeginLoc());
+            SourceLocation close = sm_.getSpellingLoc(lambda->getEndLoc());
+            if (open.isValid() && close.isValid() && sm_.getFileID(open) == sm_.getFileID(close)) {
+                rec.end_line = static_cast<int>(sm_.getSpellingLineNumber(close));
+                rec.end_column = static_cast<int>(sm_.getSpellingColumnNumber(close)) + 1;
+            }
+        }
         nodes.push_back(rec);
         // A smart pointer made from a raw pointer: a marker node at that argument
         // (OC-0371 no_raw_smart_pointer_ctor).

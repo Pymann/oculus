@@ -1414,7 +1414,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   `by_reference` (a variable captured by reference, or `this`), else `by_copy`;
   the test generator calls a kept copy of the closure only when it is `by_copy`.
   The call operator of a lambda has its `IrDecl.type_key` also when it has no
-  linkage (a lambda inside another lambda).
+  linkage (a lambda inside another lambda). Its `end_line` and `end_column` are just after its
+  closing brace where it is spelled (0 when its braces are spelled in different
+  files): the generator wraps it in parentheses there.
 
 ## 12. Notes on the AIML side
 

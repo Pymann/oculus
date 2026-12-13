@@ -316,11 +316,12 @@ grep -q '{ at: \[6, 1\], value: 3 }' "$WORK/words/words.yaml" || fail "words: th
 # that captures by reference is called where count_with makes it; a lambda
 # inside a lambda is reached through it
 "$OCULUS" testgen --std c++17 -o "$WORK/handlers" "$SAMPLE_BUILD/handlers.cpp" 2>/dev/null || fail "handlers: generate: exit $?"
-for key in register_all::lambda_34_26 register_all::lambda_40_27 register_all::lambda_41_5_30_27 register_all::lambda_42_5_30_27 make_adder::lambda_47_12 lambda_50_21 count_with::lambda_66_17 apply_twice::lambda_78_18::lambda_79_22 apply_twice::lambda_83_16::lambda_84_21; do
+for key in register_all::lambda_34_26 register_all::lambda_40_27 register_all::lambda_41_5_30_27 register_all::lambda_42_5_30_27 make_adder::lambda_47_12 lambda_50_21 count_with::lambda_66_17 apply_twice::lambda_78_18::lambda_79_22 apply_twice::lambda_83_16::lambda_84_21 answer::lambda_93_12; do
     grep -q "^  $key:" "$WORK/handlers/handlers.yaml" || fail "handlers: no $key"
 done
 grep -q 'skipped' "$WORK/handlers/handlers.yaml" && fail "handlers: a function was skipped"
-grep -q 'oc_lambda_keep<__LINE__ \* 1048576LL + [0-9]*>() \* \[step\]' "$WORK/handlers/oc_unit/handlers.cpp" || fail "handlers: the copy does not keep the closure"
+grep -q '(oc_lambda_keep<__LINE__ \* 1048576LL + [0-9]*>() \* \[step\]' "$WORK/handlers/oc_unit/handlers.cpp" || fail "handlers: the copy does not keep the closure"
+grep -q '(oc_lambda_keep<__LINE__ \* 1048576LL + [0-9]*>() \* \[bias\] { return bias + 42; })();' "$WORK/handlers/oc_unit/handlers.cpp" || fail "handlers: the copy does not wrap the lambda answer calls"
 "$CC" -std=c99 -Wall -Wextra -Werror -c "$WORK/handlers/oc_testrt.c" -o "$WORK/handlers/oc_testrt.o" &&
 "$CXX" -std=c++17 -Wall -Wextra -Werror -I"$WORK/handlers" -I"$SAMPLE_BUILD" \
     "$WORK/handlers/handlers_harness.cpp" "$WORK/handlers/oc_testrt.o" -o "$WORK/handlers/handlers_test" || fail "handlers: build"
@@ -334,6 +335,8 @@ sed -n '/^  count_with::lambda_66_17:/,$p' "$WORK/handlers/handlers.yaml" | grep
 # a lambda inside a lambda: made by the call of the outer one with the cell's
 # value (INT_MIN * 2 wraps to 0, plus INT_MAX)
 sed -n '/^  apply_twice::lambda_78_18::lambda_79_22:/,/^  apply_twice::lambda_83_16:/p' "$WORK/handlers/handlers.yaml" | grep -q '{ at: \[0, 0, 2\], value: 2147483647 }' || fail "handlers: the inner lambda of apply_twice"
+# the lambda answer calls where it is written: bias 0 gives 42
+sed -n '/^  answer::lambda_93_12:/,$p' "$WORK/handlers/handlers.yaml" | grep -q 'returns: \[-2147483606, 42, ' || fail "handlers: the lambda in answer"
 # a mutant: make_adder's lambda adds step + 1; the recorded closure must catch it
 sed -i 's/value + step;/value + step + 1;/' "$WORK/handlers/oc_unit/handlers.cpp"
 "$CXX" -std=c++17 -I"$WORK/handlers" -I"$SAMPLE_BUILD" \

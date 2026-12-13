@@ -50,7 +50,9 @@
       - [before, string, ""]
       # unbraced bodies (role then, else, body): where the statement ends, after
       # its last token and its `;`, in the file of `pos.spelling`; 0 when begin or
-      # end is in a macro (for automatic fixes, src/fix)
+      # end is in a macro (for automatic fixes, src/fix).  LambdaExpr: just after
+      # its closing brace where it is spelled (0 when the braces are spelled in
+      # different files)
       - [end_line, i32, 0]
       - [end_column, i32, 0]
       # the key token (keyword, binary operator, the ? of ?:) is written in a macro

@@ -103,6 +103,8 @@
               body:
                 - decl: [node, ref<IrNode>, { at: [<.info.nodes, nix] }]
                 - if: { condition: { lt: [node.parent_uid, 0] }, then: [{ return: "" }] }
+                # wrapped in parentheses, whatever is applied to it
+                - if: { condition: { "&&": [{ gt: [node.end_line, 0] }, { gt: [node.end_column, 0] }, { lt: [node.end_column, 4096] }] }, then: [{ return: "" }] }
                 # past the implicit nodes over it (`[&] { ... }()` calls it through
                 # a materialized temporary)
                 - decl: [upper, i32, node.parent_uid]
@@ -154,6 +156,11 @@
                 # apart by the line it is used on (__LINE__ in a macro)
                 - set: [func.lambda_line, spelled.line]
                 - set: [func.lambda_column, spelled.column]
+                - if:
+                    condition: { "&&": [{ gt: [node.end_line, 0] }, { gt: [node.end_column, 0] }, { lt: [node.end_column, 4096] }] }
+                    then:
+                      - set: [func.lambda_end_line, node.end_line]
+                      - set: [func.lambda_end_column, node.end_column]
                 - decl: [slot, i64, used.line]
                 - set: [slot, { "+": [{ "*": [slot, 1048576] }, { "+": [{ "*": [{ "%": [spelled.line, 256] }, 4096] }, spelled.column] }] }]
                 - set: [func.lambda_slot, "${slot}LL"]

@@ -86,3 +86,9 @@ int apply_twice(int start)
     };
     return outer(1) + add(start);
 }
+
+// a lambda called where it is written: the copy wraps it in parentheses
+int answer(int bias)
+{
+    return [bias] { return bias + 42; }();
+}

@@ -86,6 +86,10 @@
       - [lambda_slot, string, ""]
       - [lambda_line, i32, 0]
       - [lambda_column, i32, 0]
+      # just after the lambda's closing brace where it is spelled (0: unknown):
+      # the copy wraps it in parentheses, `(oc_lambda_keep<N>() * [..] {..})`
+      - [lambda_end_line, i32, 0]
+      - [lambda_end_column, i32, 0]
       - [enclosing_call, string, ""]
       - [enclosing_groups, i32, 0]
       # the lambda captures by reference or `this`: it is called where the

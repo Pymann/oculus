@@ -1,7 +1,8 @@
 # The copy of a C++ unit whose lambdas are tested (doc/testgen.md section 4.3):
-# `oc_lambda_keep<__LINE__ * 2^20 + S>() * ` is written where each such lambda
-# is spelled (S from the spelling's line and column; in a macro body __LINE__
-# is the line the macro is used on), on the same line, so the lines stay those
+# `(oc_lambda_keep<__LINE__ * 2^20 + S>() * ` is written where each such lambda
+# is spelled and `)` after its closing brace (S from the spelling's line and
+# column; in a macro body __LINE__ is the line the macro is used on; without
+# the parentheses when the end is not known), so the lines stay those
 # of the source; `#line` keeps its name in diagnostics.  The harness includes the copy (OUT_DIR/oc_unit/<file>) in
 # place of the source; the build still adds -I <directory of the source> for
 # the unit's own quoted includes.
@@ -48,6 +49,14 @@
                       then:
                         - call: [places.push, place]
                         - call: [numbers.set, "${place}", 1]
+                        # the closing parenthesis after its brace
+                        - if:
+                            condition: { gt: [func.lambda_end_line, 0] }
+                            then:
+                              - decl: [closing, i32, { "+": [{ "*": [func.lambda_end_line, 4096] }, func.lambda_end_column] }]
+                              - call: [places.push, closing]
+                              - call: [numbers.set, "${closing}", 2]
+                              - call: [numbers.set, "${place}", 3]
       - call: [places.sort]
       - decl: [lines, list<string>, { call: [text.split, "\n"] }]
       # from the last place back, so the columns before it stay right
@@ -64,12 +73,16 @@
                 then:
                   - decl: [row, string, { at: [lines, { "-": [line_no, 1] }] }]
                   - if:
-                      condition: { "&&": [{ gte: [column, 1] }, { lte: [column, row.len] }] }
+                      condition: { "&&": [{ gte: [column, 1] }, { lte: [column, { "+": [row.len, 1] }] }] }
                       then:
                         - decl: [cut, i32, { "-": [column, 1] }]
                         - decl: [spelled, i32, { "+": [{ "*": [{ "%": [line_no, 256] }, 4096] }, column] }]
                         - decl: [head, string, { call: [row.substr, 0, cut] }]
                         - decl: [tail, string, { call: [row.substr, cut, { "-": [row.len, cut] }] }]
-                        - idx: [lines, { "-": [line_no, 1] }, "${head}oc_lambda_keep<__LINE__ * 1048576LL + ${spelled}>() * ${tail}"]
+                        - decl: [what, i32, { call: [numbers.get, "${place}", 1] }]
+                        - decl: [put, string, "oc_lambda_keep<__LINE__ * 1048576LL + ${spelled}>() * "]
+                        - if: { condition: { eq: [what, 2] }, then: [{ set: [put, ")"] }] }
+                        - if: { condition: { eq: [what, 3] }, then: [{ set: [put, "(${put}"] }] }
+                        - idx: [lines, { "-": [line_no, 1] }, "${head}${put}${tail}"]
       - decl: [body, string, { call: [lines.join, "\n"] }]
       - return: "#line 1 \"${source_path}\"\n${body}"

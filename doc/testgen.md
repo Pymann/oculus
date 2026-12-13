@@ -278,8 +278,9 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   `<enclosing function>::lambda_<line>_<column>` (`lambda_<line>_<column>` at
   namespace scope; in a macro the place of the use, then the place in the
   macro body). The harness includes a copy of the unit,
-  `OUT_DIR/oc_unit/<file>`, in which `oc_lambda_keep<__LINE__ * 2^20 + S>() * `
-  is written where each such lambda is spelled, on the same line (`#line` keeps
+  `OUT_DIR/oc_unit/<file>`, in which `(oc_lambda_keep<__LINE__ * 2^20 + S>() * `
+  is written where each such lambda is spelled and `)` after its closing brace,
+  on the same lines (so `[] { ... }()` stays a call of it; `#line` keeps
   the source's name and lines; in a macro body `__LINE__` tells the uses
   apart). A cell first calls the enclosing function with the cell's values for
   its parameters (leaves `<enclosing>.<leaf>`, the object of a method too; its
@@ -292,8 +293,8 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   before main. When the values do not reach the
   lambda, the cell exits with code 125 (`OC_LAMBDA_NOT_MADE`). Left out:
   generic lambdas, lambdas in templates, three lambdas deep, in class or
-  variable initializers, called or used by an operator where they are written, and
-  lambdas of a macro used twice on one line or in a template. The build still
+  variable initializers, called or used by an operator where they are written
+  when the end of the lambda is not known, and lambdas of a macro used twice on one line or in a template. The build still
   adds `-I <directory of the source>` for the unit's own includes; an LCOV
   trace of the copy is read as the source (`testgen report` follows its
   `#line`; `llvm-cov` names the copy).
