@@ -342,7 +342,18 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   one with the fewest parameters is taken, a value-initialised argument (`{}`,
   such as an empty `ArrayRef`) counting as three more, the class itself before
   a derived one; members of template instances are not used. The object is made once per
-  cell (the cell's forked process) and never destroyed.
+  cell (the cell's forked process) and never destroyed. A fixture that fails
+  near the depth limit is tried again when it is needed nearer the top.
+- **Fixture members** (`src/testgen/member_fill.aiml`): after a fixture's
+  object is made, each public data member that is a null `std::unique_ptr` or
+  a null pointer to another class of the project gets that class's fixture
+  object; for an abstract class with a constructor without arguments, a
+  fixture `oc_fixfake_<class>()` holding a new object of its fake subclass
+  (`ctx.gen` set up after construction, `Station::source` in the sample).
+  Members of the class's own type or of a related class stay null. The same
+  fake fixtures are what a stub returning a pointer to an abstract class of the
+  project returns. A fake of a class in a namespace is declared in that
+  namespace, where the types its methods name without qualification are found.
 - **Private and protected methods** (and static ones) are tested like public
   ones, called through a pointer to the method: the harness declares a tag
   struct `oc_acc_<function>` with the pointer type and a friend `oc_open`, and
@@ -356,7 +367,7 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   is an output after the call (`shape: [NULL, ...]`).
 - **Stubs returning a pointer to a class** of the project (C++, below the
   project's directories) return the object of the class's fixture when it has one (a value-initialised object, or one built as
-  above), else a pointer to zeroed static memory.
+  above; for an abstract class the fake fixture), else a pointer to zeroed static memory.
 - **Subclasses**: a reference or pointer to a class that has no fixture (it
   is abstract through a pure method it inherits, `Expr` under `Node`, or has no
   usable constructor) gets the object of one of its concrete subclasses

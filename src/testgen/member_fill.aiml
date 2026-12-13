@@ -1,0 +1,163 @@
+# Fixture members in the test model builder (doc/testgen.md section 4.2): after
+# a fixture object is built, each public data member that holds a null
+# std::unique_ptr or a null pointer to a class of the project gets an object of
+# that class: its fixture, or for an abstract class a fixture holding a new
+# object of its fake subclass.  A context object whose code generator is set up
+# after construction (`ctx.gen = makeGenerator(ctx)`) then reaches the methods
+# that use it.
+# Methods of the builder instance of TestgenBuild (src/testgen/build_group.aiml).
+
+- import: "src/ir/ir.aiml"
+- import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/type_shapes.aiml"
+- import: "src/testgen/cxx_names.aiml"
+
+- groupmethods:
+    group: TestgenBuild
+    instances:
+      - instance: builder
+        methods:
+          # The fixture of class `class_uid`, or for an abstract class of the
+          # project one holding a new object of its fake subclass; "" when
+          # there is neither.
+          - def:
+              name: object_fixture
+              args: [[class_uid, i32], [depth, i32]]
+              return: string
+              body:
+                - decl: [name, string, { call: [<.fixture_of, class_uid, depth] }]
+                - if: { condition: { gt: [name.len, 0] }, then: [{ return: name }] }
+                - return: { call: [<.fake_fixture, class_uid] }
+
+          # A fixture holding a new object of the fake subclass of abstract class
+          # `class_uid`: only when the fake overrides every pure method left
+          # open and the class has a constructor without arguments.
+          - def:
+              name: fake_fixture
+              args: [[class_uid, i32]]
+              return: string
+              body:
+                - if: { condition: { "||": [{ eq: [<.model.cplusplus, false] }, { lt: [class_uid, 0] }] }, then: [{ return: "" }] }
+                - decl: [pures, list<i32>, { call: [cxx_pure_methods, <.info, class_uid] }]
+                - if: { condition: { eq: [pures.len, 0] }, then: [{ return: "" }] }
+                # the fake overrides only the class's own pure methods (by name)
+                - decl: [own_names, list<string>]
+                - decl: [pix, i32, 0]
+                - while:
+                    condition: { lt: [pix, pures.len] }
+                    body:
+                      - decl: [pure, ref<IrDecl>, { at: [<.info.decls, { at: [pures, pix] }] }]
+                      - set: [pix, { "+": [pix, 1] }]
+                      - if: { condition: { eq: [{ call: [name_listed, own_names, pure.name] }, false] }, then: [{ call: [own_names.push, pure.name] }] }
+                - decl: [open_pures, list<string>, { call: [<.unresolved_pures, class_uid, 0] }]
+                - if: { condition: { neq: [open_pures.len, own_names.len] }, then: [{ return: "" }] }
+                - if: { condition: { eq: [{ call: [<.no_argument_constructor, class_uid, "^(public|protected)?$"] }, false] }, then: [{ return: "" }] }
+                - decl: [qualified, string, { call: [cxx_qualified, <.info, class_uid] }]
+                - if: { condition: { "||": [{ eq: [qualified.len, 0] }, { gte: [{ call: [regex.search, "\\(anonymous|\\(unnamed|\\(lambda|<", qualified] }, 0] }] }, then: [{ return: "" }] }
+                - decl: [name, string, "oc_fixfake_${{ call: [cxx_ident, qualified] }}"]
+                - decl: [fix, i32, 0]
+                - while:
+                    condition: { lt: [fix, <.model.fixtures.len] }
+                    body:
+                      - decl: [known, ref<TestFake>, { at: [<.model.fixtures, fix] }]
+                      - if: { condition: { eq: [known.name, name] }, then: [{ return: name }] }
+                      - set: [fix, { "+": [fix, 1] }]
+                - decl: [fake, string, { call: [<.ensure_fake, class_uid] }]
+                - if: { condition: { eq: [fake.len, 0] }, then: [{ return: "" }] }
+                - decl: [fixture, TestFake]
+                - set: [fixture.name, name]
+                - set: [fixture.base, qualified]
+                - call: [fixture.lines.push, "static ${qualified} &${name}(void)"]
+                - call: [fixture.lines.push, "{"]
+                - call: [fixture.lines.push, "    static ${qualified} &oc_obj = *new ${fake}();"]
+                - call: [fixture.lines.push, "    return oc_obj;"]
+                - call: [fixture.lines.push, "}"]
+                - call: [<.model.fixtures.push, fixture]
+                - return: name
+
+          # The statements that give the null members of fixture object `oc_obj`
+          # (class `class_uid`) their objects; empty when there are none.
+          - def:
+              name: member_fills
+              args: [[class_uid, i32], [depth, i32]]
+              return: list<string>
+              body:
+                - decl: [out, list<string>]
+                - if: { condition: { gt: [depth, 3] }, then: [{ return: out }] }
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { lt: [idx, <.info.decls.len] }
+                    body:
+                      - decl: [field, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - decl: [fits, bool, { "&&": [{ eq: [field.parent_uid, class_uid] }, { eq: [{ call: [regex.search, "^Field$", field.kind] }, 0] }, { eq: [{ call: [regex.search, "^public$", field.access] }, 0] }, { gt: [field.name.len, 0] }, { call: [info_has_type, <.info, field.type_uid] }] }]
+                      - if:
+                          condition: fits
+                          then:
+                            - decl: [line, string, { call: [<.member_fill, class_uid, field.name, field.type_uid, depth] }]
+                            - if: { condition: { gt: [line.len, 0] }, then: [{ call: [out.push, line] }] }
+                - return: out
+
+          # The statement for member `member` of type `type_uid`: "" when it is
+          # not a unique_ptr or pointer to another class of the project with an
+          # object.
+          - def:
+              name: member_fill
+              args: [[class_uid, i32], [member, string], [type_uid, i32], [depth, i32]]
+              return: string
+              body:
+                - decl: [canon_uid, i32, { call: [shape_canonical, <.info, type_uid] }]
+                - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: "" }] }
+                - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+                - decl: [owned, bool, { eq: [{ call: [cxx_std_kind, canon.name] }, 4] }]
+                - decl: [pointee_uid, i32, -1]
+                - if:
+                    condition: owned
+                    then:
+                      - decl: [targs, list<string>, { call: [cxx_template_list, canon.name] }]
+                      - if: { condition: { gt: [targs.len, 0] }, then: [{ set: [pointee_uid, { call: [<.type_named, { at: [targs, 0] }] }] }] }
+                - if:
+                    condition: { "&&": [{ eq: [owned, false] }, canon.is_pointer, { lt: [{ call: [regex.search, "const$", canon.name] }, 0] }] }
+                    then:
+                      - set: [pointee_uid, canon.element_uid]
+                - if: { condition: { lt: [pointee_uid, 0] }, then: [{ return: "" }] }
+                - decl: [pointed_uid, i32, { call: [shape_canonical, <.info, pointee_uid] }]
+                - if: { condition: { lt: [pointed_uid, 0] }, then: [{ return: "" }] }
+                - decl: [pointed, IrType, { at: [<.info.types, pointed_uid] }]
+                - if: { condition: { "||": [{ eq: [pointed.is_record, false] }, { gt: [{ call: [cxx_std_kind, pointed.name] }, 0] }, { gte: [{ call: [regex.search, "^const ", pointed.name] }, 0] }] }, then: [{ return: "" }] }
+                - decl: [target, i32, { call: [shape_record_definition, <.info, pointed.decl_uid] }]
+                - if: { condition: { "||": [{ lt: [target, 0] }, { eq: [target, class_uid] }] }, then: [{ return: "" }] }
+                - if: { condition: { "||": [{ call: [<.derives_from, class_uid, target, 0] }, { call: [<.derives_from, target, class_uid, 0] }] }, then: [{ return: "" }] }
+                - decl: [klass, ref<IrDecl>, { at: [<.info.decls, target] }]
+                - if: { condition: { "||": [klass.origin.in_system_header, { eq: [{ call: [<.in_project, klass.pos.expansion.file_uid] }, false] }] }, then: [{ return: "" }] }
+                - decl: [made, string, { call: [<.object_fixture, target, { "+": [depth, 1] }] }]
+                - if: { condition: { eq: [made.len, 0] }, then: [{ return: "" }] }
+                - if: { condition: owned, then: [{ return: "        if (!oc_obj.${member}) oc_obj.${member}.reset(&${made}());" }] }
+                - return: "        if (oc_obj.${member} == 0) oc_obj.${member} = &${made}();"
+
+          # Adds the member statements to fixture `name` of class `class_uid`
+          # after its object is made: once, behind a flag, so a fixture used by
+          # a member's own fixture (a cycle) is returned as it stands.
+          - def:
+              name: fill_fixture
+              args: [[name, string], [class_uid, i32], [depth, i32]]
+              return: void
+              body:
+                - decl: [fills, list<string>, { call: [<.member_fills, class_uid, depth] }]
+                - if: { condition: { eq: [fills.len, 0] }, then: [{ return: null }] }
+                - decl: [fix, i32, 0]
+                - while:
+                    condition: { lt: [fix, <.model.fixtures.len] }
+                    body:
+                      - decl: [known, ref<TestFake>, { at: [<.model.fixtures, fix] }]
+                      - set: [fix, { "+": [fix, 1] }]
+                      - if:
+                          condition: { "&&": [{ eq: [known.name, name] }, { eq: [known.lines.len, 4] }] }
+                          then:
+                            - decl: [body, string, { at: [known.lines, 2] }]
+                            - decl: [tail, string, "\n    return oc_obj;"]
+                            - if: { condition: { lt: [{ call: [body.index_of, tail] }, 0] }, then: [{ return: null }] }
+                            - decl: [head, string, { call: [regex.replace, "\\n    return oc_obj;$", body, ""] }]
+                            - decl: [joined, string, { call: [fills.join, "\n"] }]
+                            - idx: [known.lines, 2, "${head}\n    static bool oc_filled = false;\n    if (!oc_filled) {\n        oc_filled = true;\n${joined}\n    }${tail}"]
+                            - return: null

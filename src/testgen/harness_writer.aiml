@@ -269,10 +269,20 @@
           body:
             - decl: [fake, TestFake, { at: [model.fakes, fix] }]
             - set: [fix, { "+": [fix, 1] }]
-            - call: [out.push, "struct ${fake.name} : ${fake.base} {"]
+            # a fake of a class in a namespace is declared in that namespace
+            - decl: [space, string, ""]
+            - decl: [bare, string, fake.name]
+            - if:
+                condition: { gte: [{ call: [fake.name.index_of, "::"] }, 0] }
+                then:
+                  - set: [space, { call: [regex.replace, "::[^:]*$", fake.name, ""] }]
+                  - set: [bare, { call: [regex.replace, "^.*::", fake.name, ""] }]
+                  - call: [out.push, "namespace ${space} {"]
+            - call: [out.push, "struct ${bare} : ::${fake.base} {"]
             - decl: [lines, list<string>, fake.lines]
             - call: [out.extend, lines]
             - call: [out.push, "};"]
+            - if: { condition: { gt: [space.len, 0] }, then: [{ call: [out.push, "}"] }] }
             - call: [out.push, ""]
       - set: [fix, 0]
       - while:

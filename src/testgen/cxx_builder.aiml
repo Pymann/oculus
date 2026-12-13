@@ -189,6 +189,17 @@
                 - if: { condition: { "||": [abstract.origin.in_system_header, { eq: [{ call: [<.in_project, abstract.pos.expansion.file_uid] }, false] }] }, then: [{ return: "" }] }
                 - decl: [base, string, { call: [cxx_qualified, <.info, class_uid] }]
                 - decl: [name, string, "oc_fake_${{ call: [cxx_ident, base] }}"]
+                # declared in the namespace of the class, where the types its
+                # methods name without qualification are found
+                - if:
+                    condition: { call: [info_has_decl, <.info, abstract.parent_uid] }
+                    then:
+                      - decl: [outer, ref<IrDecl>, { at: [<.info.decls, abstract.parent_uid] }]
+                      - if:
+                          condition: { eq: [{ call: [regex.search, "^Namespace$", outer.kind] }, 0] }
+                          then:
+                            - decl: [space, string, { call: [cxx_qualified, <.info, outer.uid] }]
+                            - if: { condition: { "&&": [{ gt: [space.len, 0] }, { lt: [{ call: [regex.search, "\\(anonymous|\\(unnamed", space] }, 0] }] }, then: [{ set: [name, "${space}::${name}"] }] }
                 - decl: [fix, i32, 0]
                 - while:
                     condition: { lt: [fix, <.model.fakes.len] }

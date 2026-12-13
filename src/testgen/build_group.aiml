@@ -18,6 +18,7 @@
 - import: "src/testgen/factory_builder.aiml"
 - import: "src/testgen/lambda_builder.aiml"
 - import: "src/testgen/subclass_builder.aiml"
+- import: "src/testgen/member_fill.aiml"
 
 - classgroup:
     name: TestgenBuild

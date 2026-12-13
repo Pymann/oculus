@@ -151,3 +151,31 @@ float sum_floats(const float *values, int count) {
     }
     return total;
 }
+
+// a fixture's null members get objects: the fake of the abstract gen::Source
+// (declared in namespace gen, where `Level` is found) for the unique_ptr
+namespace gen {
+struct Level {
+    int value;
+};
+class Source {
+public:
+    Source() = default;
+    virtual ~Source() = default;
+    virtual int level(const Level *floor) = 0;
+};
+}
+
+class Station {
+public:
+    explicit Station(int base) : base(base) {}
+    int base;
+    std::unique_ptr<gen::Source> source;
+};
+
+int station_reading(Station &station) {
+    if (!station.source) {
+        return -1;
+    }
+    return station.base + station.source->level(nullptr);
+}

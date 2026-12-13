@@ -377,6 +377,11 @@ sed -n '/^  take_shape:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'r
 sed -n '/^  take_shape:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'shape: \[NULL, NULL\]' || fail "shapes: take_shape's pointer after the call"
 # a buffer of floats from the integer items: null, [], [0], [1, 2, 3], [1e6 x3]
 sed -n '/^  sum_floats:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[-1.0, 0.0, 0.0, 6.0, 3000000.0\]' || fail "shapes: sum_floats"
+# the Station fixture's null unique_ptr gets the fake gen::Source (in namespace
+# gen), so the stub axis of level is the result (base 0)
+grep -q 'oc_obj.source.reset(&oc_fixfake_gen_Source());' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: Station's source not filled"
+grep -q '^namespace gen {' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: fake of gen::Source not in namespace gen"
+sed -n '/^  station_reading:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[-2147483648, 0, 2147483647\]' || fail "shapes: station_reading"
 # Holder::pick names the public Holder::Mode, Holder::peek the private Secret
 sed -n '/^  Holder::pick:/,/^  Holder::peek:/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[1, 2, 1\]' || fail "shapes: Holder::pick"
 sed -n '/^  Holder::peek:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'skipped: "a private method with a private type of its class' || fail "shapes: Holder::peek not skipped"
