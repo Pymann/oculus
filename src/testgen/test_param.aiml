@@ -52,13 +52,16 @@
 #   std_map         std::map from integers (`m.keys`, buffers) or strings
 #                   (`m.key`, strings, null: empty) to one scalar or string
 #                   `m.value`
+#   pointer_ref     a reference to a pointer to a class (`T *&`): a pointer
+#                   leaf; the object of the fixture `inner` (null only when
+#                   there is none); the pointer is an output after the call
 #   subclass        a reference or pointer to a class that cannot be built
 #                   itself: an enum leaf `p.kind` picks the object of one of
 #                   the fixtures in `fields`, of the concrete subclasses of the
 #                   class `inner`; through a pointer a null pointer leaf first
 - enum:
     name: ParamShape
-    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake, fixture, factory, std_text, std_vector, pointer_array, std_smart, std_optional, std_map, null_pointer, text_ref, std_words, std_pointers, subclass]
+    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake, fixture, factory, std_text, std_vector, pointer_array, std_smart, std_optional, std_map, null_pointer, text_ref, std_words, std_pointers, subclass, pointer_ref]
 
 # `ctype` is the type of the local the adapter builds (the struct, the pointed-to
 # scalar), `fields` the member path of each field leaf (".mode", ".sub.a").

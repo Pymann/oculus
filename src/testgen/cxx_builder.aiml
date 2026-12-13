@@ -115,6 +115,8 @@
                 # parameter) or a `const char *&`: a text leaf
                 - if: { condition: { gte: [{ call: [regex.search, "^const char \\(&\\)\\[[0-9]+\\]$|^const char \\*&$", canon.name] }, 0] }, then: [{ return: { call: [<.add_text_ref, func, par, group, canon.name] } }] }
                 - decl: [referee, string, { call: [cxx_referee, canon.name] }]
+                # a reference to a pointer to a class (`T *&`): a pointer leaf
+                - if: { condition: { "&&": [{ gte: [{ call: [regex.search, "\\*\\s*&$", canon.name] }, 0] }, { lt: [{ call: [regex.search, "\\*\\s*\\*\\s*&$|\\)", canon.name] }, 0] }] }, then: [{ return: { call: [<.add_pointer_ref, func, par, group, { call: [regex.replace, "\\s*&$", canon.name, ""] }] } }] }
                 - decl: [target_uid, i32, { call: [<.type_named, referee] }]
                 - if: { condition: { lt: [target_uid, 0] }, then: [{ return: "type ${canon.name} is not supported yet" }] }
                 - decl: [target, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, target_uid] }] }]

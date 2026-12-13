@@ -372,6 +372,9 @@ sed -n '/^  rank_of:/,$p' "$WORK/shapes/shapes.yaml" | grep -q 'Node::rank: { bo
 sed -n '/^  rank_of:/,$p' "$WORK/shapes/shapes.yaml" | grep -q -- '- \[-2147483648, 0, 2147483647\]' || fail "shapes: rank_of"
 # the stub current_context returns the fixture's Context (bits 8)
 sed -n '/^  context_bits:/,$p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[8\]' || fail "shapes: context_bits"
+# a reference to a pointer: the fixture's Box (width 8) or null; null after
+sed -n '/^  take_shape:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[8, -1\]' || fail "shapes: take_shape"
+sed -n '/^  take_shape:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'shape: \[NULL, NULL\]' || fail "shapes: take_shape's pointer after the call"
 # Holder::pick names the public Holder::Mode, Holder::peek the private Secret
 sed -n '/^  Holder::pick:/,/^  Holder::peek:/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[1, 2, 1\]' || fail "shapes: Holder::pick"
 sed -n '/^  Holder::peek:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'skipped: "a private method with a private type of its class' || fail "shapes: Holder::peek not skipped"

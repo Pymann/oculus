@@ -131,3 +131,11 @@ int context_bits() {
     Context *ctx = current_context();
     return ctx != nullptr ? ctx->bits : -1;
 }
+
+// a reference to a pointer: the pointer leaf (object: the fixture's Box, width
+// 8) and the pointer after the call (null)
+int take_shape(Shape *&shape) {
+    const int width = shape != nullptr ? shape->width() : -1;
+    shape = nullptr;
+    return width;
+}

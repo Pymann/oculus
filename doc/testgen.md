@@ -349,6 +349,9 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   adapter's `OC_SKIP_` guard. A method whose signature names a private or
   protected type of its own class is skipped. A lambda in such a method is
   reached the same way.
+- **References to pointers** (`T *&`, T a class): a pointer leaf; the
+  pointer points to the object of T's fixture (null only when T has none) and
+  is an output after the call (`shape: [NULL, ...]`).
 - **Stubs returning a pointer to a class** (C++) return the object of the
   class's fixture when it has one (a value-initialised object, or one built as
   above), else a pointer to zeroed static memory.

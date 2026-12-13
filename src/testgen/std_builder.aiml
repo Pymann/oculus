@@ -55,6 +55,34 @@
                 - call: [func.groups.push, group]
                 - return: ""
 
+          # A reference to a pointer to a class: a pointer leaf; the pointer
+          # points to the object of the class's fixture (`inner`; only null when
+          # there is none) and is an output after the call.
+          - def:
+              name: add_pointer_ref
+              args: [[func, ref<TestFunction>], [par, IrDecl], [group, TestParam], [pointer, string]]
+              return: string
+              body:
+                - decl: [pointee, string, { call: [regex.replace, "^const |\\s*\\*$", pointer, ""] }]
+                - decl: [pointee_uid, i32, { call: [<.type_named, pointee] }]
+                - if: { condition: { lt: [pointee_uid, 0] }, then: [{ return: "type ${pointer} & is not supported yet" }] }
+                - decl: [pointed, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, pointee_uid] }] }]
+                - if: { condition: { eq: [pointed.is_record, false] }, then: [{ return: "type ${pointer} & is not supported yet (only references to pointers to classes)" }] }
+                - decl: [leaf, TestAxis, { call: [<.pointer_leaf, par] }]
+                - set: [group.inner, { call: [<.fixture_of, { call: [shape_record_definition, <.info, pointed.decl_uid] }, 0] }]
+                - if: { condition: { eq: [group.inner.len, 0] }, then: [{ set: [leaf.bounds, ["null"]] }] }
+                - decl: [after, TestOutput]
+                - set: [after.name, par.name]
+                - set: [after.kind, AxisKind.pointer]
+                - set: [after.expr, "oc_p${func.groups.len}"]
+                - call: [func.outputs.push, after]
+                - call: [func.params.push, leaf]
+                - set: [group.shape, ParamShape.pointer_ref]
+                - set: [group.ctype, pointer]
+                - set: [group.count, 1]
+                - call: [func.groups.push, group]
+                - return: ""
+
           # A std::vector of objects (`fields` [element, "value"]: value-
           # initialised items, by resize) or of smart pointers ([element,
           # "owner"]: each item owns a new `inner`, or is null when `inner` is

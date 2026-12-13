@@ -428,6 +428,12 @@
             - return: "arg[${first}].value ? 0 : &${group.ctype}()"
       - if: { condition: { eq: [group.shape, ParamShape.subclass] }, then: [{ return: { call: [harness_subclass, group, local, decls, fills] } }] }
       - if:
+          condition: { eq: [group.shape, ParamShape.pointer_ref] }
+          then:
+            - call: [decls.push, "    ${group.ctype} ${local} = 0;"]
+            - if: { condition: { gt: [group.inner.len, 0] }, then: [{ call: [fills.push, "    if (!arg[${first}].value) { ${local} = (${group.ctype})&${group.inner}(); }"] }] }
+            - return: local
+      - if:
           condition: { eq: [group.shape, ParamShape.fake] }
           then:
             - call: [decls.push, "    ${group.ctype} ${local};"]
