@@ -167,11 +167,14 @@
               body:
                 - set: [group.shape, ParamShape.fake]
                 - set: [group.ctype, { call: [<.ensure_fake, class_uid] }]
+                - if: { condition: { eq: [group.ctype.len, 0] }, then: [{ return: "an abstract class of a system header (${{ call: [cxx_qualified, <.info, class_uid] }})" }] }
                 - set: [group.count, { "-": [func.params.len, group.first] }]
                 - call: [func.groups.push, group]
                 - return: ""
 
-          # The fake subclass of abstract class `class_uid`, added once; its name.
+          # The fake subclass of abstract class `class_uid`, added once; its name
+          # ("" for a class of a system header: its methods' types are written
+          # there in its own namespace).
           # Each pure virtual method gets a stub (its link seam) and an override
           # that calls it.
           - def:
@@ -179,6 +182,9 @@
               args: [[class_uid, i32]]
               return: string
               body:
+                - if: { condition: { eq: [{ call: [info_has_decl, <.info, class_uid] }, false] }, then: [{ return: "" }] }
+                - decl: [abstract, ref<IrDecl>, { at: [<.info.decls, class_uid] }]
+                - if: { condition: { "||": [abstract.origin.in_system_header, { eq: [{ call: [<.in_project, abstract.pos.expansion.file_uid] }, false] }] }, then: [{ return: "" }] }
                 - decl: [base, string, { call: [cxx_qualified, <.info, class_uid] }]
                 - decl: [name, string, "oc_fake_${{ call: [cxx_ident, base] }}"]
                 - decl: [fix, i32, 0]

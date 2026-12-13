@@ -26,7 +26,7 @@
               body:
                 - if: { condition: { "||": [{ eq: [<.model.cplusplus, false] }, { lt: [class_uid, 0] }, { gt: [depth, 4] }] }, then: [{ return: "" }] }
                 - decl: [qualified, string, { call: [cxx_qualified, <.info, class_uid] }]
-                - if: { condition: { gte: [{ call: [regex.search, "\\(anonymous|\\(unnamed|\\(lambda", qualified] }, 0] }, then: [{ return: "" }] }
+                - if: { condition: { "||": [{ eq: [qualified.len, 0] }, { gte: [{ call: [regex.search, "\\(anonymous|\\(unnamed|\\(lambda", qualified] }, 0] }] }, then: [{ return: "" }] }
                 - decl: [name, string, "oc_fix_${{ call: [cxx_ident, qualified] }}"]
                 - decl: [fix, i32, 0]
                 - while:
@@ -225,7 +225,7 @@
                                 then:
                                   - decl: [pointee, IrType, { at: [<.info.types, pointee_uid] }]
                                   - if:
-                                      condition: { "&&": [pointee.is_record, { eq: [{ call: [cxx_std_kind, pointee.name] }, 0] }] }
+                                      condition: { "&&": [pointee.is_record, { eq: [{ call: [cxx_std_kind, pointee.name] }, 0] }, { lt: [{ call: [pointee.name.index_of, "<"] }, 0] }] }
                                       then:
                                         - set: [stub.return_fixture, { call: [<.fixture_of, { call: [shape_record_definition, <.info, pointee.decl_uid] }, 1] }]
 

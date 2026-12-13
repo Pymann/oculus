@@ -142,6 +142,7 @@
                           condition: { gt: [pures.len, 0] }
                           then:
                             - set: [group.inner, { call: [<.ensure_fake, class_uid] }]
+                            - if: { condition: { eq: [group.inner.len, 0] }, then: [{ return: "type ${type_name} is not supported yet (an abstract class of a system header)" }] }
                           else:
                             - if: { condition: { eq: [{ call: [<.default_buildable, class_uid] }, false] }, then: [{ return: "type ${first_type.name} cannot be built (no public constructor without arguments)" }] }
                             - decl: [fine, bool, { call: [<.record_leaves, first_type.uid, par.name, func.name, func.params, paths] }]

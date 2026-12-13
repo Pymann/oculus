@@ -130,7 +130,28 @@
                     then:
                       - set: [<.model.has_main, true]
                       - return: null
-                - call: [<.model.functions.push, { call: [<.build_function, rec] }]
+                - decl: [made, TestFunction, { call: [<.build_function, rec] }]
+                # two keys may give one identifier (`f<void ()>`, `f<void () noexcept>`)
+                - decl: [base_ident, string, made.ident]
+                - decl: [suffix, i32, 1]
+                - decl: [clash, bool, true]
+                - while:
+                    condition: clash
+                    body:
+                      - set: [clash, false]
+                      - decl: [fix, i32, 0]
+                      - while:
+                          condition: { "&&": [{ lt: [fix, <.model.functions.len] }, { eq: [clash, false] }] }
+                          body:
+                            - decl: [other, ref<TestFunction>, { at: [<.model.functions, fix] }]
+                            - if: { condition: { eq: [other.ident, made.ident] }, then: [{ set: [clash, true] }] }
+                            - set: [fix, { "+": [fix, 1] }]
+                      - if:
+                          condition: clash
+                          then:
+                            - set: [suffix, { "+": [suffix, 1] }]
+                            - set: [made.ident, "${base_ident}_${suffix}"]
+                - call: [<.model.functions.push, made]
 
           - def:
               name: build_function

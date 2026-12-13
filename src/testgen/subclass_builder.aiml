@@ -41,7 +41,7 @@
                       - decl: [child, i32, { at: [<.based_uids, bix] }]
                       - set: [bix, { "+": [bix, 1] }]
                       - if:
-                          condition: { "&&": [{ neq: [child, class_uid] }, { call: [<.derives_from, child, class_uid, 0] }] }
+                          condition: { "&&": [{ neq: [child, class_uid] }, { gte: [{ call: [<.type_named, { call: [cxx_qualified, <.info, child] }] }, 0] }, { call: [<.derives_from, child, class_uid, 0] }] }
                           then:
                             - set: [tried, { "+": [tried, 1] }]
                             - decl: [name, string, { call: [<.fixture_of, child, 1] }]
