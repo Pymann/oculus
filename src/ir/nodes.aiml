@@ -10,7 +10,8 @@
 # name, GotoStmt/LabelStmt the label (ref_uid the label declaration, also for
 # AddrLabelExpr), MemberExpr "." or "->" (ref_uid the member), IntegerLiteral its
 # value, CXXCatchStmt "..." for catch (...), SwitchStmt "default" when it has one,
-# DefaultStmt first/last/middle/only among its switch's labels in source order.
+# DefaultStmt first/last/middle/only among its switch's labels in source order,
+# LambdaExpr generic, by_reference or by_copy (how it captures).
 # Two kinds are markers, not Clang nodes: CXXBaseSpecifier (a base of a class
 # definition, detail "virtual"; ref_uid the class) and OpenElseIfChain (at the
 # `else` of an if whose `else if` has no `else`).

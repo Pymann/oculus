@@ -37,6 +37,9 @@
       # type_named: the first type record of each name (+1, 0 none), built once
       - [type_index, map<string:i32>]
       - [type_indexed, i32, 0]
+      # lambda_node: the LambdaExpr node at "file:line:column" (+1), built once
+      - [lambda_index, map<string:i32>]
+      - [lambda_indexed, bool, false]
     methods:
       - def:
           name: in_project
@@ -76,7 +79,19 @@
           return: string
           body:
             - decl: [spaced, string, { call: [shape_spaced, type_key] }]
-            - decl: [cut, i32, { call: [spaced.index_of, " ("] }]
+            # the " (" of the parameters, outside template arguments
+            # ("std::function<int *(int)> (int)" returns std::function<int *(int)>)
+            - decl: [cut, i32, -1]
+            - decl: [depth, i32, 0]
+            - decl: [pos, i32, 0]
+            - while:
+                condition: { "&&": [{ lt: [pos, { "-": [spaced.len, 1] }] }, { lt: [cut, 0] }] }
+                body:
+                  - decl: [one, string, { call: [spaced.substr, pos, 2] }]
+                  - if: { condition: { eq: [{ call: [regex.search, "^<", one] }, 0] }, then: [{ set: [depth, { "+": [depth, 1] }] }] }
+                  - if: { condition: { eq: [{ call: [regex.search, "^>", one] }, 0] }, then: [{ set: [depth, { "-": [depth, 1] }] }] }
+                  - if: { condition: { "&&": [{ eq: [depth, 0] }, { eq: [{ call: [regex.search, "^ \\($", one] }, 0] }] }, then: [{ set: [cut, pos] }] }
+                  - set: [pos, { "+": [pos, 1] }]
             - if: { condition: { lte: [cut, 0] }, then: [{ return: "" }] }
             - return: { call: [spaced.substr, 0, cut] }
 

@@ -266,10 +266,12 @@
                             - if: { condition: group.writable, then: [{ call: [func.outputs.push, held] }] }
                             - call: [func.groups.push, group]
                             - return: ""
+                      # a vector of pointers to objects (src/testgen/std_builder.aiml)
+                      - if: { condition: { gte: [{ call: [regex.search, "\\*$", element] }, 0] }, then: [{ return: { call: [<.add_pointer_vector, func, par, group, element] } }] }
                       - decl: [elem_uid, i32, { call: [<.type_named, element] }]
                       - if: { condition: { lt: [elem_uid, 0] }, then: [{ return: "type ${type_name} is not supported yet" }] }
                       - decl: [elem, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, elem_uid] }] }]
-                      - if: { condition: { "||": [{ eq: [elem.is_integer, false] }, elem.is_bool] }, then: [{ return: "type ${type_name} is not supported yet (only vectors of integers and strings)" }] }
+                      - if: { condition: { "||": [{ eq: [elem.is_integer, false] }, elem.is_bool] }, then: [{ return: "type ${type_name} is not supported yet (only vectors of integers, strings and pointers to objects)" }] }
                       - decl: [items, TestAxis]
                       - set: [items.name, par.name]
                       - set: [items.kind, AxisKind.buffer]

@@ -113,7 +113,8 @@ the build hook `worker/llvm_hook.aiml`), tests in `tests/testgen/`.
 
 Only functions **defined in the main file** of the unit are considered. A
 function is skipped (with a reason on stderr) if a parameter is not supported
-(section 9), or a lambda's call operator (reached only through its caller). A
+(section 9). A lambda's call operator is tested on a kept copy of a closure
+the unit made (section 4.3, **Lambdas**). A
 return type testgen cannot read does not skip the function: it is still called
 (coverage, crashes, exits) and the value dropped; the suite says so in a comment
 (`# the returned value is not read: ...`). A type of an unnamed namespace,
@@ -271,6 +272,28 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   null. A function template whose parameters depend on non-type parameters
   only (`template <unsigned N> f(const char (&)[N])`) is left out like any
   template; its instantiations are tested.
+- **Lambdas**: the call operator of a lambda gets a matrix of its own, keyed
+  `<enclosing function>::lambda_<line>_<column>` (`lambda_<line>_<column>` at
+  namespace scope). The harness includes a copy of the unit,
+  `OUT_DIR/oc_unit/<file>`, in which `oc_lambda_keep<N>() * ` is written before
+  each such lambda on the same line (`#line` keeps the source's name and lines);
+  the first closure made there is copied and kept. A cell first calls the
+  enclosing function with the cell's values for its parameters (leaves
+  `<enclosing>.<leaf>`, the object of a method too; its result and exceptions
+  ignored), then calls the kept closure with the lambda's own leaves. A lambda
+  at namespace scope is made before main. When the values do not reach the
+  lambda, the cell exits with code 125 (`OC_LAMBDA_NOT_MADE`). Left out:
+  lambdas that capture by reference or `this` (gone once the enclosing
+  function returns), generic lambdas, lambdas written in macros, in templates,
+  in other lambdas, in class or variable initializers, called or used by an
+  operator where they are written. The build still adds `-I <directory of the
+  source>` for the unit's own includes; an LCOV trace of the copy is read as
+  the source (`testgen report` follows its `#line`; `llvm-cov` names the copy).
+- **Parameters without a name** get the leaf name `unnamed<position>` and any
+  value of their type.
+- **Vectors of pointers**: `std::vector<T *>` gets the leaf `<name>.size()`
+  (0 to 3); the items point to value-initialised objects of `T`, or of the
+  fake subclass when `T` is abstract, null when neither can be made.
 - **Methods**: the harness builds the object with the first public constructor
   that is not a copy or move constructor; its parameters are leaves
   `object.<param>` before the method's own. A class without a declared

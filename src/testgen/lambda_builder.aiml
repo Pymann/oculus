@@ -1,0 +1,139 @@
+# Lambdas in the test model builder (doc/testgen.md section 4.3): the call
+# operator of a lambda is tested on a copy of a closure the unit made.  The
+# harness includes a copy of the unit in which `oc_lambda_keep<N>() *` is
+# written before the lambda (src/testgen/lambda_unit.aiml); each cell first
+# calls the enclosing function with the cell's values for its parameters (a
+# lambda at namespace scope is made before main), then calls the kept closure.
+# Left out: lambdas that capture by reference or `this` (gone once the
+# enclosing function returns), generic lambdas, lambdas in macros, in
+# templates, in other lambdas, in class or variable initializers, and lambdas
+# called or used by an operator where they are written.
+# Methods of the builder instance of TestgenBuild (src/testgen/build_group.aiml).
+
+- import: "src/ir/ir.aiml"
+- import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/cxx_names.aiml"
+
+- groupmethods:
+    group: TestgenBuild
+    instances:
+      - instance: builder
+        methods:
+          # The LambdaExpr node written where the closure class `closure` is
+          # declared (the `[`), -1 when there is none.
+          - def:
+              name: lambda_node
+              args: [[closure, IrDecl]]
+              return: i32
+              body:
+                - if:
+                    condition: { eq: [<.lambda_indexed, false] }
+                    then:
+                      - set: [<.lambda_indexed, true]
+                      - decl: [nix, i32, 0]
+                      - while:
+                          condition: { lt: [nix, <.info.nodes.len] }
+                          body:
+                            - decl: [one, ref<IrNode>, { at: [<.info.nodes, nix] }]
+                            - set: [nix, { "+": [nix, 1] }]
+                            - if:
+                                condition: { eq: [{ call: [regex.search, "^LambdaExpr$", one.kind] }, 0] }
+                                then:
+                                  - decl: [spot, IrPos, one.pos.expansion]
+                                  - call: [<.lambda_index.set, "${spot.file_uid}:${spot.line}:${spot.column}", nix]
+                - decl: [place, IrPos, closure.pos.expansion]
+                - return: { "-": [{ call: [<.lambda_index.get, "${place.file_uid}:${place.line}:${place.column}", 0] }, 1] }
+
+          # Why the lambda of node `nix` cannot be kept and called, else "".
+          - def:
+              name: lambda_unfit
+              args: [[nix, i32]]
+              return: string
+              body:
+                - decl: [node, ref<IrNode>, { at: [<.info.nodes, nix] }]
+                - decl: [spelled, IrPos, node.pos.spelling]
+                - decl: [placed, IrPos, node.pos.expansion]
+                - if: { condition: { "||": [node.from_macro, { neq: [spelled.line, placed.line] }, { neq: [spelled.column, placed.column] }] }, then: [{ return: "a lambda written in a macro" }] }
+                - if: { condition: { eq: [{ call: [<.in_main_file, placed.file_uid] }, false] }, then: [{ return: "a lambda outside the unit's own file" }] }
+                - if: { condition: { eq: [{ call: [regex.search, "^generic$", node.detail] }, 0] }, then: [{ return: "a generic lambda (auto parameters)" }] }
+                - if: { condition: { eq: [{ call: [regex.search, "^by_copy$", node.detail] }, 0] }, then: [{ return: "" }] }
+                - if: { condition: { eq: [{ call: [regex.search, "^by_reference$", node.detail] }, 0] }, then: [{ return: "a lambda that captures by reference or this (gone once the enclosing function returns)" }] }
+                - return: "a lambda whose captures are not known"
+
+          # Why the lambda of node `nix` cannot be prefixed where it is written:
+          # an operator or a call applied to it there; else "".
+          - def:
+              name: lambda_bound
+              args: [[nix, i32]]
+              return: string
+              body:
+                - decl: [node, ref<IrNode>, { at: [<.info.nodes, nix] }]
+                - if: { condition: { lt: [node.parent_uid, 0] }, then: [{ return: "" }] }
+                - decl: [above, ref<IrNode>, { at: [<.info.nodes, node.parent_uid] }]
+                - if: { condition: { eq: [{ call: [regex.search, "^(UnaryOperator|MemberExpr|ArraySubscriptExpr)$", above.kind] }, 0] }, then: [{ return: "a lambda used by an operator where it is written" }] }
+                - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^CXXOperatorCallExpr$", above.kind] }, 0] }, { neq: [{ call: [regex.search, "^=$", above.detail] }, 0] }] }, then: [{ return: "a lambda called or used by an operator where it is written" }] }
+                - return: ""
+
+          # Makes `func` (the call operator `rec` of a lambda) the test of a kept
+          # closure: the enclosing function's object and parameters become its
+          # leading groups (their leaves named "<enclosing>.<leaf>").  Returns why
+          # it cannot be, else "".
+          - def:
+              name: lambda_setup
+              args: [[func, ref<TestFunction>], [rec, IrDecl]]
+              return: string
+              body:
+                - decl: [lambda_msg, string, "a method of a class without a name (a lambda)"]
+                - if: { condition: { eq: [{ call: [info_has_decl, <.info, rec.parent_uid] }, false] }, then: [{ return: lambda_msg }] }
+                - decl: [closure, IrDecl, { at: [<.info.decls, rec.parent_uid] }]
+                - decl: [nix, i32, { call: [<.lambda_node, closure] }]
+                - if: { condition: { lt: [nix, 0] }, then: [{ return: "${lambda_msg}: its expression is not known" }] }
+                - decl: [node, ref<IrNode>, { at: [<.info.nodes, nix] }]
+                - decl: [place, string, "lambda_${node.pos.expansion.line}_${node.pos.expansion.column}"]
+                - if: { condition: { call: [info_has_decl, <.info, closure.parent_uid] }, then: [{ set: [place, "${{ call: [cxx_qualified, <.info, closure.parent_uid] }}::${place}"] }] }
+                - set: [func.key, place]
+                - set: [func.name, place]
+                - set: [func.ident, { call: [cxx_ident, place] }]
+                - decl: [unfit, string, { call: [<.lambda_unfit, nix] }]
+                - if: { condition: { eq: [unfit.len, 0] }, then: [{ set: [unfit, { call: [<.lambda_bound, nix] }] }] }
+                - if: { condition: { gt: [unfit.len, 0] }, then: [{ return: unfit }] }
+                - if: { condition: { gte: [node.pos.expansion.column, 4096] }, then: [{ return: "a lambda past column 4095" }] }
+                - set: [func.lambda_id, nix]
+                - set: [func.lambda_line, node.pos.expansion.line]
+                - set: [func.lambda_column, node.pos.expansion.column]
+                - set: [func.callee, "(*oc_lam)"]
+                - set: [func.receiver, ""]
+                - if: { condition: { eq: [{ call: [info_has_decl, <.info, closure.parent_uid] }, false] }, then: [{ return: "" }] }
+                - decl: [outer, IrDecl, { at: [<.info.decls, closure.parent_uid] }]
+                - if: { condition: { eq: [{ call: [regex.search, "^(Namespace|TranslationUnit|LinkageSpec)$", outer.kind] }, 0] }, then: [{ return: "" }] }
+                - if: { condition: { neq: [{ call: [regex.search, "^(Function|CXXMethod)$", outer.kind] }, 0] }, then: [{ return: "a lambda in a class or variable initializer (${outer.kind})" }] }
+                - if: { condition: outer.is_main, then: [{ return: "a lambda of main" }] }
+                - if: { condition: { "||": [{ gt: [outer.template_state.len, 0] }, { gte: [{ call: [regex.search, "type-parameter-|\\[[A-Za-z_]", outer.type_key] }, 0] }] }, then: [{ return: "a lambda in a template" }] }
+                - if:
+                    condition: { "&&": [{ eq: [{ call: [regex.search, "^CXXMethod$", outer.kind] }, 0] }, { call: [info_has_decl, <.info, outer.parent_uid] }] }
+                    then:
+                      - decl: [owner, string, { call: [cxx_qualified, <.info, outer.parent_uid] }]
+                      - if: { condition: { "||": [{ eq: [owner.len, 0] }, { gte: [{ call: [regex.search, "::$", owner] }, 0] }] }, then: [{ return: "a lambda inside a lambda" }] }
+                - decl: [made, TestFunction, { call: [<.build_function, outer] }]
+                - if: { condition: { gt: [made.skipped.len, 0] }, then: [{ return: "its enclosing function ${made.key}: ${made.skipped}" }] }
+                # an overload: the enclosing function's key has its signature
+                - set: [place, "${made.key}::lambda_${func.lambda_line}_${func.lambda_column}"]
+                - set: [func.key, place]
+                - set: [func.name, place]
+                - set: [func.ident, { call: [cxx_ident, place] }]
+                - set: [func.receiver, made.receiver]
+                - set: [func.object_args, made.object_args]
+                - set: [func.receiver_fixture, made.receiver_fixture]
+                - set: [func.groups, made.groups]
+                - set: [func.enclosing_call, made.callee]
+                - set: [func.enclosing_groups, made.groups.len]
+                - decl: [pix, i32, 0]
+                - while:
+                    condition: { lt: [pix, made.params.len] }
+                    body:
+                      - decl: [leaf, TestAxis, { at: [made.params, pix] }]
+                      - set: [pix, { "+": [pix, 1] }]
+                      - set: [leaf.name, "${made.name}.${leaf.name}"]
+                      - if: { condition: { gt: [leaf.length_of.len, 0] }, then: [{ set: [leaf.length_of, "${made.name}.${leaf.length_of}"] }] }
+                      - call: [func.params.push, leaf]
+                - return: ""

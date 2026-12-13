@@ -1410,6 +1410,9 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
   `virtuality` (member functions: `virtual` or `pure`) and `template_args`
   (template specializations: `<int, 4>`), for the test generator
   (doc/testgen.md).
+- `IrNode.detail` of a `LambdaExpr`: `generic` (auto parameters),
+  `by_reference` (a variable captured by reference, or `this`), else `by_copy`;
+  the test generator calls a kept copy of the closure only when it is `by_copy`.
 
 ## 12. Notes on the AIML side
 

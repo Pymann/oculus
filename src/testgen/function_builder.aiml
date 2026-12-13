@@ -148,6 +148,22 @@
                       - set: [func.ident, { call: [cxx_ident, func.key] }]
                 - set: [func.line, rec.pos.expansion.line]
                 - set: [func.return_type, { call: [<.return_text, rec.type_key] }]
+                # a lambda's call operator: its class has no name to make one with;
+                # a copy of a closure the unit made is called, after the enclosing
+                # function made it (src/testgen/lambda_builder.aiml)
+                - if:
+                    condition: { "&&": [{ eq: [{ call: [regex.search, "^CXXMethod$", rec.kind] }, 0] }, { eq: [{ call: [cxx_static_member, <.info, rec] }, false] }] }
+                    then:
+                      - decl: [owner, string, { call: [cxx_qualified, <.info, rec.parent_uid] }]
+                      - if:
+                          condition: { "||": [{ eq: [owner.len, 0] }, { gte: [{ call: [regex.search, "::$", owner] }, 0] }] }
+                          then:
+                            - decl: [no_lambda, string, { call: [<.lambda_setup, func, rec] }]
+                            - if:
+                                condition: { gt: [no_lambda.len, 0] }
+                                then:
+                                  - set: [func.skipped, no_lambda]
+                                  - return: func
                 - call: [<.fscope.collect_scope, rec.uid]
                 - if:
                     condition: rec.returns_void
@@ -174,20 +190,17 @@
                 - if:
                     condition: is_method
                     then:
-                      - set: [func.receiver, { call: [cxx_qualified, <.info, rec.parent_uid] }]
-                      # a lambda's call operator: its class has no name to make one with
                       - if:
-                          condition: { "||": [{ eq: [func.receiver.len, 0] }, { gte: [{ call: [regex.search, "::$", func.receiver] }, 0] }] }
+                          condition: { lt: [func.lambda_id, 0] }
                           then:
-                            - set: [func.skipped, "a method of a class without a name (a lambda)"]
-                            - return: func
-                      - set: [func.callee, "oc_obj.${rec.name}"]
-                      - decl: [no_object, string, { call: [<.add_object, func, rec.parent_uid] }]
-                      - if:
-                          condition: { gt: [no_object.len, 0] }
-                          then:
-                            - set: [func.skipped, no_object]
-                            - return: func
+                            - set: [func.receiver, { call: [cxx_qualified, <.info, rec.parent_uid] }]
+                            - set: [func.callee, "oc_obj.${rec.name}"]
+                            - decl: [no_object, string, { call: [<.add_object, func, rec.parent_uid] }]
+                            - if:
+                                condition: { gt: [no_object.len, 0] }
+                                then:
+                                  - set: [func.skipped, no_object]
+                                  - return: func
                 # the parameters, in order: each a group of leaves
                 - decl: [idx, i32, 0]
                 - while:
@@ -227,7 +240,14 @@
                 - if: { condition: { gte: [{ call: [regex.search, "\\((lambda|unnamed|anonymous) ", canon.name] }, 0] }, then: [{ return: "type ${canon.name} cannot be written (a lambda or unnamed type)" }] }
                 - set: [group.ctype, written.name]
                 - if: { condition: <.model.cplusplus, then: [{ set: [group.ctype, canon.name] }] }
-                - if: { condition: { eq: [par.name.len, 0] }, then: [{ return: "a parameter without a name" }] }
+                # a parameter without a name (unused): named by its position
+                - if:
+                    condition: { eq: [par.name.len, 0] }
+                    then:
+                      - decl: [position, i32, { "-": [func.groups.len, func.enclosing_groups] }]
+                      - if: { condition: { eq: [func.enclosing_groups, 0] }, then: [{ set: [position, { "-": [func.groups.len, func.object_args] }] }] }
+                      - set: [par.name, "unnamed${position}"]
+                      - set: [group.name, par.name]
                 - if: { condition: { gte: [{ call: [regex.search, "Reference$", canon.kind] }, 0] }, then: [{ return: { call: [<.add_reference, func, par, group] } }] }
                 # struct by value: one leaf per field
                 - if:

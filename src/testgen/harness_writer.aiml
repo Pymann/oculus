@@ -424,6 +424,20 @@
             - call: [fills.push, "    }"]
             - return: local
       - if:
+          condition: { eq: [group.shape, ParamShape.std_pointers] }
+          then:
+            - call: [decls.push, "    ${group.ctype} ${local};"]
+            - decl: [item, string, "nullptr"]
+            - if:
+                condition: { gt: [group.inner.len, 0] }
+                then:
+                  - call: [decls.push, "    ${group.inner} ${local}_items[3]{};"]
+                  - set: [item, "&${local}_items[oc_i]"]
+            - call: [fills.push, "    for (oc_i = 0; oc_i < (int)arg[${first}].value && oc_i < 3; oc_i++) {"]
+            - call: [fills.push, "        ${local}.push_back(${item});"]
+            - call: [fills.push, "    }"]
+            - return: local
+      - if:
           condition: { eq: [group.shape, ParamShape.std_vector] }
           then:
             - call: [decls.push, "    ${group.ctype} ${local};"]
@@ -609,6 +623,20 @@
       - call: [out.push, "    oc_mem_call(0);"]
       - if: { condition: { gt: [keep.len, 0] }, then: [{ call: [out.push, keep] }] }
 
+# A lambda: the enclosing function makes the closure (its result and
+# exceptions ignored), the kept copy is called; exit code OC_LAMBDA_NOT_MADE
+# when these values do not reach the lambda (oc_testrt.h).
+- def:
+    name: harness_lambda
+    args: [[func, TestFunction], [outer_args, string], [out, list<string>]]
+    return: void
+    body:
+      - if: { condition: { gt: [func.enclosing_call.len, 0] }, then: [{ call: [out.push, "    try { (void)${func.enclosing_call}(${outer_args}); } catch (...) {}"] }] }
+      - call: [out.push, "    auto *oc_lam = OC_LAMBDA(${func.lambda_id});"]
+      - call: [out.push, "    if (oc_lam == 0) {"]
+      - call: [out.push, "        exit(OC_LAMBDA_NOT_MADE);"]
+      - call: [out.push, "    }"]
+
 - def:
     name: harness_adapter
     args: [[func, TestFunction], [out, list<string>], [cplusplus, bool]]
@@ -617,6 +645,7 @@
       - call: [harness_tables, func, out]
       - decl: [args, list<string>]
       - decl: [ctor_args, list<string>]
+      - decl: [outer_args, list<string>]
       - decl: [decls, list<string>]
       - decl: [fills, list<string>]
       - decl: [gix, i32, 0]
@@ -630,7 +659,15 @@
                 then:
                   - call: [ctor_args.push, expr]
                 else:
-                  - if: { condition: { neq: [group.shape, ParamShape.global] }, then: [{ call: [args.push, expr] }] }
+                  - if:
+                      condition: { neq: [group.shape, ParamShape.global] }
+                      then:
+                        - if:
+                            condition: { lt: [gix, func.enclosing_groups] }
+                            then:
+                              - call: [outer_args.push, expr]
+                            else:
+                              - call: [args.push, expr]
             - set: [gix, { "+": [gix, 1] }]
       - call: [out.push, "static void oc_run_${func.ident}(const oc_arg *arg, oc_out *out)"]
       - call: [out.push, "{"]
@@ -648,6 +685,7 @@
             - if: { condition: { gt: [ctor_args.len, 0] }, then: [{ set: [made, "    ${func.receiver} oc_obj(${joined});"] }] }
             - if: { condition: { gt: [func.receiver_fixture.len, 0] }, then: [{ set: [made, "    ${func.receiver} &oc_obj = ${func.receiver_fixture}();"] }] }
             - call: [out.push, made]
+      - if: { condition: { gte: [func.lambda_id, 0] }, then: [{ call: [harness_lambda, func, { call: [outer_args.join, ", "] }, out] }] }
       - call: [harness_call, func, { call: [args.join, ", "] }, out]
       - decl: [oix, i32, 0]
       - while:

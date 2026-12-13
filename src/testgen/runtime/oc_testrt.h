@@ -158,6 +158,53 @@ double oc_real(long long bits);
 
 #ifdef __cplusplus
 }
+
+/* Lambdas (doc/testgen.md section 4.3).  The harness includes a copy of the
+ * unit in which `oc_lambda_keep<N>() *` is written before lambda N: the first
+ * closure the unit makes there is kept (when it can be copied), and its type
+ * becomes known to the adapter through the friend oc_lambda_type, which
+ * oc_lambda_seen defines when the keep call is compiled.  OC_LAMBDA(N) is a
+ * pointer to the kept closure, 0 before one was made. */
+#include <stdlib.h>
+#include <type_traits>
+#include <utility>
+
+#define OC_LAMBDA_NOT_MADE 125 /* exit code: these values did not make the lambda */
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnon-template-friend"
+#endif
+template <int Id> struct oc_lambda_tag {
+    friend auto oc_lambda_type(oc_lambda_tag<Id>);
+};
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+template <int Id, class T> struct oc_lambda_seen {
+    friend auto oc_lambda_type(oc_lambda_tag<Id>) { return (T *)0; }
+};
+template <int Id> struct oc_lambda_slot {
+    static void *object;
+};
+template <int Id> void *oc_lambda_slot<Id>::object = 0;
+template <int Id, class T> void oc_lambda_put(const T &closure, std::true_type)
+{
+    if (oc_lambda_slot<Id>::object == 0) {
+        oc_lambda_slot<Id>::object = new T(closure);
+    }
+}
+template <int Id, class T> void oc_lambda_put(const T &, std::false_type) {}
+template <int Id> struct oc_lambda_keep {
+    /* the default argument instantiates oc_lambda_seen where the call is */
+    template <class L, class T = typename std::decay<L>::type, int = sizeof(oc_lambda_seen<Id, T>)>
+    T operator*(L &&closure) const
+    {
+        oc_lambda_put<Id, T>(closure, typename std::is_copy_constructible<T>::type());
+        return std::forward<L>(closure);
+    }
+};
+#define OC_LAMBDA(Id) ((typename std::remove_pointer<decltype(oc_lambda_type(oc_lambda_tag<Id>{}))>::type *)oc_lambda_slot<Id>::object)
 #endif
 
 #endif

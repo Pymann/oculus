@@ -20,6 +20,7 @@
 - import: "src/testgen/build_group.aiml"
 - import: "src/testgen/suite_writer.aiml"
 - import: "src/testgen/harness_writer.aiml"
+- import: "src/testgen/lambda_unit.aiml"
 - import: "src/testgen/suite_merge.aiml"
 - import: "src/testgen/test_report.aiml"
 
@@ -140,8 +141,25 @@
       - decl: [harness_name, string, "${stem}_harness.c"]
       - if: { condition: model.cplusplus, then: [{ set: [harness_name, "${stem}_harness.cpp"] }] }
       - decl: [harness_path, path, { call: [path.from_string, "${out_dir}/${harness_name}"] }]
+      - decl: [include, string, { call: [testgen_include, cmd] }]
+      # lambdas: the harness includes a copy of the unit that keeps their closures
       - if:
-          condition: { neq: [{ call: [io.write_file, harness_path, { call: [render_harness, model, { call: [testgen_include, cmd] }] }] }, 0] }
+          condition: { call: [lambda_unit_needed, model] }
+          then:
+            - decl: [copy_dir, path, { call: [path.from_string, "${out_dir}/oc_unit"] }]
+            - if: { condition: { eq: [{ call: [io.is_dir, copy_dir] }, false] }, then: [{ call: [io.mkdir_all, copy_dir] }] }
+            - decl: [real_source, string, { call: [io.realpath, source] }]
+            - if: { condition: { eq: [real_source.len, 0] }, then: [{ set: [real_source, source] }] }
+            - decl: [copy_text, string, { call: [lambda_unit_text, model, { call: [io.read_file, { call: [path.from_string, real_source] }] }, real_source] }]
+            - decl: [copy_path, path, { call: [path.from_string, "${out_dir}/oc_unit/${source_name}"] }]
+            - if:
+                condition: { neq: [{ call: [io.write_file, copy_path, copy_text] }, 0] }
+                then:
+                  - call: [said.push, "cannot write ${out_dir}/oc_unit/${source_name}"]
+                  - return: false
+            - set: [include, "oc_unit/${source_name}"]
+      - if:
+          condition: { neq: [{ call: [io.write_file, harness_path, { call: [render_harness, model, include] }] }, 0] }
           then:
             - call: [said.push, "cannot write ${out_dir}/${harness_name}"]
             - return: false

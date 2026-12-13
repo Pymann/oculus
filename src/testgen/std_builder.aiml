@@ -1,6 +1,6 @@
 # Standard library holders in the test model builder (doc/testgen.md section
 # 4.3): std::unique_ptr and std::shared_ptr, std::optional and std::map, as
-# parameters and as return values.  Methods of the builder instance of
+# parameters and as return values, and vectors of pointers to objects.  Methods of the builder instance of
 # TestgenBuild (src/testgen/build_group.aiml).
 
 - import: "src/ir/ir.aiml"
@@ -14,6 +14,47 @@
     instances:
       - instance: builder
         methods:
+          # A std::vector of pointers to objects: one leaf, its size (0 to 3); the
+          # items point to objects the harness makes (value-initialised, or of
+          # the fake subclass of an abstract class), null when it cannot make one.
+          - def:
+              name: add_pointer_vector
+              args: [[func, ref<TestFunction>], [par, IrDecl], [group, TestParam], [element, string]]
+              return: string
+              body:
+                - decl: [pointee, string, { call: [regex.replace, "\\s*\\*$", element, ""] }]
+                - if: { condition: { gte: [{ call: [regex.search, "[*&]$", pointee] }, 0] }, then: [{ return: "type std::vector<${element}> is not supported yet (pointers to pointers)" }] }
+                - decl: [item, string, ""]
+                - decl: [pointee_uid, i32, { call: [<.type_named, pointee] }]
+                - if:
+                    condition: { gte: [pointee_uid, 0] }
+                    then:
+                      - decl: [pointed, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, pointee_uid] }] }]
+                      - if:
+                          condition: pointed.is_record
+                          then:
+                            - decl: [class_uid, i32, { call: [shape_record_definition, <.info, pointed.decl_uid] }]
+                            - decl: [pures, list<i32>, { call: [cxx_pure_methods, <.info, class_uid] }]
+                            - if:
+                                condition: { gt: [pures.len, 0] }
+                                then:
+                                  - set: [item, { call: [<.ensure_fake, class_uid] }]
+                                else:
+                                  - if: { condition: { call: [<.default_buildable, class_uid] }, then: [{ set: [item, pointed.name] }] }
+                - decl: [size, TestAxis]
+                - set: [size.name, "${par.name}.size()"]
+                - set: [size.kind, AxisKind.unsigned_int]
+                - set: [size.ctype, "unsigned int"]
+                - set: [size.bounds, ["0", "1", "2", "3"]]
+                - set: [size.nullable, false]
+                - set: [group.shape, ParamShape.std_pointers]
+                - set: [group.inner, item]
+                - set: [group.fields, [element]]
+                - set: [group.count, 1]
+                - call: [func.params.push, size]
+                - call: [func.groups.push, group]
+                - return: ""
+
           # A smart pointer (a pointer leaf, then the pointee's leaves), an
           # optional (`has_value()` and `value()`) or a map (keys and one value).
           - def:

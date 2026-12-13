@@ -15165,6 +15165,19 @@ public:
         }
     }
 
+    // How a lambda holds what it uses (testgen calls a copy of the closure after
+    // the enclosing function returned): "generic" (auto parameters),
+    // "by_reference" (a variable by reference, or `this`), else "by_copy".
+    static std::string lambda_capture_kind(const LambdaExpr *lambda) {
+        if (lambda->isGenericLambda()) return "generic";
+        for (const LambdaCapture &capture : lambda->captures()) {
+            if (capture.capturesThis() && capture.getCaptureKind() != LCK_StarThis) return "by_reference";
+            if (capture.capturesVLAType()) return "by_reference";
+            if (capture.capturesVariable() && capture.getCaptureKind() == LCK_ByRef) return "by_reference";
+        }
+        return "by_copy";
+    }
+
     // A member (of this or another object) or a variable with static storage.
     static bool stored_far(const Expr *target) {
         if (target == nullptr) return false;
@@ -16585,6 +16598,7 @@ public:
         if (const auto *generic = dyn_cast<GenericSelectionExpr>(stmt)) {
             rec.detail = generic->getNumAssocs() == 1 && generic->getAssociation(0).getTypeSourceInfo() == nullptr ? "default_only" : "";
         }
+        if (const auto *lambda = dyn_cast<LambdaExpr>(stmt)) rec.detail = lambda_capture_kind(lambda);
         nodes.push_back(rec);
         // A smart pointer made from a raw pointer: a marker node at that argument
         // (OC-0371 no_raw_smart_pointer_ctor).

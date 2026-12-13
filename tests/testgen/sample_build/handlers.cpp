@@ -1,0 +1,65 @@
+// Sample for testgen (tests/testgen/run_testgen.sh): lambdas.  A handler table
+// filled by register_all, a closure that copies its capture, a lambda at
+// namespace scope, and one that captures by reference (left out).
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+struct Value {
+    virtual ~Value() = default;
+    virtual int raw() = 0;
+};
+
+struct Item {
+    int weight = 0;
+};
+
+struct Table {
+    std::map<std::string, std::function<int(Table &, const std::vector<Value *> &)>> funcs;
+    int base = 0;
+};
+
+static int raw_of(Value *value)
+{
+    return value != nullptr ? value->raw() : -1;
+}
+
+void register_all(Table &table)
+{
+    table.funcs["sum"] = [](Table &, const std::vector<Value *> &args) -> int {
+        if (args.size() != 2) {
+            return -1;
+        }
+        return raw_of(args[0]) + raw_of(args[1]);
+    };
+    table.funcs["base"] = [](Table &self, const std::vector<Value *> &args) { return self.base + (int)args.size(); };
+}
+
+std::function<int(int)> make_adder(int step)
+{
+    return [step](int value) { return value > 100 ? 100 : value + step; };
+}
+
+static auto weigh = [](const std::vector<Item *> &items) {
+    int sum = 0;
+    for (const Item *item : items) {
+        sum += item->weight + 1;
+    }
+    return sum;
+};
+
+int weigh_none()
+{
+    return weigh({});
+}
+
+int count_with(int limit)
+{
+    int seen = 0;
+    auto bump = [&seen](int step) { seen += step; };
+    for (int idx = 0; idx < limit && idx < 3; idx++) {
+        bump(1);
+    }
+    return seen;
+}

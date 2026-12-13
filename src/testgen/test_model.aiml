@@ -76,6 +76,16 @@
       - [calls, list<string>]
       - [combine, string, "each"]
       - [skipped, string, ""]
+      # a lambda's call operator (doc/testgen.md section 4.3): the number of its
+      # closure (the harness calls a copy of the closure the unit made), where the
+      # lambda is written, the call of the enclosing function that makes it ("":
+      # made at namespace scope before main) and how many leading groups are the
+      # enclosing function's (its object's included)
+      - [lambda_id, i32, -1]
+      - [lambda_line, i32, 0]
+      - [lambda_column, i32, 0]
+      - [enclosing_call, string, ""]
+      - [enclosing_groups, i32, 0]
 
 # A function the unit calls but does not define: the harness defines it as a
 # stub.  `signature` is the C parameter list ("int channel"), `arg_names` the

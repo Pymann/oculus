@@ -148,6 +148,22 @@
             - set: [fix, { "+": [fix, 1] }]
       - return: -1
 
+# The source a covered file stands for: the copy of a unit whose lambdas are
+# tested (OUT_DIR/oc_unit/<file>, src/testgen/lambda_unit.aiml) names its
+# source in its first line, `#line 1 "<source>"`; any other file itself.
+- def:
+    name: lcov_source_of
+    args: [[name, string]]
+    return: string
+    body:
+      - if: { condition: { lt: [{ call: [regex.search, "/oc_unit/[^/]+$", name] }, 0] }, then: [{ return: name }] }
+      - decl: [copy, path, { call: [path.from_string, name] }]
+      - if: { condition: { eq: [{ call: [io.is_file, copy] }, false] }, then: [{ return: name }] }
+      - decl: [text, string, { call: [io.read_file, copy] }]
+      - decl: [found, list<string>, { call: [regex.find, "^#line 1 \"([^\"\n]+)\"", text] }]
+      - if: { condition: { lt: [found.len, 2] }, then: [{ return: name }] }
+      - return: { at: [found, 1] }
+
 - def:
     name: read_lcov
     args: [[file_name, string]]
@@ -173,7 +189,7 @@
             - if:
                 condition: { call: [row.starts_with, "SF:"] }
                 then:
-                  - decl: [name, string, { call: [row.substr, 3, { "-": [row.len, 3] }] }]
+                  - decl: [name, string, { call: [lcov_source_of, { call: [row.substr, 3, { "-": [row.len, 3] }] }] }]
                   - set: [current, { call: [lcov_file_index, report, name] }]
                   - if:
                       condition: { lt: [current, 0] }

@@ -309,6 +309,29 @@ grep -q '"crashed": [1-9]' "$WORK/words/result.json" && fail "words: crashed cel
 # count_long("x y z", 0) counts three words
 grep -q '{ at: \[6, 1\], value: 3 }' "$WORK/words/words.yaml" || fail "words: the words of x y z"
 
+# lambdas: called on a copy of the closure the unit made (the harness includes
+# oc_unit/handlers.cpp); a lambda that captures by reference is left out
+"$OCULUS" testgen --std c++17 -o "$WORK/handlers" "$SAMPLE_BUILD/handlers.cpp" 2>/dev/null || fail "handlers: generate: exit $?"
+for key in register_all::lambda_30_26 register_all::lambda_36_27 make_adder::lambda_41_12 lambda_44_21; do
+    grep -q "^  $key:" "$WORK/handlers/handlers.yaml" || fail "handlers: no $key"
+done
+grep -q 'skipped: "a lambda that captures by reference' "$WORK/handlers/handlers.yaml" || fail "handlers: the lambda capturing by reference is not left out"
+[ "$(grep -c 'skipped' "$WORK/handlers/handlers.yaml")" = 1 ] || fail "handlers: more than one function skipped"
+grep -q 'oc_lambda_keep<[0-9]*>() \* \[step\]' "$WORK/handlers/oc_unit/handlers.cpp" || fail "handlers: the copy does not keep the closure"
+"$CC" -std=c99 -Wall -Wextra -Werror -c "$WORK/handlers/oc_testrt.c" -o "$WORK/handlers/oc_testrt.o" &&
+"$CXX" -std=c++17 -Wall -Wextra -Werror -I"$WORK/handlers" -I"$SAMPLE_BUILD" \
+    "$WORK/handlers/handlers_harness.cpp" "$WORK/handlers/oc_testrt.o" -o "$WORK/handlers/handlers_test" || fail "handlers: build"
+(cd "$WORK/handlers" && ./handlers_test --suite handlers.yaml --record --quiet) || fail "handlers: record: exit $?"
+(cd "$WORK/handlers" && ./handlers_test --suite handlers.yaml --result result.json --quiet) || fail "handlers: check: exit $?"
+grep -q '"crashed": [1-9]' "$WORK/handlers/result.json" && fail "handlers: crashed cells"
+# the size of the list of items: one per item, with weight 0
+sed -n '/^  lambda_44_21:/,/^  weigh_none:/p' "$WORK/handlers/handlers.yaml" | grep -q 'returns: \[0, 1, 2, 3\]' || fail "handlers: weigh"
+# a mutant: make_adder's lambda adds step + 1; the recorded closure must catch it
+sed -i 's/value + step;/value + step + 1;/' "$WORK/handlers/oc_unit/handlers.cpp"
+"$CXX" -std=c++17 -I"$WORK/handlers" -I"$SAMPLE_BUILD" \
+    "$WORK/handlers/handlers_harness.cpp" "$WORK/handlers/oc_testrt.o" -o "$WORK/handlers/handlers_mutant" || fail "handlers: mutant build"
+(cd "$WORK/handlers" && ./handlers_mutant --suite handlers.yaml --quiet) && fail "handlers: the mutant of make_adder's lambda passed"
+
 # 12. The memory mode: linked with oc_memrt.c, --memory finds the overflow, the
 # double free and the leak of heap.c; --fail-alloc 1 lets the first allocation
 # of each call fail: heap_checked returns -1, heap_unchecked crashes.
