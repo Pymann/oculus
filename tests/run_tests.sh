@@ -342,6 +342,13 @@ rm -rf "$FMT"
 # built, recorded and checked; a mutant of the sample must fail.
 expect testgen 0 - sh -c "bash tests/testgen/run_testgen.sh \"$OCULUS\" >/dev/null"
 
+# `oculus flow-stats`: the control flow graphs of both frontends and reaching
+# definitions on them (src/flow); two reads may see no value in reads.c.
+for fe in inproc json; do
+    expect "flow-stats/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe flow-stats tests/e2e/flow/reads.c | grep -q 'functions 4 blocks 21 events 13 definitions 5 rounds 9 unset-reads 2 '"
+done
+expect flow-stats-usage 2 - "$OCULUS" flow-stats
+
 # Without its JSON worker oculus must fail the unit, not report it clean.
 lonely="$(mktemp -d)"
 mkdir -p "$lonely/bin" "$lonely/lib"

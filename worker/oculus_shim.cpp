@@ -27,7 +27,7 @@ using namespace oculus;
 
 namespace {
 
-constexpr int32_t OC_SHIM_ABI = 23;
+constexpr int32_t OC_SHIM_ABI = 24;
 static_assert(OC_SHIM_ABI == ClangShimAbi_version, "OC_SHIM_ABI and clang_shim.aiml disagree");
 
 char *fresh(const std::string &text) { return aiml_str_dup(text.c_str()); }
@@ -235,6 +235,7 @@ OC_EXPORT char *oc_decl_text(void *unit, int32_t index, int32_t field) {
     case ClangDeclText_type_key: return fresh(decl->type_key);
     case ClangDeclText_template_state: return fresh(decl->template_state);
     case ClangDeclText_flow: return fresh(decl->flow);
+    case ClangDeclText_cfg: return fresh(decl->cfg);
     case ClangDeclText_access: return fresh(decl->access);
     case ClangDeclText_virtuality: return fresh(decl->virtuality);
     case ClangDeclText_template_args: return fresh(decl->template_args);

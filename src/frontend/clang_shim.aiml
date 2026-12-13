@@ -20,7 +20,7 @@
     name: ClangShimAbi
     wire: true
     values:
-      - version: 23
+      - version: 24
 
 - enum:
     name: ClangUnitText
@@ -117,6 +117,7 @@
       - access
       - virtuality
       - template_args
+      - cfg
 
 - enum:
     name: ClangDeclNum

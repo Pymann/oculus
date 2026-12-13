@@ -1,0 +1,54 @@
+# The control flow graph text of the frontend and reaching definitions on it.
+
+- import: "src/flow/reaching_defs.aiml"
+
+- def:
+    name: expect_number
+    args: [[what, string], [got, i32], [want, i32]]
+    return: i32
+    body:
+      - if: { condition: { eq: [got, want] }, then: [{ return: 0 }] }
+      - call: [io.write, io.stderr, "FAIL ${what}: got ${got} want ${want}\n"]
+      - return: 1
+
+- def:
+    name: main
+    args: []
+    return: i32
+    body:
+      - decl: [bad, i32, 0]
+      - decl: [flow, ptr<FlowAnalysis>, { new: FlowAnalysis }]
+      # int pick(int cond) { int val; if (cond) val = 1; return val; }
+      #   4 entry -> 3 (reads cond) -> 2 (val = 1), 1 ; 2 -> 1 (reads val) -> 0 exit
+      - decl: [maybe, FlowCfg, { call: [cfg_parse, "C;5;4;0\nV;0;7;p\nV;1;9;l\nB;4;3\nB;3;2,1\nU;0;3;9\nB;2;1\nD;1;4;9\nB;1;0\nU;1;5;12\nB;0;\n"] }]
+      - set: [bad, { "+": [bad, { call: [expect_number, "blocks", maybe.block_count, 5] }] }]
+      - set: [bad, { "+": [bad, { call: [expect_number, "entry", maybe.entry, 4] }] }]
+      - set: [bad, { "+": [bad, { call: [expect_number, "vars", maybe.var_decl.len, 2] }] }]
+      - set: [bad, { "+": [bad, { call: [expect_number, "param", { at: [maybe.var_param, 0] }, 1] }] }]
+      - set: [bad, { "+": [bad, { call: [expect_number, "events", maybe.ev_kind.len, 3] }] }]
+      - set: [bad, { "+": [bad, { call: [expect_number, "edges", maybe.succ_to.len, 5] }] }]
+      - decl: [maybe_sol, ReachingDefs, { call: [flow.reaching, maybe] }]
+      - set: [bad, { "+": [bad, { call: [expect_number, "defs", maybe_sol.def_count, 1] }] }]
+      - decl: [maybe_hits, list<i32>, { call: [flow.unset_reads, maybe, maybe_sol] }]
+      - set: [bad, { "+": [bad, { call: [expect_number, "maybe unset", maybe_hits.len, 1] }] }]
+      - if: { condition: { eq: [maybe_hits.len, 1] }, then: [{ set: [bad, { "+": [bad, { call: [expect_number, "maybe line", { at: [maybe.ev_line, { at: [maybe_hits, 0] }] }, 5] }] }] }] }
+      # the same with an else branch that also assigns: nothing to report
+      - decl: [both, FlowCfg, { call: [cfg_parse, "C;6;5;0\nV;0;7;p\nV;1;9;l\nB;5;4\nB;4;3,2\nU;0;3;9\nB;3;1\nD;1;4;9\nB;2;1\nD;1;6;9\nB;1;0\nU;1;7;12\nB;0;\n"] }]
+      - decl: [both_sol, ReachingDefs, { call: [flow.reaching, both] }]
+      - decl: [both_hits, list<i32>, { call: [flow.unset_reads, both, both_sol] }]
+      - set: [bad, { "+": [bad, { call: [expect_number, "both set", both_hits.len, 0] }] }]
+      # a loop: int sum; while (cnt) { sum = sum + 1; } -- the read in the first
+      # round sees no value; and the variable whose address is taken is left out
+      - decl: [loop, FlowCfg, { call: [cfg_parse, "C;5;4;0\nV;0;7;p\nV;1;9;l\nV;2;11;l\nB;4;3\nB;3;2,1\nU;0;3;12\nB;2;3\nU;1;4;15\nD;1;4;9\nA;2;4;30\nU;2;4;40\nB;1;0\nB;0;\n"] }]
+      - decl: [loop_sol, ReachingDefs, { call: [flow.reaching, loop] }]
+      - decl: [loop_hits, list<i32>, { call: [flow.unset_reads, loop, loop_sol] }]
+      - set: [bad, { "+": [bad, { call: [expect_number, "loop unset", loop_hits.len, 1] }] }]
+      - set: [bad, { "+": [bad, { call: [expect_number, "loop escaped", { at: [loop_sol.escaped, 2] }, 1] }] }]
+      # no graph
+      - decl: [none, FlowCfg, { call: [cfg_parse, ""] }]
+      - decl: [none_sol, ReachingDefs, { call: [flow.reaching, none] }]
+      - set: [bad, { "+": [bad, { call: [expect_number, "none", none_sol.words, 0] }] }]
+      - free: [flow]
+      - if: { condition: { gt: [bad, 0] }, then: [{ return: 1 }] }
+      - call: [io.write, io.stdout, "PASS flow_cfg\n"]
+      - return: 0

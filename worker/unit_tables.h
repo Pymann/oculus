@@ -303,6 +303,9 @@ struct DeclRec {
     // function definitions (phase 2, OC-0313, OC-0385, OC-0408, OC-0413): the flow
     // facts of worker/flow_facts.h, "" for everything else
     std::string flow;
+    // function definitions: the control flow graph of worker/cfg_export.h, "" for
+    // everything else
+    std::string cfg;
 };
 
 // One statement or expression of a function body or initializer, outside system
@@ -482,6 +485,7 @@ inline bool format_diagnostic(unsigned id) {
 
 // The tables of one TU, filled while the AST is alive.
 #include "flow_facts.h"
+#include "cfg_export.h"
 
 class Tables {
 public:
@@ -2200,6 +2204,21 @@ public:
         std::pair<FileID, unsigned> upto = sm_.getDecomposedLoc(last);
         if (from.first != upto.first || upto.second <= from.second) return;
         scopes_.push_back({from.first, from.second, upto.second, kind});
+    }
+
+    // The control flow graph of every function definition (worker/cfg_export.h).
+    // After the traversal, so that naming a local does not change the order in
+    // which the declarations got their uids.
+    void finish_cfg() {
+        std::vector<std::pair<int, const FunctionDecl *>> functions;
+        for (const auto &known : decl_ids_) {
+            if (const auto *fn = dyn_cast<FunctionDecl>(known.first)) functions.emplace_back(known.second, fn);
+        }
+        std::sort(functions.begin(), functions.end());
+        for (const auto &one : functions) {
+            std::string text = cfg_.function_cfg(one.second, [this](const NamedDecl *named) { return decl_of(named); });
+            decls[static_cast<size_t>(one.first)].cfg = std::move(text);
+        }
     }
 
     void finish_scopes() {
@@ -17284,6 +17303,7 @@ private:
     std::unique_ptr<MangleContext> mangler_;
     SourceManager &sm_;
     FlowFacts flow_{context_};
+    CfgExport cfg_{context_};
     std::map<FileID, int> file_ids_;
     std::map<const Type *, int> type_ids_;
     std::map<const NamedDecl *, int> decl_ids_;
@@ -17775,6 +17795,7 @@ public:
         node_collector.TraverseDecl(context.getTranslationUnitDecl());
         tables.finish_lines(lang);
         tables.finish_scopes();
+        tables.finish_cfg();
         result_.files = std::move(tables.files);
         result_.types = std::move(tables.types);
         result_.decls = std::move(tables.decls);

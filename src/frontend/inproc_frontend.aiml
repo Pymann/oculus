@@ -205,6 +205,7 @@
       - set: [rec.type_key, { call: [oc_decl_text, unit, index, ClangDeclText.type_key] }]
       - set: [rec.template_state, { call: [oc_decl_text, unit, index, ClangDeclText.template_state] }]
       - set: [rec.flow, { call: [oc_decl_text, unit, index, ClangDeclText.flow] }]
+      - set: [rec.cfg, { call: [oc_decl_text, unit, index, ClangDeclText.cfg] }]
       - set: [rec.access, { call: [oc_decl_text, unit, index, ClangDeclText.access] }]
       - set: [rec.virtuality, { call: [oc_decl_text, unit, index, ClangDeclText.virtuality] }]
       - set: [rec.template_args, { call: [oc_decl_text, unit, index, ClangDeclText.template_args] }]

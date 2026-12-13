@@ -1,0 +1,147 @@
+# `oculus flow-stats (-p BUILD_DIR [PATHS ...] | [-I DIR] [-D NAME] [--std STD] FILES ...)`:
+# what the flow layer costs.  Each unit is parsed by the Clang frontend as for the
+# analysis; for every function with a control flow graph (IrDecl.cfg) the graph is
+# read and reaching definitions are solved.  One line per unit on stdout:
+#
+#   FILE: functions F blocks B events E definitions D rounds R unset-reads U
+#         frontend MS ms graph MS ms solve MS ms
+#
+# A measuring tool for the analysis core (doc/ir.md section 6), not a rule.
+
+- import: "src/config/config_io.aiml"
+- import: "src/scan/compile_db.aiml"
+- import: "src/frontend/clang_frontend.aiml"
+- import: "src/flow/reaching_defs.aiml"
+
+- model:
+    name: FlowTotals
+    fields:
+      - [functions, i32, 0]
+      - [blocks, i32, 0]
+      - [events, i32, 0]
+      - [definitions, i32, 0]
+      - [rounds, i32, 0]
+      - [unset_reads, i32, 0]
+      - [graph_ms, i64, 0]
+      - [solve_ms, i64, 0]
+
+- def:
+    name: flow_wanted
+    args: [[cmd, CompileCommand], [paths, list<string>]]
+    return: bool
+    body:
+      - if: { condition: { eq: [paths.len, 0] }, then: [{ return: true }] }
+      - decl: [full, string, cmd.file]
+      - if: { condition: { neq: [{ call: [regex.search, "^/", full] }, 0] }, then: [{ set: [full, "${cmd.directory}/${cmd.file}"] }] }
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, paths.len] }
+          body:
+            - decl: [wanted, string, { call: [regex.replace, "^\\./", { at: [paths, idx] }, ""] }]
+            - if: { condition: { gt: [{ call: [full.ends_with, wanted] }, 0] }, then: [{ return: true }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - return: false
+
+# Reads and solves every graph of the unit.
+- def:
+    name: flow_unit_totals
+    args: [[unit, IrUnit], [flow, ptr<FlowAnalysis>]]
+    return: FlowTotals
+    body:
+      - decl: [sum, FlowTotals]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, unit.info.decls.len] }
+          body:
+            - decl: [rec, IrDecl, { at: [unit.info.decls, idx] }]
+            - decl: [text, string, rec.cfg]
+            - set: [idx, { "+": [idx, 1] }]
+            - if:
+                condition: { gt: [text.len, 0] }
+                then:
+                  - decl: [before, i64, { call: [time.mono_ms] }]
+                  - decl: [cfg, FlowCfg, { call: [cfg_parse, text] }]
+                  - decl: [parsed, i64, { call: [time.mono_ms] }]
+                  - decl: [sol, ReachingDefs, { call: [flow.reaching, cfg] }]
+                  - decl: [hits, list<i32>, { call: [flow.unset_reads, cfg, sol] }]
+                  - decl: [solved, i64, { call: [time.mono_ms] }]
+                  - set: [sum.functions, { "+": [sum.functions, 1] }]
+                  - set: [sum.blocks, { "+": [sum.blocks, cfg.block_count] }]
+                  - set: [sum.events, { "+": [sum.events, cfg.ev_kind.len] }]
+                  - set: [sum.definitions, { "+": [sum.definitions, sol.def_count] }]
+                  - set: [sum.rounds, { "+": [sum.rounds, sol.rounds] }]
+                  - set: [sum.unset_reads, { "+": [sum.unset_reads, hits.len] }]
+                  - set: [sum.graph_ms, { "+": [sum.graph_ms, { "-": [parsed, before] }] }]
+                  - set: [sum.solve_ms, { "+": [sum.solve_ms, { "-": [solved, parsed] }] }]
+      - return: sum
+
+- def:
+    name: flow_stats_command
+    args: [[cli, CliArgs]]
+    return: i32
+    body:
+      - decl: [problem, list<string>]
+      - decl: [loader, ptr<ConfigIO>, { new: ConfigIO }]
+      - decl: [project, ProjectConfig, { call: [loader.load_project, cli, problem] }]
+      - free: [loader]
+      - if: { condition: { "&&": [{ eq: [cli.build_dir.len, 0] }, { lt: [cli.positional.len, 2] }] }, then: [{ call: [problem.push, "usage: oculus flow-stats (-p BUILD_DIR [PATHS ...] | [-I DIR] [-D NAME[=VALUE]] [--std STD] FILES ...)"] }] }
+      - decl: [paths, list<string>, cli.positional]
+      - call: [paths.remove, 0]
+      - decl: [cdb, CompileDb]
+      - if:
+          condition: { eq: [problem.len, 0] }
+          then:
+            - if:
+                condition: { gt: [cli.build_dir.len, 0] }
+                then:
+                  - set: [cdb, { call: [load_compile_db, cli.build_dir] }]
+                  - if: { condition: { gt: [cdb.problem.len, 0] }, then: [{ call: [problem.push, cdb.problem] }] }
+                else:
+                  - decl: [flags, FallbackFlags, project.fallback]
+                  - decl: [cli_dirs, list<string>, cli.include_dirs]
+                  - call: [flags.include_dirs.extend, cli_dirs]
+                  - decl: [cli_defs, list<string>, cli.defines]
+                  - call: [flags.defines.extend, cli_defs]
+                  - if: { condition: { gt: [cli.standard.len, 0] }, then: [{ set: [flags.standard, cli.standard] }] }
+                  - decl: [fid, i32, 0]
+                  - while:
+                      condition: { lt: [fid, paths.len] }
+                      body:
+                        - decl: [one, string, { at: [paths, fid] }]
+                        - if: { condition: { eq: [{ call: [io.is_file, { call: [path.from_string, one] }] }, false] }, then: [{ call: [problem.push, "no such file: ${one}"] }] }
+                        - call: [cdb.commands.push, { call: [command_for_path, one, flags] }]
+                        - set: [fid, { "+": [fid, 1] }]
+                  - set: [paths, []]
+      - if:
+          condition: { gt: [problem.len, 0] }
+          then:
+            - decl: [why, string, { call: [problem.join, "\noculus: "] }]
+            - call: [io.write, io.stderr, "oculus: ${why}\n"]
+            - return: 2
+      - decl: [frontend, ptr<ClangFrontend>, { new: ClangFrontend }]
+      - set: [frontend.use_json, { eq: [{ call: [regex.search, "^json$", cli.frontend] }, 0] }]
+      - decl: [flow, ptr<FlowAnalysis>, { new: FlowAnalysis }]
+      - decl: [seen, i32, 0]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, cdb.commands.len] }
+          body:
+            - decl: [cmd, CompileCommand, { at: [cdb.commands, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - if:
+                condition: { call: [flow_wanted, cmd, paths] }
+                then:
+                  - decl: [started, i64, { call: [time.mono_ms] }]
+                  - decl: [unit, IrUnit, { call: [frontend.parse_unit, cmd] }]
+                  - decl: [front_ms, i64, { "-": [{ call: [time.mono_ms] }, started] }]
+                  - decl: [sum, FlowTotals, { call: [flow_unit_totals, unit, flow] }]
+                  - set: [seen, { "+": [seen, 1] }]
+                  - call: [io.write, io.stdout, "${cmd.file}: functions ${sum.functions} blocks ${sum.blocks} events ${sum.events} definitions ${sum.definitions} rounds ${sum.rounds} unset-reads ${sum.unset_reads} frontend ${front_ms} ms graph ${sum.graph_ms} ms solve ${sum.solve_ms} ms\n"]
+      - free: [flow]
+      - free: [frontend]
+      - if:
+          condition: { eq: [seen, 0] }
+          then:
+            - call: [io.write, io.stderr, "oculus: flow-stats: no unit matches\n"]
+            - return: 2
+      - return: 0
