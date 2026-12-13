@@ -32,9 +32,10 @@
       - [completions, list<string>]
       - [fakes, list<TestFake>]
       # the fixture functions (`name`, the class in `base`, the function in
-      # `lines`), and the names of all fixtures tried (also those that failed)
+      # `lines`), the fixtures that failed (`name@depth`) and those being made
       - [fixtures, list<TestFake>]
       - [fixtures_tried, list<string>]
+      - [fixtures_making, list<string>]
       - [problem, string, ""]
 
 # A constant the IR proves for an expression (src/testgen/model_builder.aiml):

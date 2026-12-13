@@ -637,7 +637,6 @@
             - call: [fills.push, "        (*${local})${{ at: [group.fields, fix] }} = ${{ call: [harness_leaf_value, leaf, at_leaf, leaf.ctype] }};"]
             - set: [fix, { "+": [fix, 1] }]
       - call: [fills.push, "    }"]
-      - if: { condition: { "&&": [group.by_value, { gte: [{ call: [regex.search, "unique_ptr<", group.ctype] }, 0] }] }, then: [{ return: "std::move(${local})" }] }
       - return: local
 
 # Reads output `held` after the call into out->values[oix].
@@ -723,6 +722,10 @@
           body:
             - decl: [expr, string, { call: [harness_group, func, gix, decls, fills, cplusplus] }]
             - decl: [group, TestParam, { at: [func.groups, gix] }]
+            # a move-only value (unique_ptr, a container of them) is moved in
+            - if:
+                condition: { "&&": [group.by_value, { eq: [expr, "oc_p${gix}"] }, { gte: [{ call: [regex.search, "unique_ptr<", group.ctype] }, 0] }] }
+                then: [{ set: [expr, "std::move(${expr})"] }]
             - if:
                 condition: { lt: [gix, func.object_args] }
                 then:

@@ -35,18 +35,33 @@
                       - decl: [known, ref<TestFake>, { at: [<.model.fixtures, fix] }]
                       - if: { condition: { eq: [known.name, name] }, then: [{ return: name }] }
                       - set: [fix, { "+": [fix, 1] }]
-                # tried before without success, or being made (a cycle)
+                # being made (a cycle), or tried before without success at a
+                # depth no deeper than this one (`name@depth`): a failure deeper
+                # down may have been the depth limit, so it is tried again
                 - decl: [tix, i32, 0]
                 - while:
-                    condition: { lt: [tix, <.model.fixtures_tried.len] }
+                    condition: { lt: [tix, <.model.fixtures_making.len] }
                     body:
-                      - if: { condition: { eq: [{ at: [<.model.fixtures_tried, tix] }, name] }, then: [{ return: "" }] }
+                      - if: { condition: { eq: [{ at: [<.model.fixtures_making, tix] }, name] }, then: [{ return: "" }] }
                       - set: [tix, { "+": [tix, 1] }]
-                - call: [<.model.fixtures_tried.push, name]
+                - set: [tix, 0]
+                - while:
+                    condition: { lt: [tix, depth] }
+                    body:
+                      - if: { condition: { call: [<.model.fixtures_tried.contains, "${name}@${tix}"] }, then: [{ return: "" }] }
+                      - set: [tix, { "+": [tix, 1] }]
+                - if: { condition: { call: [<.model.fixtures_tried.contains, "${name}@${depth}"] }, then: [{ return: "" }] }
+                - decl: [slot, i32, <.model.fixtures_making.len]
+                - call: [<.model.fixtures_making.push, name]
+                - decl: [made, string, ""]
                 - decl: [open_pures, list<string>, { call: [<.unresolved_pures, class_uid, 0] }]
-                - if: { condition: { gt: [open_pures.len, 0] }, then: [{ return: "" }] }
-                - decl: [made, string, { call: [<.fixture_object, class_uid, qualified, depth] }]
-                - if: { condition: { eq: [made.len, 0] }, then: [{ return: "" }] }
+                - if: { condition: { eq: [open_pures.len, 0] }, then: [{ set: [made, { call: [<.fixture_object, class_uid, qualified, depth] }] }] }
+                - idx: [<.model.fixtures_making, slot, ""]
+                - if:
+                    condition: { eq: [made.len, 0] }
+                    then:
+                      - call: [<.model.fixtures_tried.push, "${name}@${depth}"]
+                      - return: ""
                 # behind the fixtures it calls, which were added while making it
                 - decl: [fixture, TestFake]
                 - set: [fixture.name, name]
