@@ -129,7 +129,7 @@
                 - return: best
 
           # The public static methods (not of a template, nor an operator, nor a
-          # sentinel of an LLVM map) with at most 3 parameters that return a
+          # sentinel of an LLVM map) with at most 4 parameters that return a
           # pointer to a non-const class: `factories`, found once.
           - def:
               name: find_factories
@@ -144,7 +144,7 @@
                     body:
                       - decl: [get, ref<IrDecl>, { at: [<.info.decls, idx] }]
                       - set: [idx, { "+": [idx, 1] }]
-                      - decl: [fits, bool, { "&&": [{ eq: [{ call: [regex.search, "^CXXMethod$", get.kind] }, 0] }, { eq: [{ call: [regex.search, "^public$", get.access] }, 0] }, { eq: [get.is_deleted, false] }, { eq: [get.template_state.len, 0] }, { lte: [get.param_count, 3] }, { lt: [{ call: [regex.search, "^operator|^get(Empty|Tombstone)Key$|^castFailed$", get.name] }, 0] }] }]
+                      - decl: [fits, bool, { "&&": [{ eq: [{ call: [regex.search, "^CXXMethod$", get.kind] }, 0] }, { eq: [{ call: [regex.search, "^public$", get.access] }, 0] }, { eq: [get.is_deleted, false] }, { eq: [get.template_state.len, 0] }, { lte: [get.param_count, 4] }, { lt: [{ call: [regex.search, "^operator|^get(Empty|Tombstone)Key$|^castFailed$", get.name] }, 0] }] }]
                       - if: { condition: fits, then: [{ set: [fits, { gte: [{ call: [regex.search, "\\*\\(", get.type_key] }, 0] }] }] }
                       - if: { condition: fits, then: [{ set: [fits, { call: [cxx_static_member, <.info, get] }] }] }
                       - if:
@@ -198,6 +198,36 @@
                       - if: { condition: { eq: [base, base_uid] }, then: [{ return: true }] }
                       - if: { condition: { call: [<.derives_from, base, base_uid, { "+": [depth, 1] }] }, then: [{ return: true }] }
                 - return: false
+
+          # C++: a stub that returns a pointer to a class with a fixture returns
+          # the fixture's object, not zeroed memory.
+          - def:
+              name: stub_fixtures
+              args: []
+              return: void
+              body:
+                - if: { condition: { eq: [<.model.cplusplus, false] }, then: [{ return: null }] }
+                - decl: [six, i32, 0]
+                - while:
+                    condition: { lt: [six, <.model.stubs.len] }
+                    body:
+                      - decl: [stub, ref<TestStub>, { at: [<.model.stubs, six] }]
+                      - set: [six, { "+": [six, 1] }]
+                      - decl: [canon_uid, i32, -1]
+                      - if: { condition: { eq: [stub.return_kind, AxisKind.pointer] }, then: [{ set: [canon_uid, { call: [shape_canonical, <.info, { call: [<.type_named, stub.return_type] }] }] }] }
+                      - if:
+                          condition: { gte: [canon_uid, 0] }
+                          then:
+                            - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+                            - decl: [pointee_uid, i32, { call: [shape_canonical, <.info, canon.element_uid] }]
+                            - if:
+                                condition: { "&&": [canon.is_pointer, { gte: [pointee_uid, 0] }] }
+                                then:
+                                  - decl: [pointee, IrType, { at: [<.info.types, pointee_uid] }]
+                                  - if:
+                                      condition: { "&&": [pointee.is_record, { eq: [{ call: [cxx_std_kind, pointee.name] }, 0] }] }
+                                      then:
+                                        - set: [stub.return_fixture, { call: [<.fixture_of, { call: [shape_record_definition, <.info, pointee.decl_uid] }, 1] }]
 
           # The arguments of the first `needed` parameters of constructor
           # `ctor_uid`, joined; contains "?" when one cannot be given.

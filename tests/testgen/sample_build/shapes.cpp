@@ -122,3 +122,12 @@ private:
     int pick(Mode mode) { return mode == fast ? 2 : 1; }
     int peek(const Secret &secret) { return secret.code; }
 };
+
+// a stub that returns a pointer to a class returns the object of its fixture
+// (a value-initialised Context: bits 8), not zeroed memory
+Context *current_context();
+
+int context_bits() {
+    Context *ctx = current_context();
+    return ctx != nullptr ? ctx->bits : -1;
+}

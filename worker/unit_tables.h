@@ -16611,7 +16611,10 @@ public:
             // lambda that is called where it is written)
             SourceLocation open = sm_.getSpellingLoc(lambda->getBeginLoc());
             SourceLocation close = sm_.getSpellingLoc(lambda->getEndLoc());
-            if (open.isValid() && close.isValid() && sm_.getFileID(open) == sm_.getFileID(close)) {
+            bool brace_bad = true;
+            const char *brace = close.isValid() ? sm_.getCharacterData(close, &brace_bad) : nullptr;
+            if (open.isValid() && close.isValid() && !brace_bad && brace != nullptr && *brace == '}' &&
+                sm_.getFileID(open) == sm_.getFileID(close)) {
                 rec.end_line = static_cast<int>(sm_.getSpellingLineNumber(close));
                 rec.end_column = static_cast<int>(sm_.getSpellingColumnNumber(close)) + 1;
             }

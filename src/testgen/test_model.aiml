@@ -120,6 +120,9 @@
       - [return_width, i32, 32]
       # an enum return: the harness's table of its enumerators
       - [return_table, string, ""]
+      # C++: a returned pointer to a class points to the object of this fixture
+      # ("": to zeroed memory)
+      - [return_fixture, string, ""]
       - [signature, string, ""]
       # C++ member functions: " const" after the parameter list
       - [qualifier, string, ""]

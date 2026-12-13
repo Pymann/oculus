@@ -336,7 +336,7 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   address or a null pointer for a pointer, `{}` for a scalar or a class with a
   constructor without arguments. Without either, a public static factory of
   the class or of a class derived from it (6 levels) that returns a non-const
-  pointer and takes at most 3 parameters that fixtures or `{}` can give
+  pointer and takes at most 4 parameters that fixtures or `{}` can give
   (`Box::make(Context &)` for `Shape`, `Type::getVoidTy(LLVMContext &)`); the
   one with the fewest parameters is taken, the class itself before a derived
   one; members of template instances are not used. The object is made once per
@@ -349,6 +349,9 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   adapter's `OC_SKIP_` guard. A method whose signature names a private or
   protected type of its own class is skipped. A lambda in such a method is
   reached the same way.
+- **Stubs returning a pointer to a class** (C++) return the object of the
+  class's fixture when it has one (a value-initialised object, or one built as
+  above), else a pointer to zeroed static memory.
 - **Subclasses**: a reference or pointer to a class that has no fixture (it
   is abstract through a pure method it inherits, `Expr` under `Node`, or has no
   usable constructor) gets the object of one of its concrete subclasses

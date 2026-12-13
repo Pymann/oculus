@@ -102,6 +102,7 @@
                       - decl: [rec, ref<IrDecl>, { at: [<.info.decls, idx] }]
                       - set: [idx, { "+": [idx, 1] }]
                       - call: [<.consider_decl, rec]
+                - call: [<.stub_fixtures]
                 - call: [<.link_stubs]
                 - return: <.model
 
@@ -315,6 +316,9 @@
                       - set: [group.shape, ParamShape.callback]
                       - set: [group.count, 1]
                       - set: [group.stub, { call: [<.ensure_callback, func, par, elem.name] }]
+                      # the stub's name (shared when the function is built again)
+                      - decl: [callback, ref<TestStub>, { at: [<.model.stubs, group.stub] }]
+                      - set: [group.inner, callback.c_name]
                       - call: [func.params.push, { call: [<.pointer_leaf, par] }]
                       - call: [func.groups.push, group]
                       - return: ""

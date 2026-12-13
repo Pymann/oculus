@@ -339,6 +339,7 @@
                 - decl: [canon_uid, i32, { call: [shape_canonical, <.info, { call: [<.type_named, func.return_type] }] }]
                 - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: "-" }] }
                 - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+                - if: { condition: { "||": [canon.is_pointer, { gte: [{ call: [regex.search, "[*&]$", canon.name] }, 0] }] }, then: [{ return: "-" }] }
                 - decl: [std_kind, i32, { call: [cxx_std_kind, canon.name] }]
                 - if: { condition: { eq: [std_kind, 0] }, then: [{ return: "-" }] }
                 - if: { condition: { gte: [std_kind, 4] }, then: [{ return: { call: [<.holder_returns, func, canon.name] } }] }
