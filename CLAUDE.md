@@ -75,7 +75,9 @@ to be defined; do not treat anything below as a spec.
   the end-to-end checks against `tests/e2e/` and `tests/run_catalog.sh` for both
   frontends (`inproc`, `json`): the bad and good
   examples of each implemented rule, copied from coding-rules into `tests/catalog/` with
-  `tools/sync_catalog_tests.sh`.
+  `tools/sync_catalog_tests.sh`. Variants Oculus does not find yet are listed in
+  `expected_missing.txt`, its false findings in `known_false.txt` of the test case;
+  recall and precision per rule, Juliet and the clang-tidy comparison: `doc/bench/README.md`.
 - Helper tools: no Python. A helper is an `oculus` subcommand when it belongs to
   the product (`oculus split-db`), otherwise an AIML script run through the JIT
   (`aiml tools/gen_shim_header.aiml -- ARGS`); shell scripts only as thin drivers.

@@ -1,0 +1,19 @@
+# Juliet CWE directory -> the OC rules that report that weakness (Phase 0 of the
+# deeper analysis).  A test case counts as found when one of its rules reports a
+# finding in one of its files.  Fields: CWE number, rule ids separated by commas.
+121	130,203,473,474
+122	130,203,473,474
+124	130,203
+126	130,203,474
+127	130,203
+190	444,442
+191	444,442
+369	445
+401	172
+415	173,447
+416	447
+457	60
+476	422
+562	135
+690	422
+775	172

@@ -1,0 +1,46 @@
+# OC rule -> the clang-tidy checks (Clang Static Analyzer checks as clang-analyzer-*)
+# that report the same kind of defect.  Used by tools/run_recall.sh.  Alpha checks
+# of the analyzer are allowed.  Fields: rule id, checks separated by commas.
+60	clang-analyzer-core.uninitialized.*,clang-analyzer-core.UndefinedBinaryOperatorResult,clang-analyzer-core.CallAndMessage,clang-diagnostic-uninitialized,clang-diagnostic-sometimes-uninitialized
+91	clang-analyzer-core.BitwiseShift,clang-diagnostic-shift-count-overflow,clang-diagnostic-shift-count-negative
+95	clang-diagnostic-unsequenced,bugprone-inc-dec-in-conditions
+130	clang-analyzer-security.ArrayBound,clang-analyzer-alpha.security.ArrayBoundV2,clang-analyzer-alpha.core.PointerArithm,clang-diagnostic-array-bounds
+131	clang-analyzer-security.PointerSub
+132	clang-analyzer-alpha.core.PointerArithm
+135	clang-analyzer-core.StackAddressEscape,clang-diagnostic-return-stack-address,clang-diagnostic-dangling
+138	clang-analyzer-alpha.unix.cstring.BufferOverlap
+172	clang-analyzer-unix.Malloc,clang-analyzer-unix.Stream,clang-analyzer-cplusplus.NewDeleteLeaks
+173	clang-analyzer-unix.Malloc,clang-analyzer-unix.MismatchedDeallocator,clang-analyzer-cplusplus.NewDelete,clang-diagnostic-free-nonheap-object
+175	clang-analyzer-unix.Stream
+177	clang-analyzer-unix.Stream
+199	clang-analyzer-unix.StdCLibraryFunctions
+203	clang-analyzer-unix.cstring.*,clang-analyzer-alpha.unix.cstring.OutOfBounds,clang-analyzer-security.ArrayBound,clang-analyzer-alpha.security.ArrayBoundV2
+204	clang-analyzer-unix.cstring.BadSizeArg,clang-analyzer-alpha.unix.cstring.OutOfBounds,bugprone-not-null-terminated-result
+213	cert-err33-c
+214	clang-analyzer-unix.Errno,cert-err33-c
+215	clang-analyzer-unix.Errno
+216	clang-analyzer-unix.Errno
+222	clang-analyzer-alpha.unix.PthreadLock
+223	clang-analyzer-alpha.unix.PthreadLock
+224	clang-analyzer-alpha.unix.PthreadLock
+239	cert-err33-c,bugprone-unused-return-value,clang-analyzer-security.insecureAPI.UncheckedReturn
+260	misc-const-correctness
+275	readability-make-member-function-const
+326	clang-analyzer-deadcode.DeadStores
+356	cppcoreguidelines-pro-type-member-init,clang-analyzer-optin.cplusplus.UninitializedObject
+379	bugprone-use-after-move,clang-analyzer-cplusplus.Move
+400	clang-analyzer-core.VLASize,clang-analyzer-optin.taint.TaintedAlloc
+421	cert-err34-c
+422	clang-analyzer-core.NullDereference,clang-analyzer-core.NonNullParamChecker,clang-analyzer-unix.cstring.NullArg,clang-analyzer-unix.StdCLibraryFunctions
+430	clang-diagnostic-format-security,clang-diagnostic-format-nonliteral,clang-analyzer-optin.taint.GenericTaint
+439	bugprone-narrowing-conversions,clang-diagnostic-float-conversion,clang-diagnostic-literal-conversion
+443	bugprone-narrowing-conversions,clang-diagnostic-implicit-int-conversion,clang-diagnostic-constant-conversion
+444	clang-diagnostic-integer-overflow,clang-analyzer-alpha.core.Conversion
+445	clang-analyzer-core.DivideZero,clang-analyzer-optin.taint.TaintedDiv,clang-diagnostic-division-by-zero
+447	clang-analyzer-unix.Malloc,clang-analyzer-cplusplus.NewDelete,clang-diagnostic-use-after-free
+449	clang-analyzer-unix.MallocSizeof,bugprone-sizeof-expression,clang-analyzer-security.ArrayBound
+451	cert-msc32-c,cert-msc51-cpp
+454	clang-analyzer-valist.Uninitialized,clang-analyzer-valist.ValistBase
+472	clang-diagnostic-writable-strings,clang-diagnostic-deprecated-writable-strings
+473	bugprone-not-null-terminated-result,clang-analyzer-alpha.unix.cstring.OutOfBounds,clang-analyzer-security.ArrayBound
+474	clang-analyzer-unix.cstring.NotNullTerminated,bugprone-not-null-terminated-result
