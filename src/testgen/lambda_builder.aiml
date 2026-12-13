@@ -103,7 +103,17 @@
               body:
                 - decl: [node, ref<IrNode>, { at: [<.info.nodes, nix] }]
                 - if: { condition: { lt: [node.parent_uid, 0] }, then: [{ return: "" }] }
-                - decl: [above, ref<IrNode>, { at: [<.info.nodes, node.parent_uid] }]
+                # past the implicit nodes over it (`[&] { ... }()` calls it through
+                # a materialized temporary)
+                - decl: [upper, i32, node.parent_uid]
+                - decl: [climbing, bool, true]
+                - while:
+                    condition: climbing
+                    body:
+                      - decl: [step, ref<IrNode>, { at: [<.info.nodes, upper] }]
+                      - set: [climbing, { "&&": [{ eq: [{ call: [regex.search, "^(ImplicitCastExpr|MaterializeTemporaryExpr|CXXBindTemporaryExpr|CXXFunctionalCastExpr|CXXConstructExpr)$", step.kind] }, 0] }, { gte: [step.parent_uid, 0] }] }]
+                      - if: { condition: climbing, then: [{ set: [upper, step.parent_uid] }] }
+                - decl: [above, ref<IrNode>, { at: [<.info.nodes, upper] }]
                 - if: { condition: { eq: [{ call: [regex.search, "^(UnaryOperator|MemberExpr|ArraySubscriptExpr)$", above.kind] }, 0] }, then: [{ return: "a lambda used by an operator where it is written" }] }
                 - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^CXXOperatorCallExpr$", above.kind] }, 0] }, { neq: [{ call: [regex.search, "^=$", above.detail] }, 0] }] }, then: [{ return: "a lambda called or used by an operator where it is written" }] }
                 - return: ""
@@ -174,6 +184,7 @@
                 - set: [func.name, place]
                 - set: [func.ident, { call: [cxx_ident, place] }]
                 - set: [func.receiver, made.receiver]
+                - set: [func.openers, made.openers]
                 - set: [func.object_args, made.object_args]
                 - set: [func.receiver_fixture, made.receiver_fixture]
                 - set: [func.groups, made.groups]

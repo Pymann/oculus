@@ -236,9 +236,9 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
 - **Names**: the suite key is the qualified name (`meter::Gauge::read`); an
   overloaded function adds its signature (`meter::clamp(int, int, int)`).
   Stubs are named the same way (`meter::hal::read_adc`).
-- **Which functions**: free functions and public methods defined in the main
-  file. Constructors, destructors and private methods are tested through the
-  public ones.
+- **Which functions**: free functions and methods (public, protected and
+  private) defined in the main file. Constructors and destructors are tested
+  through the methods.
 - **Templates**: a template itself is not called; every instantiation the
   unit makes is a function of its own (`stats::bound<int>`,
   `stats::Accumulator<double>::add`), also when the template is defined in a
@@ -333,6 +333,14 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   one with the fewest parameters is taken, the class itself before a derived
   one; members of template instances are not used. The object is made once per
   cell (the cell's forked process) and never destroyed.
+- **Private and protected methods** (and static ones) are tested like public
+  ones, called through a pointer to the method: the harness declares a tag
+  struct `oc_acc_<function>` with the pointer type and a friend `oc_open`, and
+  explicitly instantiates the runtime's `oc_opener<tag, &Class::method>` (the
+  access of names in an explicit instantiation is not checked), all inside the
+  adapter's `OC_SKIP_` guard. A method whose signature names a type of its own
+  class (which may be private itself) is skipped. A lambda in such a method is
+  reached the same way.
 - **Subclasses**: a reference or pointer to a class that has no fixture (it
   is abstract through a pure method it inherits, `Expr` under `Node`, or has no
   usable constructor) gets the object of one of its concrete subclasses

@@ -364,6 +364,21 @@
       - if: { condition: { eq: [group.count, 1] }, then: [{ return: "*${local}" }] }
       - return: "arg[${group.first}].value ? 0 : ${local}"
 
+# The tag oc_acc_OC_TAG of an opened method (TestFunction.openers) in the
+# lines from `mark` on, named `tag`.
+- def:
+    name: harness_tag
+    args: [[out, list<string>], [mark, i32], [tag, string]]
+    return: void
+    body:
+      - decl: [pos, i32, mark]
+      - while:
+          condition: { lt: [pos, out.len] }
+          body:
+            - decl: [line, string, { at: [out, pos] }]
+            - if: { condition: { gte: [{ call: [line.index_of, "oc_acc_OC_TAG"] }, 0] }, then: [{ idx: [out, pos, { call: [regex.replace, "oc_acc_OC_TAG", line, tag] }] }] }
+            - set: [pos, { "+": [pos, 1] }]
+
 # How one parameter becomes an argument: locals in `decls`, statements in
 # `fills`, the argument expression returned.  Globals give "" (no argument).
 - def:
@@ -779,7 +794,11 @@
                 then:
                   # -DOC_SKIP_<ident> leaves one function out of the build
                   - call: [out.push, "#ifndef OC_SKIP_${func.ident}"]
+                  - decl: [mark, i32, out.len]
+                  - decl: [openers, list<string>, func.openers]
+                  - call: [out.extend, openers]
                   - call: [harness_adapter, func, out, model.cplusplus]
+                  - call: [harness_tag, out, mark, "oc_acc_${func.ident}"]
                   - call: [out.push, "#endif"]
                   - decl: [params_name, string, "0"]
                   - if: { condition: { gt: [func.params.len, 0] }, then: [{ set: [params_name, "oc_params_${func.ident}"] }] }

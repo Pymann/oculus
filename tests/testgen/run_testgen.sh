@@ -340,7 +340,7 @@ sed -i 's/value + step;/value + step + 1;/' "$WORK/handlers/oc_unit/handlers.cpp
 
 # a class whose objects only a static factory makes: area gets a Shape from
 # Box::make; a lambda in a function template is skipped; weigh gets an Expr
-# of one of its subclasses
+# of one of its subclasses; Counter's private methods are opened
 "$OCULUS" testgen --std c++17 -o "$WORK/shapes" "$SAMPLE_BUILD/shapes.cpp" 2>/dev/null || fail "shapes: generate: exit $?"
 grep -q 'static Shape &oc_obj = \*Box::make(oc_fix_Context());' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: no fixture from Box::make"
 sed -n '/^  sort_numbers<int>::lambda_28_50:/,/^  sort_all:/p' "$WORK/shapes/shapes.yaml" | grep -q 'skipped: "a lambda in a template"' || fail "shapes: the lambda in a template not skipped"
@@ -353,6 +353,11 @@ sed -n '/^  area:/,/^  sort_numbers<int>:/p' "$WORK/shapes/shapes.yaml" | grep -
 # weigh(const Expr &): Expr is abstract through Node::rank; Literal or Variable
 grep -q 'node.kind: { enum: \[Literal, Variable\] }' "$WORK/shapes/shapes.yaml" || fail "shapes: no subclass leaf for weigh"
 sed -n '/^  weigh:/,$p' "$WORK/shapes/shapes.yaml" | grep -q '{ at: \[1, 1, [0-9]\], value: 7 }' || fail "shapes: weigh of a Variable"
+# private methods: both overloads of bump, clamp, and the lambda in twice
+for key in 'Counter::bump(int)' 'Counter::bump(int, int)' Counter::clamp Counter::twice 'Counter::twice::lambda_[0-9]*_[0-9]*'; do
+    grep -q "^  $key:" "$WORK/shapes/shapes.yaml" || fail "shapes: no $key"
+done
+sed -n '/^  Counter::clamp:/,/^  Counter::twice:/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[0, 0, 2147483647' || fail "shapes: Counter::clamp"
 
 # 12. The memory mode: linked with oc_memrt.c, --memory finds the overflow, the
 # double free and the leak of heap.c; --fail-alloc 1 lets the first allocation

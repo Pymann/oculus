@@ -95,6 +95,9 @@
       # called where it is made, and the end of its groups (after the enclosing
       # function's)
       - [outer_slot, string, ""]
+      # a private or protected method: the lines of the tag struct that opens
+      # it (src/testgen/cxx_builder.aiml open_member), in the adapter's guard
+      - [openers, list<string>]
       - [outer_visit, bool, false]
       - [outer_groups, i32, 0]
 

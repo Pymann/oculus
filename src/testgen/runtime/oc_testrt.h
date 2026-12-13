@@ -179,6 +179,14 @@ template <class B, class D> B *oc_upcast(D *object)
     return oc_upcast_to<B>(object, typename std::is_convertible<D *, B *>::type());
 }
 
+/* A private or protected method: the harness declares a tag struct with the
+ * method's pointer type and the friend oc_open, and explicitly instantiates
+ * oc_opener with the method (the access of a name in an explicit
+ * instantiation is not checked); oc_open(tag) then returns the pointer. */
+template <class Tag, typename Tag::type Member> struct oc_opener {
+    friend typename Tag::type oc_open(Tag) { return Member; }
+};
+
 #define OC_LAMBDA_NOT_MADE 125 /* exit code: these values did not make the lambda */
 
 #if defined(__GNUC__) && !defined(__clang__)

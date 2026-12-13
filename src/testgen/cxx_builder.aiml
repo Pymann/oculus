@@ -355,3 +355,36 @@
                       - set: [held.expr, "oc_ret.size()"]
                 - call: [func.outputs.push, held]
                 - return: ""
+
+          # A private or protected method (or static method): called through a
+          # pointer to it that an explicit instantiation of oc_opener hands out
+          # (the runtime; access is not checked in an explicit instantiation).
+          # The lines of its tag struct go into `openers` with the tag
+          # oc_acc_OC_TAG, which the harness names after the adapter's function.
+          # The reason when its type cannot be spelled, else "".
+          - def:
+              name: open_member
+              args: [[func, ref<TestFunction>], [rec, IrDecl], [is_method, bool]]
+              return: string
+              body:
+                - decl: [owner, string, { call: [cxx_qualified, <.info, rec.parent_uid] }]
+                - decl: [spaced, string, { call: [shape_spaced, rec.type_key] }]
+                - decl: [returned, string, { call: [<.return_text, rec.type_key] }]
+                - decl: [closed, string, "a ${rec.access} method"]
+                - if: { condition: { eq: [returned.len, 0] }, then: [{ return: "${closed} whose return type is not known" }] }
+                - if: { condition: { gte: [{ call: [regex.search, "\\((lambda|anonymous|unnamed) ", spaced] }, 0] }, then: [{ return: "${closed} whose type cannot be spelled" }] }
+                # a type of its class may be private itself
+                - if: { condition: { gte: [{ call: [spaced.index_of, "${owner}::"] }, 0] }, then: [{ return: "${closed} with a type of its class in its signature" }] }
+                - decl: [rest, string, { call: [spaced.substr, returned.len, { "-": [spaced.len, returned.len] }] }]
+                - decl: [pointer, string, "${returned} (*)${rest}"]
+                - if: { condition: is_method, then: [{ set: [pointer, "${returned} (${owner}::*)${rest}"] }] }
+                - decl: [lines, list<string>]
+                - call: [lines.push, "struct oc_acc_OC_TAG {"]
+                - call: [lines.push, "    using type = ${pointer};"]
+                - call: [lines.push, "    friend type oc_open(oc_acc_OC_TAG);"]
+                - call: [lines.push, "};"]
+                - call: [lines.push, "template struct oc_opener<oc_acc_OC_TAG, &${owner}::${rec.name}>;"]
+                - set: [func.openers, lines]
+                - set: [func.callee, "(*oc_open(oc_acc_OC_TAG()))"]
+                - if: { condition: is_method, then: [{ set: [func.callee, "(oc_obj.*oc_open(oc_acc_OC_TAG()))"] }] }
+                - return: ""

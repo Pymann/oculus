@@ -116,10 +116,11 @@
                 - if: { condition: { "||": [{ eq: [rec.is_definition, false] }, rec.origin.in_system_header] }, then: [{ return: null }] }
                 # a template itself has no values to call it with; its instantiations
                 # in the unit (and those of testgen.instantiate) are functions of
-                # their own.  Private methods are tested through the public ones.
+                # their own.  Private and protected methods are opened
+                # (open_member); other non-public members are left out.
                 # (a template of only non-type parameters shows them as array bounds)
                 - if: { condition: { "||": [{ gt: [rec.template_state.len, 0] }, { gte: [{ call: [regex.search, "type-parameter-|\\[[A-Za-z_]", rec.type_key] }, 0] }] }, then: [{ return: null }] }
-                - if: { condition: { "&&": [{ gt: [rec.access.len, 0] }, { neq: [{ call: [regex.search, "^public$", rec.access] }, 0] }] }, then: [{ return: null }] }
+                - if: { condition: { "&&": [{ gt: [rec.access.len, 0] }, { neq: [{ call: [regex.search, "^public$", rec.access] }, 0] }, { "||": [{ eq: [<.model.cplusplus, false] }, { neq: [{ call: [regex.search, "^CXXMethod$", rec.kind] }, 0] }] }] }, then: [{ return: null }] }
                 # the unit's own functions, and the template instantiations it makes
                 # (templates usually live in the project's headers)
                 - if: { condition: { "&&": [{ eq: [{ call: [<.in_main_file, rec.pos.expansion.file_uid] }, false] }, { eq: [{ "&&": [{ call: [cxx_instantiation, <.info, rec] }, { call: [<.in_project, rec.pos.expansion.file_uid] }] }, false] }] }, then: [{ return: null }] }
@@ -201,6 +202,16 @@
                                 then:
                                   - set: [func.skipped, no_object]
                                   - return: func
+                # a private or protected method: through a pointer to it
+                - if:
+                    condition: { "&&": [{ gt: [rec.access.len, 0] }, { neq: [{ call: [regex.search, "^public$", rec.access] }, 0] }, { lt: [func.lambda_id, 0] }] }
+                    then:
+                      - decl: [closed, string, { call: [<.open_member, func, rec, is_method] }]
+                      - if:
+                          condition: { gt: [closed.len, 0] }
+                          then:
+                            - set: [func.skipped, closed]
+                            - return: func
                 # the parameters, in order: each a group of leaves
                 - decl: [idx, i32, 0]
                 - while:

@@ -66,3 +66,17 @@ int weigh(const Expr &node, int scale) {
     }
     return node.rank() + scale;
 }
+
+// private methods (an overload, a static one, a lambda in one) are called
+// through pointers that an explicit instantiation opens
+class Counter {
+public:
+    explicit Counter(int start) : count_(start) {}
+    int total() const { return count_; }
+private:
+    int bump(int step) { count_ += step; return count_; }
+    int bump(int step, int times) { count_ += step * times; return count_; }
+    static int clamp(int value) { return value < 0 ? 0 : value; }
+    int twice(int value) { auto doubled = [value]() { return value * 2; }; return doubled(); }
+    int count_;
+};
