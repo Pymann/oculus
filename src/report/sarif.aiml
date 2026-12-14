@@ -85,6 +85,7 @@
             - if: { condition: { gt: [hit.fingerprint.len, 0] }, then: [{ set: [extra, ", \"partialFingerprints\": { \"oculus/v1\": \"${hit.fingerprint}\" }"] }] }
             - if: { condition: { gt: [hit.baseline_state.len, 0] }, then: [{ set: [extra, "${extra}, \"baselineState\": \"${hit.baseline_state}\""] }] }
             - if: { condition: { gt: [hit.justification.len, 0] }, then: [{ set: [extra, "${extra}, \"suppressions\": [ { \"kind\": \"inSource\", \"justification\": ${{ call: [json_text, hit.justification] }} } ]"] }] }
+            - if: { condition: { gt: [hit.certainty.len, 0] }, then: [{ set: [extra, "${extra}, \"properties\": { \"certainty\": \"${hit.certainty}\" }"] }] }
             # a finding of the path engine: the place the state comes from, then the
             # finding, as a code flow (3.36) and a related location (3.27.22)
             - if:

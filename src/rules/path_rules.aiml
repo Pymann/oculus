@@ -31,12 +31,16 @@
       - if: { condition: { "||": [{ lt: [reason, 0] }, { gte: [reason, texts.len] }] }, then: [{ return: "" }] }
       - return: { at: [texts, reason] }
 
-# Enters the origin of hit `hid` of `paths` into `hit`.
+# Enters the origin and the certainty of hit `hid` of `paths` into `hit`.
 - def:
     name: path_origin
     args: [[paths, ref<PathInput>], [hid, i32], [hit, ref<Finding>]]
     return: void
     body:
+      # null in some cases (3), a test that leaves the value in (8, 10): may
+      - decl: [reason, i32, { at: [paths.hit_reason, hid] }]
+      - set: [hit.certainty, "must"]
+      - if: { condition: { "||": [{ eq: [reason, 3] }, { eq: [reason, 8] }, { eq: [reason, 10] }] }, then: [{ set: [hit.certainty, "may"] }] }
       - if: { condition: { gte: [hid, paths.hit_from_line.len] }, then: [{ return: null }] }
       - decl: [line, i32, { at: [paths.hit_from_line, hid] }]
       - decl: [column, i32, { at: [paths.hit_from_col, hid] }]

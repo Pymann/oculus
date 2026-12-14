@@ -44,6 +44,11 @@
       - [origin_line, i32, 0]
       - [origin_column, i32, 0]
       - [origin_note, string, ""]
+      # how sure the finding is, where the rule says: "must" the reported state
+      # holds on a path the analysis followed, "may" it is one of the cases a
+      # value or a test leaves open (a result that is null on failure, a range that
+      # includes the value); "" for rules that do not tell the two apart
+      - [certainty, string, ""]
 
 # The message as the text report and the HTML report show it: with the origin
 # behind it, `message (line:col: note)`.

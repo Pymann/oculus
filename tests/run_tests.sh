@@ -240,6 +240,8 @@ for fe in inproc json; do
     expect "compliance-violated/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 11 $SUP/calc.c --compliance $CG --format json -o $CMT/r.json 2>$CMT/err; [ \$? -eq 1 ] && grep -q 'compliance with Example guideline: 0 compliant, 0 with deviations, 2 violated, 2 not checked (of 4)' $CMT/err && grep -q '\"status\": \"violated\"' $CMT/r.json && grep -q '\"unchecked\": \[' $CMT/r.json && grep -q '\"OC-9999\"' $CMT/r.json"
     expect "compliance-deviations/$fe" 0 - sh -c "sed -e 's|// oculus-ignore OC-0011\$|// oculus-ignore OC-0011: justified now|' -e 's|OC-0248: names|OC-0011: names|' $SUP/calc.c > $CMT/calc.c; \"$OCULUS\" --frontend $fe --single-rule 11 $CMT/calc.c --compliance $CG 2>&1 >/dev/null | grep -q '0 compliant, 2 with deviations, 0 violated, 2 not checked'"
     expect "compliance-compliant/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 11 $FIX/short.cpp --compliance $CG --format html -o $CMT/r.html 2>$CMT/err; [ \$? -eq 0 ] && grep -q '2 compliant, 0 with deviations, 0 violated, 2 not checked' $CMT/err && grep -q '<h2 id=\"compliance\" class=\"part\">Compliance: Example guideline</h2>' $CMT/r.html && grep -q '<td class=\"state-absent\">compliant</td>' $CMT/r.html"
+    # per OC rule that ran: how deep it checks against what a complete check needs, and the variants not found yet
+    expect "compliance-depth/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 11 $FIX/short.cpp --compliance $CG --format json 2>/dev/null | grep -q '\"OC-0011: T[0-4] of T3\"'"
     expect "compliance-missing/$fe" 2 - "$OCULUS" --frontend $fe $SUP/calc.c --compliance $CMT/none.json
     rm -rf "$CMT"
 
@@ -365,6 +367,7 @@ for fe in inproc json; do
     # where the reported state comes from: behind the message, in JSON, and as a SARIF code flow
     expect "paths-origin/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 422 tests/e2e/flow/paths_null.c 2>/dev/null | sed -n 's/.*(\\(.*\\))\$/\\1/p' | tr '\\n' '|' | grep -qx '8:16: set to null here|22:9: found null by this test|36:16: set to null here|46:10: this value is null in some cases|'"
     expect "paths-origin-sarif/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 447 --format sarif tests/e2e/flow/paths_memory.c 2>/dev/null | grep -c '\"codeFlows\".*\"startLine\": 10, \"startColumn\": 14 .*\"released here\".*\"startLine\": 13, \"startColumn\": 17' | grep -qx 1"
+    expect "paths-certainty/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 422 --format json tests/e2e/flow/paths_null.c 2>/dev/null | grep '\"certainty\"' | sort | uniq -c | tr -s ' ' | tr '\\n' '|' | grep -qx ' 1 \"certainty\": \"may\"| 3 \"certainty\": \"must\"|'"
     expect "paths-origin-json/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 447 --format json tests/e2e/flow/paths_memory.c 2>/dev/null | grep -c '\"origin_note\": \"released here\"' | grep -qx 3"
     # released memory that is read (OC-0447) and a return that still holds memory or a stream (OC-0172)
     expect "paths-memory/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_memory.c 2>/dev/null | grep -E 'OC-(0447|0172|0422)' | cut -d: -f2-4 | tr -d ' ' | tr '\\n' ' ' | grep -qx '13:17:OC-0447 23:12:OC-0447 31:16:OC-0447 47:12:OC-0172 57:1:OC-0172 '"

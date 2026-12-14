@@ -398,6 +398,11 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   HTML report show it behind the message as `(line:col: note)`, JSON as fields, SARIF
   as a related location and a code flow of two steps (origin, finding).  The steps
   between the two, and an origin inside a callee, are not listed yet.
+- Every finding of the engine says how sure it is (`Finding.certainty`, in JSON and as
+  a SARIF property): `must` when the reported state holds on a path the engine
+  followed (a null that was assigned or found by a test, a release, a zero), `may` when
+  it is one of the cases a value leaves open (a result that is null on failure, a test
+  whose range includes the value).  Both count at the severity of the rule.
 - A unit with compile errors gets no graphs.
 - `exception` edges from calls that may throw (by `ExceptSpec` and the library model)
   to the handlers, for chapter 17. `noreturn` edges for `abort`, `exit` and functions

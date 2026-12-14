@@ -192,6 +192,10 @@ flowchart TD
    did not run). The HTML report shows the overview as a part with tiles and a
    table, the JSON report has it under `compliance`, stderr gets one line of
    counts. Units that could not be checked mark the overview incomplete.
+   Per OC rule that ran the overview also states how deep it checks against what a
+   complete check needs (`depth`, for example `OC-0060: T2 of T3`) and the variants
+   of the catalogue it does not find yet (`limits`); doc/bench/README.md, "Depth per
+   rule".
 
 ## 4. Rules and metrics
 

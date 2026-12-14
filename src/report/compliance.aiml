@@ -5,6 +5,7 @@
 
 - import: "src/report/compliance_model.aiml"
 - import: "src/report/html_report.aiml"
+- import: "src/report/depth_data.aiml"
 
 - model:
     name: ComplianceReport
@@ -59,6 +60,23 @@
             - set: [idx, { "+": [idx, 1] }]
       - return: counts
 
+# Enters how deep rule `rid` checks into the row (doc/bench/rule_depth.md).
+- def:
+    name: note_depth
+    args: [[table, map<string:string>], [rid, i32], [row, ref<ComplianceRow>]]
+    return: void
+    body:
+      - decl: [entry, string, { call: [table.get, "${rid}", ""] }]
+      - decl: [parts, list<string>, { call: [entry.split, " "] }]
+      - if: { condition: { lt: [parts.len, 4] }, then: [{ return: null }] }
+      - decl: [name, string, { call: [format_rule_id, rid] }]
+      - decl: [text, string, "${name}: T${{ at: [parts, 1] }} of T${{ at: [parts, 0] }}"]
+      - if: { condition: { eq: [{ call: [regex.search, "^0$", { at: [parts, 2] }] }, 0] }, then: [{ set: [text, "${text} (not measured)"] }] }
+      - call: [row.depth.push, text]
+      - decl: [gaps, string, { at: [parts, 3] }]
+      - decl: [spaced, string, { call: [gaps.replace, ",", ", "] }]
+      - if: { condition: { neq: [{ call: [regex.search, "^-$", gaps] }, 0] }, then: [{ call: [row.limits.push, "${name}: ${spaced}"] }] }
+
 # The overview: `checked` the OC rules that ran, `found` the findings of the run,
 # `suppressed` those an oculus-ignore comment took out.
 - def:
@@ -72,6 +90,7 @@
       - decl: [hits, map<string:i32>, { call: [rule_counts, found] }]
       - decl: [kept, map<string:i32>, { call: [rule_counts, suppressed] }]
       - decl: [ran, map<string:i32>]
+      - decl: [depths, map<string:string>, { call: [rule_depth_table] }]
       - decl: [cix, i32, 0]
       - while:
           condition: { lt: [cix, checked.len] }
@@ -95,6 +114,7 @@
                       condition: { gt: [{ call: [ran.has, "${rid}"] }, 0] }
                       then:
                         - call: [row.checked_by.push, name]
+                        - call: [note_depth, depths, rid, row]
                         - set: [row.findings, { "+": [row.findings, { call: [hits.get, "${rid}", 0] }] }]
                         - set: [row.deviations, { "+": [row.deviations, { call: [kept.get, "${rid}", 0] }] }]
                       else: [{ call: [row.unchecked.push, name] }]
@@ -141,12 +161,12 @@
     body:
       - decl: [out, list<string>]
       - decl: [title, string, { call: [html_text, report.title] }]
-      - call: [out.push, "<h2 id=\"compliance\" class=\"part\">Compliance: ${title}</h2><p class=\"muted\">Per rule of the guideline: compliant (checked, no finding), with deviations (findings taken out by an <code>oculus-ignore</code> comment with a justification), violated (findings), not checked (no Oculus rule of it ran in this analysis).</p>"]
+      - call: [out.push, "<h2 id=\"compliance\" class=\"part\">Compliance: ${title}</h2><p class=\"muted\">Per rule of the guideline: how deep each OC rule checks against what a complete check needs (T0 text and syntax, T1 types, T2 control flow, T3 data flow along paths and through calls, T4 across translation units; the variants not found yet show on hover), and compliant (checked, no finding), with deviations (findings taken out by an <code>oculus-ignore</code> comment with a justification), violated (findings), not checked (no Oculus rule of it ran in this analysis).</p>"]
       - if: { condition: { eq: [report.complete, false] }, then: [{ call: [out.push, "<p class=\"state-new\">Incomplete: ${{ call: [html_text, report.note] }}</p>"] }] }
       - call: [out.push, "<div class=\"tiles\"><div class=\"tile\"><b>${report.compliant}</b>compliant</div><div class=\"tile\"><b>${report.with_deviations}</b>with deviations</div><div class=\"tile\"><b>${report.violated}</b>violated</div><div class=\"tile\"><b>${report.not_checked}</b>not checked</div></div>"]
       - call: [out.push, "<div class=\"box\">"]
-      - decl: [names, list<string>, ["Rule", "Status", "Checked by", "Not run", "Findings", "Deviations"]]
-      - call: [out.push, { call: [html_head, "compliance-rules", names, 4] }]
+      - decl: [names, list<string>, ["Rule", "Status", "Checked by", "Depth", "Not run", "Findings", "Deviations"]]
+      - call: [out.push, { call: [html_head, "compliance-rules", names, 5] }]
       - decl: [classes, map<string:string>, { compliant: "state-absent", deviations: "sev-warn", violated: "state-new" }]
       - decl: [labels, map<string:string>, { deviations: "with deviations" }]
       - decl: [rix, i32, 0]
@@ -158,7 +178,10 @@
             - decl: [label, string, { call: [labels.get, row.status, row.status] }]
             - decl: [by_text, string, { call: [row.checked_by.join, ", "] }]
             - decl: [not_text, string, { call: [row.unchecked.join, ", "] }]
-            - call: [out.push, "<tr><td>${{ call: [html_text, row.number] }}</td><td class=\"${css}\">${label}</td><td>${by_text}</td><td>${not_text}</td><td class=\"num\">${row.findings}</td><td class=\"num\">${row.deviations}</td></tr>\n"]
+            - decl: [depth_text, string, { call: [html_text, { call: [row.depth.join, "; "] }] }]
+            - decl: [limit_text, string, { call: [html_text, { call: [row.limits.join, "; "] }] }]
+            - if: { condition: { gt: [limit_text.len, 0] }, then: [{ set: [depth_text, "<span title=\"not found yet: ${limit_text}\">${depth_text}</span>"] }] }
+            - call: [out.push, "<tr><td>${{ call: [html_text, row.number] }}</td><td class=\"${css}\">${label}</td><td>${by_text}</td><td>${depth_text}</td><td>${not_text}</td><td class=\"num\">${row.findings}</td><td class=\"num\">${row.deviations}</td></tr>\n"]
             - set: [rix, { "+": [rix, 1] }]
       - call: [out.push, "</tbody></table></div>\n"]
       - return: { call: [out.join, ""] }

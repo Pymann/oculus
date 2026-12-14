@@ -25,6 +25,8 @@
       - [origin_line, i32, 0]
       - [origin_column, i32, 0]
       - [origin_note, string, ""]
+      # "must", "may" or "" (src/report/finding.aiml)
+      - [certainty, string, ""]
 
 # `fixed`: the findings of the baseline that are gone (baseline_state "absent").
 - model:
@@ -158,6 +160,7 @@
             - set: [row.origin_line, hit.origin_line]
             - set: [row.origin_column, hit.origin_column]
             - set: [row.origin_note, hit.origin_note]
+            - set: [row.certainty, hit.certainty]
             - call: [rows.push, row]
             - set: [idx, { "+": [idx, 1] }]
       - return: rows
