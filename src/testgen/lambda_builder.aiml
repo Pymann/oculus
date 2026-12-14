@@ -173,7 +173,19 @@
                 - if: { condition: { neq: [{ call: [regex.search, "^(Function|CXXMethod)$", outer.kind] }, 0] }, then: [{ return: "a lambda in a class or variable initializer (${outer.kind})" }] }
                 - if: { condition: outer.is_main, then: [{ return: "a lambda of main" }] }
                 - if: { condition: { "||": [{ gt: [outer.template_state.len, 0] }, { gte: [{ call: [regex.search, "type-parameter-|\\[[A-Za-z_]", outer.type_key] }, 0] }] }, then: [{ return: "a lambda in a template" }] }
-                - decl: [made, TestFunction, { call: [<.build_function, outer] }]
+                # built once for all its lambdas (a registration function may
+                # hold thousands)
+                - decl: [memo_key, string, "${outer.uid}"]
+                - decl: [known, i32, { call: [<.outer_memo.get, memo_key, 0] }]
+                - if:
+                    condition: { eq: [known, 0] }
+                    then:
+                      # built before it is listed: building it may list others
+                      - decl: [built, TestFunction, { call: [<.build_function, outer] }]
+                      - call: [<.outer_made.push, built]
+                      - set: [known, <.outer_made.len]
+                      - call: [<.outer_memo.set, memo_key, known]
+                - decl: [made, TestFunction, { at: [<.outer_made, { "-": [known, 1] }] }]
                 - if: { condition: { gt: [made.skipped.len, 0] }, then: [{ return: "its enclosing function ${made.key}: ${made.skipped}" }] }
                 # inside another lambda: reached through it (one level)
                 - if:
@@ -191,10 +203,17 @@
                 - set: [func.name, place]
                 - set: [func.ident, { call: [cxx_ident, place] }]
                 - set: [func.receiver, made.receiver]
-                - set: [func.openers, made.openers]
+                # copies: the enclosing function is shared by all its lambdas
+                - decl: [openers_made, list<string>, made.openers]
+                - decl: [openers_copy, list<string>]
+                - call: [openers_copy.extend, openers_made]
+                - set: [func.openers, openers_copy]
                 - set: [func.object_args, made.object_args]
                 - set: [func.receiver_fixture, made.receiver_fixture]
-                - set: [func.groups, made.groups]
+                - decl: [groups_made, list<TestParam>, made.groups]
+                - decl: [groups_copy, list<TestParam>]
+                - call: [groups_copy.extend, groups_made]
+                - set: [func.groups, groups_copy]
                 - if:
                     condition: { lt: [made.lambda_id, 0] }
                     then:

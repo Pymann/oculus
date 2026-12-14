@@ -55,6 +55,9 @@
       # "-" none), found once per class
       - [based_uids, list<i32>]
       - [subclass_memo, map<string:string>]
+      # the enclosing functions of lambdas, built once (uid -> index + 1)
+      - [outer_memo, map<string:i32>]
+      - [outer_made, list<TestFunction>]
       - [lambda_indexed, bool, false]
     methods:
       - def:

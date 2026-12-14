@@ -29,6 +29,14 @@
       - [spans_ready, bool, false, { access: public }]
       - [span_last, map<string:i32>, null, { access: public }]
       - [first_child, map<string:i32>, null, { access: public }]
+      # the literals each declaration is compared with in the scope (uid ->
+      # literals joined by newlines), built once per scope
+      - [literal_scope, i32, -2, { access: public }]
+      # the comparisons each declaration takes part in (uid -> "c<node>" for the
+      # other operand, "s<node>" for a case of a switch on it, joined by commas)
+      - [compare_scope, i32, -2, { access: public }]
+      - [compare_map, map<string:string>, null, { access: public }]
+      - [literal_map, map<string:string>, null, { access: public }]
       - [next_sibling, map<string:i32>, null, { access: public }]
     methods:
       # Declaration `target` is tested as a pointer somewhere in the function: a
@@ -89,7 +97,23 @@
           args: [[par_uid, i32]]
           return: list<string>
           body:
+            - if: { condition: { neq: [<.literal_scope, <.scope_of] }, then: [{ call: [<.index_literals] }] }
             - decl: [out, list<string>]
+            - decl: [joined, string, { call: [<.literal_map.get, "${par_uid}", ""] }]
+            - if: { condition: { eq: [joined.len, 0] }, then: [{ return: out }] }
+            - decl: [parts, list<string>, { call: [joined.split, "\n"] }]
+            - return: parts
+
+      # One pass over the scope: for each comparison (`==` on a std::string, a
+      # method call, strcmp and its kin) the declarations it uses, directly or
+      # as the object of a method, and the string literals among its operands.
+      - def:
+          name: index_literals
+          args: []
+          return: void
+          body:
+            - set: [<.literal_scope, <.scope_of]
+            - decl: [found_map, map<string:string>]
             - decl: [idx, i32, 0]
             - while:
                 condition: { lt: [idx, <.scope.len] }
@@ -97,26 +121,27 @@
                   - decl: [at_idx, i32, { at: [<.scope, idx] }]
                   - set: [idx, { "+": [idx, 1] }]
                   - decl: [one, ref<IrNode>, { at: [<.info.nodes, at_idx] }]
+                  - decl: [fits, bool, false]
                   # C++: `name == "heat"` on a std::string
-                  - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^CXXOperatorCallExpr$", one.kind] }, 0] }, { call: [<.compares, at_idx] }] }, then: [{ call: [<.call_literals, at_idx, par_uid, out] }] }
-                  - if: { condition: { eq: [{ call: [regex.search, "^CXXMemberCallExpr$", one.kind] }, 0] }, then: [{ call: [<.call_literals, at_idx, par_uid, out] }] }
+                  - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^CXXOperatorCallExpr$", one.kind] }, 0] }, { call: [<.compares, at_idx] }] }, then: [{ set: [fits, true] }] }
+                  - if: { condition: { eq: [{ call: [regex.search, "^CXXMemberCallExpr$", one.kind] }, 0] }, then: [{ set: [fits, true] }] }
                   - if:
                       condition: { "&&": [{ eq: [{ call: [regex.search, "^CallExpr$", one.kind] }, 0] }, { call: [info_has_decl, <.info, one.ref_uid] }] }
                       then:
-                        - decl: [callee, IrDecl, { at: [<.info.decls, one.ref_uid] }]
-                        - if:
-                            condition: { eq: [{ call: [regex.search, "^str(n)?(case)?cmp$", callee.name] }, 0] }
-                            then:
-                              - call: [<.call_literals, at_idx, par_uid, out]
-            - return: out
+                        - decl: [callee, ref<IrDecl>, { at: [<.info.decls, one.ref_uid] }]
+                        - if: { condition: { eq: [{ call: [regex.search, "^str(n)?(case)?cmp$", callee.name] }, 0] }, then: [{ set: [fits, true] }] }
+                  - if: { condition: fits, then: [{ call: [<.call_literals, at_idx, found_map] }] }
+            - set: [<.literal_map, found_map]
 
+      # The literals among the operands of call `call_uid`, added to the entry
+      # of each declaration the call uses.
       - def:
           name: call_literals
-          args: [[call_uid, i32], [par_uid, i32], [out, list<string>]]
+          args: [[call_uid, i32], [found_map, map<string:string>]]
           return: void
           body:
             - decl: [kids, list<i32>, { call: [<.children_of, call_uid] }]
-            - decl: [uses, bool, false]
+            - decl: [used, list<i32>]
             - decl: [found, list<string>]
             - decl: [kix, i32, 0]
             - while:
@@ -124,15 +149,44 @@
                 body:
                   - decl: [plain, i32, { call: [<.strip, { at: [kids, kix] }] }]
                   - set: [kix, { "+": [kix, 1] }]
-                  - if: { condition: { eq: [{ call: [<.names_decl, plain] }, par_uid] }, then: [{ set: [uses, true] }] }
-                  # a method called on the parameter: `table.find("speed")`
-                  - if: { condition: { call: [<.member_of, plain, par_uid] }, then: [{ set: [uses, true] }] }
+                  - decl: [named, i32, { call: [<.names_decl, plain] }]
+                  - if: { condition: { gte: [named, 0] }, then: [{ call: [used.push, named] }] }
+                  # a method called on a declaration: `table.find("speed")`
+                  - decl: [node, ref<IrNode>, { at: [<.info.nodes, plain] }]
+                  - if:
+                      condition: { eq: [{ call: [regex.search, "^MemberExpr$", node.kind] }, 0] }
+                      then:
+                        - decl: [below, list<i32>, { call: [<.children_of, plain] }]
+                        - if:
+                            condition: { eq: [below.len, 1] }
+                            then:
+                              - decl: [base, i32, { call: [<.names_decl, { at: [below, 0] }] }]
+                              - if: { condition: { gte: [base, 0] }, then: [{ call: [used.push, base] }] }
                   - decl: [arg, ref<IrNode>, { at: [<.info.nodes, { call: [<.single_below, plain] }] }]
                   - if:
                       condition: { "&&": [{ eq: [{ call: [regex.search, "^StringLiteral$", arg.kind] }, 0] }, { gt: [arg.spelling.len, 0] }] }
                       then:
                         - call: [found.push, arg.spelling]
-            - if: { condition: uses, then: [{ call: [out.extend, found] }] }
+            - if: { condition: { "||": [{ eq: [found.len, 0] }, { eq: [used.len, 0] }] }, then: [{ return: null }] }
+            - decl: [uix, i32, 0]
+            - while:
+                condition: { lt: [uix, used.len] }
+                body:
+                  - decl: [key, string, "${{ at: [used, uix] }}"]
+                  - set: [uix, { "+": [uix, 1] }]
+                  - decl: [have, string, { call: [found_map.get, key, ""] }]
+                  - decl: [fix, i32, 0]
+                  - while:
+                      condition: { lt: [fix, found.len] }
+                      body:
+                        - decl: [lit, string, { at: [found, fix] }]
+                        - set: [fix, { "+": [fix, 1] }]
+                        - decl: [listed, list<string>, { call: [have.split, "\n"] }]
+                        - if:
+                            condition: { eq: [{ call: [listed.contains, lit] }, false] }
+                            then:
+                              - if: { condition: { eq: [have.len, 0] }, then: [{ set: [have, lit] }], else: [{ set: [have, "${have}\n${lit}"] }] }
+                  - call: [found_map.set, key, have]
 
       # Where the nodes of each function lie, once per unit.
       - def:
@@ -156,7 +210,7 @@
             - set: [<.spans_ready, true]
 
       # The nodes of function `fn_uid`, its comparisons and its tree.  A
-      # function of more than 20000 nodes (generated registration code) is
+      # function of more than 200000 nodes (generated registration code) is
       # left without a scope: its parameters get no branch values.
       - def:
           name: collect_scope
@@ -174,7 +228,7 @@
                 then:
                   - set: [idx, { "-": [{ call: [<.span_first.get, "${fn_uid}", 1] }, 1] }]
                   - set: [stop, { call: [<.span_last.get, "${fn_uid}", 0] }]
-                  - if: { condition: { gt: [{ "-": [stop, idx] }, 20000] }, then: [{ set: [stop, idx] }] }
+                  - if: { condition: { gt: [{ "-": [stop, idx] }, 200000] }, then: [{ set: [stop, idx] }] }
             - while:
                 condition: { lt: [idx, stop] }
                 body:
@@ -341,6 +395,28 @@
           args: [[target, i32], [ints, list<i64>], [texts, list<string>]]
           return: void
           body:
+            - if: { condition: { neq: [<.compare_scope, <.scope_of] }, then: [{ call: [<.index_compares] }] }
+            - decl: [joined, string, { call: [<.compare_map.get, "${target}", ""] }]
+            - if: { condition: { eq: [joined.len, 0] }, then: [{ return: null }] }
+            - decl: [entries, list<string>, { call: [joined.split, ","] }]
+            - decl: [eix, i32, 0]
+            - while:
+                condition: { lt: [eix, entries.len] }
+                body:
+                  - decl: [entry, string, { at: [entries, eix] }]
+                  - set: [eix, { "+": [eix, 1] }]
+                  - decl: [digits, string, { call: [entry.substr, 1, { "-": [entry.len, 1] }] }]
+                  - decl: [node, i32, { call: [digits.parse_i32] }]
+                  - if: { condition: { eq: [{ call: [entry.index_of, "c"] }, 0] }, then: [{ call: [<.take_constant, node, ints, texts] }], else: [{ call: [<.push_case, node, ints] }] }
+
+      # One pass over the comparisons of the scope (compared above).
+      - def:
+          name: index_compares
+          args: []
+          return: void
+          body:
+            - set: [<.compare_scope, <.scope_of]
+            - decl: [found_map, map<string:string>]
             - decl: [idx, i32, 0]
             - while:
                 condition: { lt: [idx, <.compares.len] }
@@ -351,19 +427,27 @@
                   - decl: [one, ref<IrNode>, { at: [<.info.nodes, at_idx] }]
                   - decl: [compares, bool, { "&&": [{ eq: [{ call: [regex.search, "^BinaryOperator$", one.kind] }, 0] }, { eq: [{ call: [regex.search, "^(<|<=|>|>=|==|!=)$", one.detail] }, 0] }] }]
                   - if:
-                      condition: compares
+                      condition: { "&&": [compares, { eq: [{ at: [<.compare_kids, cix] }, 2] }] }
                       then:
-                        - if:
-                            condition: { eq: [{ at: [<.compare_kids, cix] }, 2] }
-                            then:
-                              - decl: [left, i32, { at: [<.compare_left, cix] }]
-                              - decl: [right, i32, { at: [<.compare_right, cix] }]
-                              - if: { condition: { eq: [{ call: [<.names_decl, left] }, target] }, then: [{ call: [<.take_constant, right, ints, texts] }] }
-                              - if: { condition: { eq: [{ call: [<.names_decl, right] }, target] }, then: [{ call: [<.take_constant, left, ints, texts] }] }
+                        - decl: [left, i32, { at: [<.compare_left, cix] }]
+                        - decl: [right, i32, { at: [<.compare_right, cix] }]
+                        - call: [<.note_compare, found_map, { call: [<.names_decl, left] }, "c${right}"]
+                        - call: [<.note_compare, found_map, { call: [<.names_decl, right] }, "c${left}"]
                   - if:
                       condition: { eq: [{ call: [regex.search, "^CaseStmt$", one.kind] }, 0] }
                       then:
-                        - if: { condition: { eq: [{ call: [<.switch_subject, one.parent_uid] }, target] }, then: [{ call: [<.push_case, at_idx, ints] }] }
+                        - call: [<.note_compare, found_map, { call: [<.switch_subject, one.parent_uid] }, "s${at_idx}"]
+            - set: [<.compare_map, found_map]
+
+      - def:
+          name: note_compare
+          args: [[found_map, map<string:string>], [target, i32], [entry, string]]
+          return: void
+          body:
+            - if: { condition: { lt: [target, 0] }, then: [{ return: null }] }
+            - decl: [key, string, "${target}"]
+            - decl: [have, string, { call: [found_map.get, key, ""] }]
+            - if: { condition: { eq: [have.len, 0] }, then: [{ call: [found_map.set, key, entry] }], else: [{ call: [found_map.set, key, "${have},${entry}"] }] }
 
       - def:
           name: take_constant
