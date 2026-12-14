@@ -393,6 +393,11 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   callee) is judged by that, and an integer variable assigned from a function that
   always returns one number has that number.  The cross-unit pass carries it with the
   other summaries; the result of a library function is not judged this way.
+- A summary says per parameter whether the first access through it is a read (the
+  exporter marks a dereference that only stores as an `M` line).  The address of a
+  local that has no value yet, given to a function that reads through that argument
+  first (`N` line), is a finding of OC-0060; taking the address alone does not give
+  the variable a value.
 - Every hit carries where the state it reports was set (`hit_since` of the engine,
   `PathInput.hit_from_line`, `hit_from_col`): the assignment of the null or the zero,
   the test that found the pointer null or left the value in, the release, the call

@@ -60,6 +60,9 @@
       - [callee_release, list<i32>, null, { access: public }]
       - [callee_keep, list<i32>, null, { access: public }]
       - [callee_ensure, list<i32>, null, { access: public }]
+      # bit N: the first thing the callee does through argument N is a read
+      - [callee_first, list<i32>, null, { access: public }]
+      - [sum_first, i32, 0, { access: public }]
       # what a callee returns: 1 the number callee_num on every path, 2 zero on
       # some path, 0 nothing known
       - [callee_ret, list<i32>, null, { access: public }]
@@ -162,7 +165,8 @@
 
       # The slot of the marks of variable `var`: 1 dereferenced while nothing was
       # known of it, 2 released, 4 it got a new value (it is no longer the
-      # value the function was called with).
+      # value the function was called with), 8 the first access through it was a
+      # read, 16 it was a store or a call that got the pointer.
       - def:
           name: marks_at
           args: [[var, i32]]
@@ -190,6 +194,7 @@
             - decl: [derefs, i32, 0]
             - decl: [frees, i32, 0]
             - decl: [ensures, i32, 0]
+            - decl: [firsts, i32, 0]
             - decl: [var, i32, 0]
             - while:
                 condition: { lt: [var, <.vars] }
@@ -202,6 +207,7 @@
                         - decl: [bit, i32, { shl: [1, pos] }]
                         - if: { condition: { eq: [{ band: [marks, 1] }, 1] }, then: [{ set: [derefs, { bor: [derefs, bit] }] }] }
                         - if: { condition: { eq: [{ band: [marks, 2] }, 2] }, then: [{ set: [frees, { bor: [frees, bit] }] }] }
+                        - if: { condition: { eq: [{ band: [marks, 8] }, 8] }, then: [{ set: [firsts, { bor: [firsts, bit] }] }] }
                         - if:
                             condition: { "&&": [{ eq: [{ band: [marks, 4] }, 0] }, { eq: [{ at: [<.cur, { "*": [var, 2] }] }, 2] }] }
                             then: [{ set: [ensures, { bor: [ensures, bit] }] }]
@@ -209,6 +215,7 @@
             - set: [<.sum_deref, { band: [<.sum_deref, derefs] }]
             - set: [<.sum_release, { band: [<.sum_release, frees] }]
             - set: [<.sum_ensure, { band: [<.sum_ensure, ensures] }]
+            - set: [<.sum_first, { band: [<.sum_first, firsts] }]
             # the returned value
             - decl: [one, i32, { at: [cfg.ev_one, eix] }]
             - decl: [two, i32, { at: [cfg.ev_two, eix] }]
@@ -656,65 +663,100 @@
             - if:
                 condition: { eq: [kind, 2] }
                 then:
-                  - call: [<.put, var, 0, 0]
+                  # taking the address gives a variable without a value none
+                  - if: { condition: { neq: [{ at: [<.cur, { "*": [var, 2] }] }, 10] }, then: [{ call: [<.put, var, 0, 0] }] }
                   - call: [<.mark, var, 4]
                   - call: [<.let_go, var]
                   - idx: [<.cur, { call: [<.symbol_at, var] }, 0]
                   - call: [<.forget_keys, cfg, var]
-            - if: { condition: { eq: [kind, 3] }, then: [{ call: [<.dereference, var, eix, report] }] }
             - if:
-                condition: { eq: [kind, 4] }
+                condition: { eq: [kind, 3] }
                 then:
-                  - decl: [facts, i32, 0]
-                  - decl: [reads, i32, 0]
-                  - decl: [frees, i32, 0]
+                  # the first access through the pointer: a read (mark 8) or a store (16)
                   - if:
-                      condition: { "&&": [{ gte: [one, 0] }, { lt: [one, <.callee_facts.len] }] }
+                      condition: { eq: [{ band: [{ at: [<.cur, { call: [<.marks_at, var] }] }, 24] }, 0] }
                       then:
-                        - set: [facts, { at: [<.callee_facts, one] }]
-                        - set: [reads, { at: [<.callee_deref, one] }]
-                        - set: [frees, { at: [<.callee_release, one] }]
-                  - decl: [handled, bool, false]
+                        - if: { condition: { eq: [{ at: [cfg.ev_write, eix] }, 1] }, then: [{ call: [<.mark, var, 16] }], else: [{ call: [<.mark, var, 8] }] }
+                  - call: [<.dereference, var, eix, report]
+            # the address of a variable without a value goes to a callee that reads
+            # through that argument first (reason 11)
+            - if:
+                condition: { eq: [kind, 11] }
+                then:
                   - if:
-                      condition: { "&&": [{ gte: [two, 0] }, { lt: [two, 8] }] }
+                      condition: { "&&": [report, { eq: [{ at: [<.cur, { "*": [var, 2] }] }, 10] }, { gte: [one, 0] }, { lt: [one, <.callee_first.len] }, { gte: [two, 0] }, { lt: [two, 8] }] }
                       then:
-                        - if: { condition: { eq: [{ band: [{ shr: [reads, two] }, 1] }, 1] }, then: [{ call: [<.dereference, var, eix, report] }] }
-                        - if: { condition: { neq: [{ band: [{ shr: [frees, two] }, 257] }, 0] }, then: [{ call: [<.not_allocated, var, eix, report] }] }
-                        - if:
-                            condition: { eq: [{ band: [{ shr: [frees, two] }, 1] }, 1] }
-                            then:
-                              - call: [<.release, var, eix, report]
-                              - set: [handled, true]
-                        - if:
-                            condition: { eq: [{ band: [{ shr: [frees, { "+": [two, 8] }] }, 1] }, 1] }
-                            then:
-                              - call: [<.used, var, eix, report]
-                              - if: { condition: { neq: [{ at: [<.cur, { "*": [var, 2] }] }, 8] }, then: [{ call: [<.put, var, 9, -1] }] }
-                              - call: [<.let_go, var]
-                              - set: [handled, true]
-                  - if: { condition: handled, then: [{ return: null }] }
-                  - call: [<.used, var, eix, report]
-                  # the callee keeps the pointer, or may: the variable holds nothing any more
-                  - decl: [kept, bool, { neq: [{ band: [facts, 10] }, 2] }]
-                  - decl: [sure, bool, false]
+                        - if: { condition: { eq: [{ band: [{ shr: [{ at: [<.callee_first, one] }, two] }, 1] }, 1] }, then: [{ call: [<.note_hit, eix, 11, -1, var] }] }
+                  - return: null
+            - if: { condition: { eq: [kind, 4] }, then: [{ call: [<.argument, cfg, eix, report] }] }
+
+      # Event `eix`: the pointer `var` is argument `two` of a call of `one`.
+      - def:
+          name: argument
+          args: [[cfg, ref<FlowCfg>], [eix, i32], [report, bool]]
+          return: void
+          body:
+            - decl: [var, i32, { at: [cfg.ev_var, eix] }]
+            - decl: [one, i32, { at: [cfg.ev_one, eix] }]
+            - decl: [two, i32, { at: [cfg.ev_two, eix] }]
+            - decl: [facts, i32, 0]
+            - decl: [reads, i32, 0]
+            - decl: [frees, i32, 0]
+            - if:
+                condition: { "&&": [{ gte: [one, 0] }, { lt: [one, <.callee_facts.len] }] }
+                then:
+                  - set: [facts, { at: [<.callee_facts, one] }]
+                  - set: [reads, { at: [<.callee_deref, one] }]
+                  - set: [frees, { at: [<.callee_release, one] }]
+            - if:
+                condition: { eq: [{ band: [{ at: [<.cur, { call: [<.marks_at, var] }] }, 24] }, 0] }
+                then:
+                  - decl: [reads_first, bool, false]
                   - if:
-                      condition: { "&&": [{ gte: [one, 0] }, { lt: [one, <.callee_keep.len] }, { gte: [two, 0] }, { lt: [two, 8] }] }
-                      then:
-                        - if: { condition: { eq: [{ band: [{ shr: [{ at: [<.callee_keep, one] }, two] }, 1] }, 1] }, then: [{ set: [kept, true] }] }
-                        - set: [sure, { eq: [{ band: [{ shr: [{ at: [<.callee_ensure, one] }, two] }, 1] }, 1] }]
-                  - if: { condition: kept, then: [{ call: [<.let_go, var] }] }
-                  # the callee only returns when the pointer is not null
+                      condition: { "&&": [{ gte: [one, 0] }, { lt: [one, <.callee_first.len] }, { gte: [two, 0] }, { lt: [two, 8] }] }
+                      then: [{ set: [reads_first, { eq: [{ band: [{ shr: [{ at: [<.callee_first, one] }, two] }, 1] }, 1] }] }]
+                  - if: { condition: reads_first, then: [{ call: [<.mark, var, 8] }], else: [{ call: [<.mark, var, 16] }] }
+            - decl: [handled, bool, false]
+            - if:
+                condition: { "&&": [{ gte: [two, 0] }, { lt: [two, 8] }] }
+                then:
+                  - if: { condition: { eq: [{ band: [{ shr: [reads, two] }, 1] }, 1] }, then: [{ call: [<.dereference, var, eix, report] }] }
+                  - if: { condition: { neq: [{ band: [{ shr: [frees, two] }, 257] }, 0] }, then: [{ call: [<.not_allocated, var, eix, report] }] }
                   - if:
-                      condition: sure
+                      condition: { eq: [{ band: [{ shr: [frees, two] }, 1] }, 1] }
                       then:
-                        - decl: [now, i32, { at: [<.cur, { "*": [var, 2] }] }]
-                        - if:
-                            condition: { eq: [now, 3] }
-                            then: [{ call: [<.put_result, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }, 2, 0] }]
-                            else:
-                              - if: { condition: { "&&": [{ neq: [now, 8] }, { neq: [now, 2] }] }, then: [{ call: [<.put, var, 2, 0] }] }
-                  # a project function may test the pointer and not return
-                  - if: { condition: { eq: [{ band: [facts, 2] }, 0] }, then: [{ call: [<.put, var, 0, 0] }] }
+                        - call: [<.release, var, eix, report]
+                        - set: [handled, true]
+                  - if:
+                      condition: { eq: [{ band: [{ shr: [frees, { "+": [two, 8] }] }, 1] }, 1] }
+                      then:
+                        - call: [<.used, var, eix, report]
+                        - if: { condition: { neq: [{ at: [<.cur, { "*": [var, 2] }] }, 8] }, then: [{ call: [<.put, var, 9, -1] }] }
+                        - call: [<.let_go, var]
+                        - set: [handled, true]
+            - if: { condition: handled, then: [{ return: null }] }
+            - call: [<.used, var, eix, report]
+            # the callee keeps the pointer, or may: the variable holds nothing any more
+            - decl: [kept, bool, { neq: [{ band: [facts, 10] }, 2] }]
+            - decl: [sure, bool, false]
+            - if:
+                condition: { "&&": [{ gte: [one, 0] }, { lt: [one, <.callee_keep.len] }, { gte: [two, 0] }, { lt: [two, 8] }] }
+                then:
+                  - if: { condition: { eq: [{ band: [{ shr: [{ at: [<.callee_keep, one] }, two] }, 1] }, 1] }, then: [{ set: [kept, true] }] }
+                  - set: [sure, { eq: [{ band: [{ shr: [{ at: [<.callee_ensure, one] }, two] }, 1] }, 1] }]
+            - if: { condition: kept, then: [{ call: [<.let_go, var] }] }
+            # the callee only returns when the pointer is not null
+            - if:
+                condition: sure
+                then:
+                  - decl: [now, i32, { at: [<.cur, { "*": [var, 2] }] }]
+                  - if:
+                      condition: { eq: [now, 3] }
+                      then: [{ call: [<.put_result, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }, 2, 0] }]
+                      else:
+                        - if: { condition: { "&&": [{ neq: [now, 8] }, { neq: [now, 2] }] }, then: [{ call: [<.put, var, 2, 0] }] }
+            # a project function may test the pointer and not return
+            - if: { condition: { eq: [{ band: [facts, 2] }, 0] }, then: [{ call: [<.put, var, 0, 0] }] }
 
       # The value of variable `var` in the current state when it is one number;
       # `known` gets one entry then.
@@ -1105,6 +1147,7 @@
             - set: [<.sum_ensure, 255]
             - set: [<.sum_keep, 0]
             - set: [<.null_touch, 255]
+            - set: [<.sum_first, 255]
             - set: [<.sum_ret, 0]
             - set: [<.sum_num, 0]
             - set: [<.ret_seen, 0]
@@ -1269,5 +1312,6 @@
                 condition: { eq: [<.sum_returns, false] }
                 then:
                   - set: [<.sum_deref, 0]
+                  - set: [<.sum_first, 0]
                   - set: [<.sum_release, 0]
                   - set: [<.sum_ensure, 0]

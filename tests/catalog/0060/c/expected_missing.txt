@@ -1,6 +1,4 @@
 bad_call_fptr.c:10:22
-bad_call_helper.c:9:20
 bad_call_wrap.c:11:24
-bad_call_xfile.c:6:28
 bad_data_alias.c:5:12
 bad_data_elem.c:5:22

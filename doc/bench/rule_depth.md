@@ -7,14 +7,14 @@ of one function; T3 data flow along the paths and through calls; T4 across trans
 units.  "not measured": the examples have no variant for the last step, so the depth
 is the one the rule is written for, not one a test shows.
 
-431 rules with examples; 359 reach the depth they need.
+431 rules with examples; 360 reach the depth they need.
 
 | depth | rules that need it | rules that reach it |
 |---|---:|---:|
 | T0 | 161 | 180 |
 | T1 | 125 | 142 |
-| T2 | 7 | 42 |
-| T3 | 93 | 25 |
+| T2 | 7 | 41 |
+| T3 | 93 | 26 |
 | T4 | 45 | 42 |
 
 | rule | needs | reached | | variants not found yet |
@@ -64,7 +64,7 @@ is the one the rule is written for, not one a test shows.
 | OC-0057 | T1 | T1 | measured |  |
 | OC-0058 | T3 | T3 | measured | bad_data_local.c, bad.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0059 | T0 | T0 | measured |  |
-| OC-0060 | T3 | T2 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_data_alias.c, bad_data_elem.c |
+| OC-0060 | T3 | T3 | measured | bad_call_fptr.c, bad_call_wrap.c, bad_data_alias.c, bad_data_elem.c |
 | OC-0061 | T0 | T0 | measured |  |
 | OC-0062 | T1 | T1 | measured |  |
 | OC-0063 | T1 | T1 | measured |  |
