@@ -683,6 +683,8 @@
                         - if: { condition: { eq: [kind, 2] }, then: [{ return: false }] }
                         - if: { condition: { "&&": [{ eq: [kind, 5] }, { lte: [val, 0] }] }, then: [{ return: false }] }
                         - if: { condition: { "&&": [{ eq: [kind, 6] }, { gte: [val, 0] }] }, then: [{ return: false }] }
+                        # a null pointer holds nothing
+                        - call: [<.let_go, ref]
                         - if:
                             condition: { eq: [kind, 3] }
                             then:
