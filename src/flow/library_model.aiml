@@ -5,82 +5,12 @@
 # argument N; `release` bits 0 .. 7 the arguments it releases, bits 8 .. 15 those
 # it releases when its result is not null.
 #
-# The names are a table here until the library model is data
-# (doc/ir.md section 7, catalog/lib).
+# The names and what is known of them are data: the library model of the
+# catalogue (catalog/lib of Pymann/coding-rules), built in as
+# src/flow/library_data.aiml by tools/gen_library_model.aiml.
 
 - import: "src/ir/ir.aiml"
-
-# name -> bit 30 when the result is null on failure, bits 0 .. 7 the arguments
-# the function dereferences, bits 8 .. 15 those it releases, bits 16 .. 23 those
-# it releases when its result is not null, bit 24 the result is to be released
-# by the caller, bit 25 the function keeps the pointers it is given
-- def:
-    name: library_table
-    args: []
-    return: map<string:i32>
-    body:
-      - decl: [table, map<string:i32>]
-      - decl: [may_null, i32, 1073741824]
-      - decl: [nulls, list<string>, ["malloc", "calloc", "realloc", "aligned_alloc", "fopen", "freopen", "tmpfile", "getenv", "strchr", "strrchr", "strstr", "strpbrk", "memchr", "strdup", "localtime", "gmtime", "bsearch"]]
-      - decl: [idx, i32, 0]
-      - while:
-          condition: { lt: [idx, nulls.len] }
-          body:
-            - call: [table.set, { at: [nulls, idx] }, may_null]
-            - set: [idx, { "+": [idx, 1] }]
-      - decl: [both, list<string>, ["memcpy", "memmove", "memcmp", "strcpy", "strcat", "strcmp", "strncpy", "strncat", "strncmp"]]
-      - set: [idx, 0]
-      - while:
-          condition: { lt: [idx, both.len] }
-          body:
-            - call: [table.set, { at: [both, idx] }, 3]
-            - set: [idx, { "+": [idx, 1] }]
-      - decl: [first, list<string>, ["memset", "strlen", "fclose", "fflush", "fgetc", "getc", "rewind", "ftell", "feof", "ferror", "fprintf", "fscanf"]]
-      - set: [idx, 0]
-      - while:
-          condition: { lt: [idx, first.len] }
-          body:
-            - call: [table.set, { at: [first, idx] }, 1]
-            - set: [idx, { "+": [idx, 1] }]
-      - decl: [second, list<string>, ["fputs", "fputc", "putc"]]
-      - set: [idx, 0]
-      - while:
-          condition: { lt: [idx, second.len] }
-          body:
-            - call: [table.set, { at: [second, idx] }, 2]
-            - set: [idx, { "+": [idx, 1] }]
-      - call: [table.set, "fgets", 5]
-      - call: [table.set, "fread", 9]
-      - call: [table.set, "fwrite", 9]
-      # these dereference their arguments and may return null
-      - call: [table.set, "strchr", { "+": [may_null, 1] }]
-      - call: [table.set, "strrchr", { "+": [may_null, 1] }]
-      - call: [table.set, "strstr", { "+": [may_null, 3] }]
-      - call: [table.set, "strpbrk", { "+": [may_null, 3] }]
-      - call: [table.set, "memchr", { "+": [may_null, 1] }]
-      - call: [table.set, "strdup", { "+": [may_null, 1] }]
-      - call: [table.set, "free", 256]
-      - call: [table.set, "fclose", 257]
-      - call: [table.set, "closedir", 256]
-      - call: [table.set, "pclose", 256]
-      - decl: [obtains, list<string>, ["malloc", "calloc", "aligned_alloc", "strdup", "strndup", "fopen", "fopen64", "tmpfile", "fdopen", "opendir", "fdopendir", "popen"]]
-      - set: [idx, 0]
-      - while:
-          condition: { lt: [idx, obtains.len] }
-          body:
-            - decl: [name, string, { at: [obtains, idx] }]
-            - call: [table.set, name, { bor: [{ call: [table.get, name, 0] }, { "+": [may_null, 16777216] }] }]
-            - set: [idx, { "+": [idx, 1] }]
-      - decl: [keeps, list<string>, ["reallocarray", "setvbuf", "setbuf", "putenv", "tss_set", "pthread_setspecific", "thrd_create", "pthread_create", "freopen", "atexit"]]
-      - set: [idx, 0]
-      - while:
-          condition: { lt: [idx, keeps.len] }
-          body:
-            - decl: [kept, string, { at: [keeps, idx] }]
-            - call: [table.set, kept, { bor: [{ call: [table.get, kept, 0] }, 33554432] }]
-            - set: [idx, { "+": [idx, 1] }]
-      - call: [table.set, "realloc", { "+": [may_null, 65536] }]
-      - return: table
+- import: "src/flow/library_data.aiml"
 
 # Fills `facts` and `deref`, one entry per declaration of the unit.
 - def:

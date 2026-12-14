@@ -1,0 +1,8 @@
+{
+  "functions": [
+    { "name": "take", "headers": ["own.h"], "null_on_failure": true, "returns_resource": "memory" },
+    { "name": "drop", "headers": ["own.h"], "accesses": [0], "releases": [0] },
+    { "name": "grow", "headers": ["own.h"], "null_on_failure": true, "releases_on_success": [1] },
+    { "name": "store", "headers": ["own.h"], "keeps": true }
+  ]
+}
