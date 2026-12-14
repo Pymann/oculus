@@ -346,6 +346,11 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   it for OC-0091 when it is a number outside 0 .. width - 1 on the path, and when a
   test before it left an upper bound past the width (`position > 40U` failed, a loop
   `index <= 32U`).  These findings add to the mark `shift_out_of_range`.
+- State (2026-12-14, unset reads): a declaration without an initialiser is a
+  definition of class 6 (no value).  The engine reports a read for OC-0060 when a path
+  reaches it on which the variable still has no value (a loop that may not run, a flag
+  that does not cover the case) and the variable's address is taken nowhere in the
+  function.  These findings add to the mark `read_before_write` of Clang's analysis.
 - State (2026-12-14, summaries inside a unit): a run of the engine also gives the
   summary of the function: the result may be null, the result is memory or a stream
   the caller releases, the function does not return, and per parameter what holds on

@@ -1,11 +1,13 @@
 # OC-0013 no_unused_tag and OC-0060 no_read_before_write (catalogue in Pymann/coding-rules).
-# They read marks that the frontend sets (doc/ir.md): unused_tag, read_before_write.
+# They read marks that the frontend sets (doc/ir.md): unused_tag, read_before_write;
+# for OC-0060 the path engine (src/rules/path_rules.aiml) adds the reads only a path shows.
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
 - import: "src/rules/rule.aiml"
 - import: "src/rules/rule_kit.aiml"
 - import: "src/rules/lexical_comments.aiml"
+- import: "src/rules/path_rules.aiml"
 
 - class:
     name: UnusedTagRule
@@ -43,3 +45,4 @@
           return: void
           body:
             - call: [mark_findings, unit, "read_before_write", 60, "this local variable is read before it is set on every path", out]
+            - call: [path_findings_new, unit, 60, 11, 11, out]

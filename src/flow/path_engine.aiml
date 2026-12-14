@@ -11,6 +11,7 @@
 #   8 released (P: the event that released it)
 #   9 released if the call it was passed to succeeded (realloc; P: the event
 #     that assigned the result of that call, -1 before)
+#   10 no value yet (declared without an initialiser)
 # and a symbol: variables with the same symbol (not 0) hold the same pointer,
 # because one was copied from the other.  And what it holds: the event (plus 1)
 # of the call that obtained memory or a stream which is not released yet, 0 for
@@ -394,6 +395,16 @@
                   - if: { condition: { gt: [why, 0] }, then: [{ call: [<.put, var, 2, 0] }] }
                   - return: null
             - if:
+                condition: { eq: [kind, 1] }
+                then:
+                  # a read while the variable has no value on this path (reason 11)
+                  - if:
+                      condition: { eq: [{ at: [<.cur, { "*": [var, 2] }] }, 10] }
+                      then:
+                        - if: { condition: { "&&": [report, { eq: [{ at: [<.escaped, var] }, 0] }] }, then: [{ call: [<.note_hit, eix, 11, -1] }] }
+                        - call: [<.put, var, 0, 0]
+                  - return: null
+            - if:
                 condition: { eq: [kind, 10] }
                 then:
                   # a shift amount: a number outside 0 .. width - 1 on this path
@@ -443,6 +454,7 @@
                         - set: [value, { at: [<.cur, { "*": [two, 2] }] }]
                         - set: [payload, { at: [<.cur, { "+": [{ "*": [two, 2] }, 1] }] }]
                   - if: { condition: { eq: [one, 4] }, then: [{ set: [value, 2] }] }
+                  - if: { condition: { eq: [one, 6] }, then: [{ set: [value, 10] }] }
                   - if:
                       condition: { "&&": [{ eq: [one, 5] }, { eq: [{ at: [cfg.var_type, var] }, 1] }] }
                       then:

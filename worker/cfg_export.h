@@ -29,7 +29,8 @@
 //                                `arg` (-1 unknown), 3: the value of variable
 //                                `arg`, 4: an address, never null, 5: a pointer
 //                                that is null in some cases (a dynamic_cast, a
-//                                conditional with a null arm)
+//                                conditional with a null arm), 6: none (a
+//                                declaration without an initialiser)
 //   U;var;line;col               its value is read
 //   A;var;line;col               it escapes: its address is taken, it is bound
 //                                to a reference or captured by reference
@@ -360,6 +361,7 @@ private:
             for (const Decl *one : decls->decls()) {
                 const VarDecl *var = tracked_var(dyn_cast<VarDecl>(one));
                 if (var != nullptr && var->hasInit() && split_.count(stmt) == 0) define(text, var, var->getLocation(), var->getInit());
+                if (var != nullptr && !var->hasInit() && !isa<ParmVarDecl>(var)) event(text, 'D', var, var->getLocation(), ";6;0");
             }
             return;
         }
