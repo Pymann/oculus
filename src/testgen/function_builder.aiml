@@ -301,6 +301,9 @@
                       - decl: [paths, list<string>]
                       - decl: [fine, bool, { call: [<.record_leaves, canon_uid, par.name, func.name, func.params, paths] }]
                       - if: { condition: { eq: [fine, false] }, then: [{ return: "type ${written.name} is not supported yet (a union, or no definition)" }] }
+                      # no fields (a handle such as YAML::Node): made from a text
+                      - decl: [made, bool, false]
+                      - if: { condition: { eq: [paths.len, 0] }, then: [{ set: [made, { call: [<.add_text_made, func, par, group, canon_uid] }] }] }
                       - set: [group.fields, paths]
                       - set: [group.count, { "-": [func.params.len, group.first] }]
                       - call: [func.groups.push, group]

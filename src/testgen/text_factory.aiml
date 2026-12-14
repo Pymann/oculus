@@ -1,0 +1,91 @@
+# Objects made from a text in the test model builder (doc/testgen.md section
+# 4.3): a class passed by value or by const reference that has no field leaves
+# of its own (a handle such as YAML::Node) but a free function or static method
+# that returns it by value from one text (`YAML::Load(const std::string &)`,
+# `Config::parse(const char *)`) gets a text leaf; the harness makes the object
+# from that text (the value-initialised object for null, or when the function
+# throws).
+# Methods of the builder instance of TestgenBuild (src/testgen/build_group.aiml).
+
+- import: "src/ir/ir.aiml"
+- import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/type_shapes.aiml"
+- import: "src/testgen/cxx_names.aiml"
+
+- groupmethods:
+    group: TestgenBuild
+    instances:
+      - instance: builder
+        methods:
+          # The qualified name of the function that makes the class with
+          # canonical type `canon_uid` from one text, "" when there is none.
+          # Names with load, parse, from or read are preferred.
+          - def:
+              name: text_factory
+              args: [[canon_uid, i32]]
+              return: string
+              body:
+                - decl: [memo_key, string, "text:${canon_uid}"]
+                - decl: [known, string, { call: [<.subclass_memo.get, memo_key, ""] }]
+                - if: { condition: { gt: [known.len, 0] }, then: [{ return: { call: [regex.replace, "^-$", known, ""] } }] }
+                - decl: [found, string, ""]
+                - decl: [found_named, bool, false]
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { "&&": [{ lt: [idx, <.info.decls.len] }, { eq: [found_named, false] }] }
+                    body:
+                      - decl: [rec, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - decl: [free_fn, bool, { eq: [{ call: [regex.search, "^Function$", rec.kind] }, 0] }]
+                      - decl: [static_fn, bool, { "&&": [{ eq: [{ call: [regex.search, "^CXXMethod$", rec.kind] }, 0] }, { eq: [{ call: [regex.search, "^static$", rec.storage] }, 0] }] }]
+                      - if:
+                          condition: { "&&": [{ "||": [free_fn, static_fn] }, { eq: [rec.param_count, 1] }, { eq: [rec.returns_void, false] }, { call: [info_has_type, <.info, rec.type_uid] }] }
+                          then:
+                            - decl: [made, string, { call: [<.text_maker, rec, canon_uid] }]
+                            - if:
+                                condition: { gt: [made.len, 0] }
+                                then:
+                                  - decl: [named, bool, { gte: [{ call: [regex.search, "([Ll]oad|[Pp]arse|[Ff]rom|[Rr]ead)", rec.name] }, 0] }]
+                                  - if: { condition: { "||": [{ eq: [found.len, 0] }, named] }, then: [{ set: [found, made] }] }
+                                  - set: [found_named, named]
+                - decl: [stored, string, found]
+                - if: { condition: { eq: [found.len, 0] }, then: [{ set: [stored, "-"] }] }
+                - call: [<.subclass_memo.set, memo_key, stored]
+                - return: found
+
+          # The qualified name of function `rec` when it returns the class with
+          # canonical type `canon_uid` from its one text parameter; "".
+          - def:
+              name: text_maker
+              args: [[rec, IrDecl], [canon_uid, i32]]
+              return: string
+              body:
+                - decl: [fn_type, IrType, { at: [<.info.types, rec.type_uid] }]
+                - decl: [params, list<string>, { call: [shape_function_params, fn_type.name] }]
+                - if: { condition: { neq: [params.len, 1] }, then: [{ return: "" }] }
+                - decl: [only, string, { at: [params, 0] }]
+                - decl: [texty, bool, { "||": [{ eq: [{ call: [regex.search, "^const char \\*$", only] }, 0] }, { eq: [{ call: [regex.search, "^const std::(__cxx11::|__1::)?(basic_string<char>|string) &$", only] }, 0] }] }]
+                - if: { condition: { eq: [texty, false] }, then: [{ return: "" }] }
+                - decl: [returned, string, { call: [shape_function_return, fn_type.name] }]
+                - decl: [returned_uid, i32, { call: [<.type_named, returned] }]
+                - if: { condition: { lt: [returned_uid, 0] }, then: [{ return: "" }] }
+                - if: { condition: { neq: [{ call: [shape_canonical, <.info, returned_uid] }, canon_uid] }, then: [{ return: "" }] }
+                - decl: [qualified, string, { call: [cxx_qualified, <.info, rec.uid] }]
+                - if: { condition: { gte: [{ call: [regex.search, "\\(anonymous|\\(unnamed|<", qualified] }, 0] }, then: [{ return: "" }] }
+                - return: qualified
+
+          # A record parameter without field leaves whose class has a text
+          # factory: its text leaf, `group.inner` the factory.  False when
+          # there is none.
+          - def:
+              name: add_text_made
+              args: [[func, ref<TestFunction>], [par, IrDecl], [group, ref<TestParam>], [canon_uid, i32]]
+              return: bool
+              body:
+                - if: { condition: { eq: [<.model.cplusplus, false] }, then: [{ return: false }] }
+                - decl: [maker, string, { call: [<.text_factory, canon_uid] }]
+                - if: { condition: { eq: [maker.len, 0] }, then: [{ return: false }] }
+                - decl: [words, TestAxis, { call: [<.text_axis, par] }]
+                - call: [func.params.push, words]
+                - set: [group.inner, maker]
+                - return: true

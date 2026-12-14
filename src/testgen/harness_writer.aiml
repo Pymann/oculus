@@ -633,7 +633,13 @@
             - if: { condition: { gt: [group.inner.len, 0] }, then: [{ set: [stub_name, group.inner] }] }
             - return: "arg[${first}].value ? 0 : ${stub_name}"
       # a struct, or a pointer to a struct or a scalar: a zeroed local (C++: a
-      # value-initialised one)
+      # value-initialised one, or one made from the text leaf by its text
+      # factory, src/testgen/text_factory.aiml)
+      - if:
+          condition: { "&&": [cplusplus, { eq: [group.shape, ParamShape.record] }, { gt: [group.inner.len, 0] }] }
+          then:
+            - call: [decls.push, "    ${group.ctype} ${local} = oc_from_text<${group.ctype}>(arg[${first}].text, [](const std::string &oc_t) { return ${group.inner}(oc_t); });"]
+            - return: local
       - if:
           condition: cplusplus
           then:

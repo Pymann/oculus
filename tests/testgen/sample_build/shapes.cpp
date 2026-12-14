@@ -228,6 +228,29 @@ int run_command(const Command *cmd) {
     return cmd->code > 10 ? 2 : 0;
 }
 
+// a class without public fields that a static method makes from a text: the
+// parameter is a text leaf, the object made from it
+#include <stdexcept>
+class Document {
+public:
+    static Document parse(const std::string &text) {
+        if (text == "bad") {
+            throw std::runtime_error("bad document");
+        }
+        Document doc;
+        doc.length = text.size();
+        return doc;
+    }
+    std::size_t size() const { return length; }
+
+private:
+    std::size_t length = 0;
+};
+
+int document_size(const Document &doc) {
+    return static_cast<int>(doc.size());
+}
+
 // a switch on a static_cast of a field: its case values are the field leaf's
 // branches
 enum NodeKind { NODE_INT = 3, NODE_TEXT = 9, NODE_LIST = 17 };

@@ -394,6 +394,9 @@ sed -n '/^  classify:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'val
 sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'cmd.verb: { strings: \[.*"stop"\] }' || fail "shapes: no field leaves on the fixture of Command"
 sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 1 }' || fail "shapes: run_command never sees the verb stop"
 sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 2 }' || fail "shapes: run_command never sees a code above 10"
+# a class made from a text by its static parse: a text leaf
+sed -n '/^  document_size:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'doc: { strings: \[' || fail "shapes: document_size has no text leaf"
+sed -n '/^  document_size:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[0, 1, 5, ' || fail "shapes: Document::parse does not make the object"
 # the cases of a switch on static_cast<NodeKind>(node.kind) are branches of nodes.kind
 sed -n '/^  node_width:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'nodes.kind: { .*branches: \[2, 3, 4, 8, 9, 10, 16, 17, 18\]' || fail "shapes: no case values for nodes.kind"
 # a member the function casts: a kind leaf with the subclasses it casts to

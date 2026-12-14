@@ -387,6 +387,14 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   gets one element the same way (`CallExpr::args` holds one expression, so a
   builtin that wants one argument gets past its check); here a related class
   is allowed (the children of a tree node), only never the object itself.
+- **Objects made from a text** (`src/testgen/text_factory.aiml`): a class
+  passed by value or by const reference that gives no field leaves (a handle
+  such as `YAML::Node`, or only private fields) but has a free function or
+  static method returning it by value from one text (`const std::string &` or
+  `const char *`; names with load, parse, from or read first, such as
+  `YAML::Load` or `Document::parse`) gets a text leaf; the harness makes the
+  object from that text (`oc_from_text`), the value-initialised object for
+  null or when the function throws.
 - **Cast members** (`src/testgen/cast_members.aiml`): when a fixture's object
   passed through a pointer has a public `std::unique_ptr` or pointer member to
   a class of the project, and the function `dynamic_cast`s to subclasses of

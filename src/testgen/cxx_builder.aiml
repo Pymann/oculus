@@ -135,6 +135,9 @@
                       - decl: [paths, list<string>]
                       - decl: [fine, bool, { call: [<.record_leaves, target.uid, par.name, func.name, func.params, paths] }]
                       - if: { condition: { eq: [fine, false] }, then: [{ return: "type ${canon.name} is not supported yet (a union, or no definition)" }] }
+                      # no fields (a handle such as YAML::Node): made from a text
+                      - decl: [made, bool, false]
+                      - if: { condition: { "&&": [{ eq: [paths.len, 0] }, { eq: [writable, false] }] }, then: [{ set: [made, { call: [<.add_text_made, func, par, group, target.uid] }] }] }
                       - set: [group.fields, paths]
                       - set: [group.count, { "-": [func.params.len, group.first] }]
                       - if: { condition: writable, then: [{ call: [<.field_outputs, func, group, -1] }] }

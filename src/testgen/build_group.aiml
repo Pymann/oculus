@@ -9,7 +9,8 @@
 # their enclosing function) and src/testgen/subclass_builder.aiml (objects of
 # the subclasses of a class that cannot be built), src/testgen/member_fill.aiml
 # (the members of fixtures), src/testgen/main_builder.aiml (main's
-# command line) and src/testgen/cast_members.aiml (members the function casts).
+# command line), src/testgen/cast_members.aiml (members the function casts)
+# and src/testgen/text_factory.aiml (objects made from a text).
 
 - import: "src/testgen/model_builder.aiml"
 - import: "src/testgen/function_builder.aiml"
@@ -23,6 +24,7 @@
 - import: "src/testgen/member_fill.aiml"
 - import: "src/testgen/main_builder.aiml"
 - import: "src/testgen/cast_members.aiml"
+- import: "src/testgen/text_factory.aiml"
 
 - classgroup:
     name: TestgenBuild

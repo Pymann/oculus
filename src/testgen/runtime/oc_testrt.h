@@ -167,6 +167,7 @@ double oc_real(long long bits);
  * pointer to the kept closure, 0 before one was made; OC_LAMBDA_TYPE(N) its
  * type. */
 #include <stdlib.h>
+#include <string>
 #include <type_traits>
 #include <utility>
 
@@ -177,6 +178,21 @@ template <class B, class D> B *oc_upcast_to(D *, std::false_type) { return 0; }
 template <class B, class D> B *oc_upcast(D *object)
 {
     return oc_upcast_to<B>(object, typename std::is_convertible<D *, B *>::type());
+}
+
+/* An object made from a text by the class's text factory `make`
+ * (src/testgen/text_factory.aiml): value-initialised for a null text, or when
+ * the factory throws. */
+template <class T, class F> T oc_from_text(const char *text, F make)
+{
+    if (text == 0) {
+        return T();
+    }
+    try {
+        return make(std::string(text));
+    } catch (...) {
+        return T();
+    }
 }
 
 /* A private or protected method: the harness declares a tag struct with the
