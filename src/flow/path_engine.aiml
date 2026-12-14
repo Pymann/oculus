@@ -755,6 +755,7 @@
                       condition: holds
                       then:
                         - if: { condition: { "&&": [{ eq: [kind, 1] }, { neq: [val, bound] }] }, then: [{ return: false }] }
+                        - if: { condition: { "&&": [{ eq: [kind, 2] }, { eq: [bound, 0] }] }, then: [{ return: false }] }
                         - if: { condition: { "&&": [{ eq: [kind, 5] }, { gte: [bound, val] }] }, then: [{ return: false }] }
                         - if: { condition: { "&&": [{ eq: [kind, 6] }, { lte: [bound, val] }] }, then: [{ return: false }] }
                         - if: { condition: { neq: [kind, 3] }, then: [{ call: [<.put, ref, 1, bound] }] }
