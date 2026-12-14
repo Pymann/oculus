@@ -45,6 +45,8 @@
 //                                end); `var` is the variable it returns, -1 for
 //                                anything else; then class and arg of the
 //                                returned value as in a D line
+//   Z;var;line;col               the variable is the right operand of an integer
+//                                `/`, `%`, `/=` or `%=`
 // A callee is named by its definition when the unit has one.
 //   P;var;line;col;callee;arg    the variable is argument `arg` (0, 1, ...) of a
 //                                call to declaration `callee` (-1 unknown)
@@ -360,6 +362,11 @@ private:
             return;
         }
         if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
+            BinaryOperatorKind opcode = binary->getOpcode();
+            if ((opcode == BO_Div || opcode == BO_Rem || opcode == BO_DivAssign || opcode == BO_RemAssign) && binary->getRHS()->getType()->isIntegerType()) {
+                const Expr *divisor = binary->getRHS()->IgnoreParenImpCasts();
+                if (const VarDecl *var = tracked(divisor)) event(text, 'Z', var, divisor->getBeginLoc());
+            }
             if (!binary->isAssignmentOp()) return;
             const VarDecl *var = tracked(binary->getLHS());
             if (var == nullptr) {

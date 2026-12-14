@@ -334,6 +334,13 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   the worker and their marks (`null_dereference`, `use_after_free`, `double_free`,
   `unreleased_resource`; batches 88, 104 and 108 below) are gone: OC-0422, OC-0447 and
   OC-0172 are computed by the engine.
+- State (2026-12-14, divisors): a variable that is the right operand of an integer
+  `/` or `%` is an event of its own (`Z`).  The engine reports it for OC-0445 when the
+  variable is zero on the path (a constant, or a test that found it zero), and when a
+  test left it a range that ends at zero and includes it (`count < 0` failed, a loop
+  `index < count` that never ran from zero).  A comparison of two variables of which
+  one is a number in the state bounds the other.  These findings add to the marks
+  `zero_divisor` and `unchecked_divisor` of the worker (`src/rules/arithmetic_ranges.aiml`).
 - State (2026-12-14, summaries inside a unit): a run of the engine also gives the
   summary of the function: the result may be null, the result is memory or a stream
   the caller releases, the function does not return, and per parameter what holds on

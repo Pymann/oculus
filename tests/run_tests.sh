@@ -359,6 +359,8 @@ for fe in inproc json; do
     # function summaries: helpers that return null, read through or release their argument or hand out memory;
     # and helpers that do not return, only return for a non-null argument, or keep the pointer
     expect "paths-calls/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_calls.c 2>/dev/null | grep -E 'OC-(0447|0172|0422)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '19:5:OC-0422 31:22:OC-0422 43:12:OC-0447 60:12:OC-0172 '"
+    # divisors: zero on a path, behind a test that leaves zero in, after a loop that never ran, after a test that found zero
+    expect "paths-divide/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_divide.c 2>/dev/null | grep -E 'OC-0445' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '10:20:OC-0445 18:20:OC-0445 28:18:OC-0445 37:20:OC-0445 '"
 done
 
 # Without its JSON worker oculus must fail the unit, not report it clean.

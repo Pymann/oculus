@@ -379,6 +379,21 @@
             - if: { condition: { "||": [{ lt: [var, 0] }, { gte: [var, <.vars] }] }, then: [{ return: null }] }
             - if: { condition: { eq: [kind, 7] }, then: [{ call: [<.let_go, var] }] }
             - if:
+                condition: { eq: [kind, 9] }
+                then:
+                  # a divisor: zero on this path (reason 7), or behind a test whose
+                  # range ends at zero and includes it (reason 8)
+                  - decl: [state, i32, { at: [<.cur, { "*": [var, 2] }] }]
+                  - decl: [number, i32, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }]
+                  - decl: [why, i32, 0]
+                  - if: { condition: { "&&": [{ eq: [state, 1] }, { eq: [number, 0] }] }, then: [{ set: [why, 7] }] }
+                  - if: { condition: { "&&": [{ eq: [state, 5] }, { eq: [number, 1] }] }, then: [{ set: [why, 8] }] }
+                  - if: { condition: { "&&": [{ eq: [state, 6] }, { eq: [number, -1] }] }, then: [{ set: [why, 8] }] }
+                  - if: { condition: { "&&": [report, { gt: [why, 0] }] }, then: [{ call: [<.note_hit, eix, why, -1] }] }
+                  # past the division the divisor is not zero on this path
+                  - if: { condition: { gt: [why, 0] }, then: [{ call: [<.put, var, 2, 0] }] }
+                  - return: null
+            - if:
                 condition: { eq: [kind, 0] }
                 then:
                   - decl: [value, i32, 0]
@@ -561,6 +576,42 @@
             - if: { condition: truth, then: [{ return: 1 }] }
             - return: 2
 
+      # The comparison of two variables behind key `key` holds or not, and one
+      # side is a number in the current state: the other side gets the bound.
+      # False when the other side has no such value.
+      - def:
+          name: bound_other
+          args: [[cfg, ref<FlowCfg>], [key, i32], [holds, bool]]
+          return: bool
+          body:
+            - decl: [opr, i32, { at: [cfg.key_op, key] }]
+            - decl: [left, i32, { at: [cfg.key_left, key] }]
+            - decl: [right, i32, { at: [cfg.key_right, key] }]
+            - decl: [lefts, list<i32>]
+            - decl: [rights, list<i32>]
+            - call: [<.number_of, left, lefts]
+            - call: [<.number_of, right, rights]
+            - decl: [fails, bool, { eq: [holds, false] }]
+            # form and sense by operator (index opr - 1): the right side is the
+            # number, then the left side is
+            - decl: [forms_right, list<i32>, [3, 4, 4, 3, 2, 2]]
+            - decl: [flips_right, list<i32>, [0, 1, 0, 1, 0, 1]]
+            - decl: [forms_left, list<i32>, [4, 3, 3, 4, 2, 2]]
+            - decl: [flips_left, list<i32>, [0, 1, 0, 1, 0, 1]]
+            - if:
+                condition: { "&&": [{ eq: [lefts.len, 0] }, { gt: [rights.len, 0] }] }
+                then:
+                  - decl: [sense, bool, holds]
+                  - if: { condition: { eq: [{ at: [flips_right, { "-": [opr, 1] }] }, 1] }, then: [{ set: [sense, fails] }] }
+                  - return: { call: [<.refine_one, cfg, { at: [forms_right, { "-": [opr, 1] }] }, left, { at: [rights, 0] }, sense] }
+            - if:
+                condition: { "&&": [{ gt: [lefts.len, 0] }, { eq: [rights.len, 0] }] }
+                then:
+                  - decl: [sense, bool, holds]
+                  - if: { condition: { eq: [{ at: [flips_left, { "-": [opr, 1] }] }, 1] }, then: [{ set: [sense, fails] }] }
+                  - return: { call: [<.refine_one, cfg, { at: [forms_left, { "-": [opr, 1] }] }, right, { at: [lefts, 0] }, sense] }
+            - return: true
+
       # The current state on the edge of the switch of block `bid` to `target`;
       # false when the variable has another value.
       - def:
@@ -648,9 +699,10 @@
                   - decl: [known, i32, { at: [<.cur, slot] }]
                   - if: { condition: { "&&": [{ neq: [known, 0] }, { neq: [known, want] }] }, then: [{ return: false }] }
                   - idx: [<.cur, slot, want]
-                  # a pointer equal to one kept elsewhere is not only this function's to release
                   - decl: [opr, i32, { at: [cfg.key_op, ref] }]
                   - decl: [named, i32, { at: [cfg.key_left, ref] }]
+                  - if: { condition: { "&&": [{ gte: [opr, 1] }, { lte: [opr, 6] }] }, then: [{ return: { call: [<.bound_other, cfg, ref, holds] } }] }
+                  # a pointer equal to one kept elsewhere is not only this function's to release
                   - if:
                       condition: { "&&": [{ gte: [named, 0] }, { lt: [named, <.vars] }, { "||": [{ "&&": [{ eq: [opr, 7] }, holds] }, { "&&": [{ eq: [opr, 8] }, { eq: [holds, false] }] }] }] }
                       then: [{ call: [<.let_go, named] }]

@@ -6,6 +6,7 @@
 - import: "src/rules/rule.aiml"
 - import: "src/rules/rule_kit.aiml"
 - import: "src/rules/lexical_comments.aiml"
+- import: "src/rules/path_rules.aiml"
 
 - class:
     name: ShiftRangeRule
@@ -41,3 +42,21 @@
           body:
             - call: [mark_findings, unit, "zero_divisor", 445, "this divisor is zero", out]
             - call: [mark_findings, unit, "unchecked_divisor", 445, "this divisor is a parameter that is never checked for zero", out]
+            # what the path engine finds, where the marks have nothing
+            - decl: [paths, list<Finding>]
+            - call: [path_findings, unit, 445, 7, 8, paths]
+            - decl: [pid, i32, 0]
+            - while:
+                condition: { lt: [pid, paths.len] }
+                body:
+                  - decl: [found, ref<Finding>, { at: [paths, pid] }]
+                  - set: [pid, { "+": [pid, 1] }]
+                  - decl: [known, bool, false]
+                  - decl: [oid, i32, 0]
+                  - while:
+                      condition: { lt: [oid, out.len] }
+                      body:
+                        - decl: [other, ref<Finding>, { at: [out, oid] }]
+                        - set: [oid, { "+": [oid, 1] }]
+                        - if: { condition: { "&&": [{ eq: [other.rule_id, 445] }, { eq: [other.line, found.line] }, { eq: [other.column, found.column] }, { eq: [other.file_name, found.file_name] }] }, then: [{ set: [known, true] }] }
+                  - if: { condition: { eq: [known, false] }, then: [{ call: [out.push, found] }] }
