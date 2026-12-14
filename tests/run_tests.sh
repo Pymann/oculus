@@ -377,6 +377,8 @@ for fe in inproc json; do
     expect "paths-free/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_free.c 2>/dev/null | grep -E 'OC-0173' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '18:10:OC-0173 31:10:OC-0173 43:10:OC-0173 '"
     # fields of a local record: null in some cases, zero from the brace list, never set
     expect "paths-fields/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_fields.c 2>/dev/null | grep -E 'OC-(0422|0445|0060)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '17:19:OC-0422 29:20:OC-0445 36:12:OC-0060 '"
+    # fields behind a pointer: used after free, null by a test; not after a call, a store or a new pointer
+    expect "paths-arrow/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_arrow.c 2>/dev/null | grep -E 'OC-(0422|0447|0172|0173)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '15:5:OC-0447 24:27:OC-0422 '"
     # across units: a null result and a release of a function another unit defines; one unit alone reports neither
     xunit="$(mktemp -d)"
     printf '[\n{"directory":"%s","file":"use.c","arguments":["clang","-std=c11","-c","use.c"]},\n{"directory":"%s","file":"store.c","arguments":["clang","-std=c11","-c","store.c"]}\n]\n' "$PWD/tests/e2e/xunit" "$PWD/tests/e2e/xunit" > "$xunit/compile_commands.json"

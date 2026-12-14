@@ -7,7 +7,8 @@
 //   V;index;decl;kind;type;pos   a local variable or parameter the events name:
 //                                its index in this function (0, 1, ...), its
 //                                declaration (uid in the unit's table), p
-//                                (parameter) or l (local), and its type: p a
+//                                (parameter), l (local) or a (a field behind
+//                                that pointer variable), and its type: p a
 //                                pointer, i an integer, f another scalar; pos
 //                                the position of a parameter of this function
 //                                (0, 1, ...), else -1
@@ -80,12 +81,19 @@
 // storage are named; a compound assignment and ++ or -- are a U followed by a D.
 // A scalar field `var.field` of an automatic struct or class variable is named
 // like a variable of its own (a V line with the declaration of `var`) when the
-// function uses the record only field by field: a record that is named as a
+// function uses the record only field by field (see below for `var->field`): a record that is named as a
 // whole anywhere (copied, assigned, passed, its address taken, a member
 // function called) has no fields here.  Its declaration gives every field it
 // uses a D: class 6 without an initialiser, the values of a brace list, class
 // 0 after any other initialiser.
-// Edges that Clang proves dead (`if (0)`) are left out.  Code of an unevaluated
+// A scalar field `var->field` behind a pointer variable is named too (V kind a)
+// in a function that names at most 16 such fields.  What is known of it ends
+// with a D of class 0: for every such field at a store through memory and at a
+// call into the project or to an unknown function, for the fields behind a
+// pointer when the pointer gets a value or is given to a library function, and
+// for the same field behind other pointers when one of them is stored to.
+// Edges that Clang proves dead (`if (0)`) are left out.
+// Code of an unevaluated
 // operand (sizeof) and the body of a lambda are not part of the graph; the lambda's
 // call operator has a graph of its own.  A negated condition (`!p`, `p == NULL`)
 // is written as the plain one with the two successors swapped.
@@ -98,6 +106,8 @@ class CfgExport {
     struct Slot {
         const VarDecl *var = nullptr;
         const FieldDecl *field = nullptr;
+        // the field is behind the pointer `var` (`var->field`)
+        bool arrow = false;
         QualType type;
         QualType getType() const { return type; }
     };
@@ -122,6 +132,8 @@ public:
         slots_.clear();
         whole_.clear();
         used_.clear();
+        arrows_.clear();
+        resetting_ = false;
         vars_.clear();
         order_.clear();
         keys_.clear();
@@ -178,7 +190,7 @@ public:
             const auto *param = dyn_cast<ParmVarDecl>(slot->var);
             // a field is not the parameter itself: it has no position
             bool whole = param != nullptr && slot->field == nullptr && param->getDeclContext() == fn;
-            text += "V;" + std::to_string(vars_[slot]) + ";" + std::to_string(decl_uid(slot->var)) + (param != nullptr ? ";p;" : ";l;") +
+            text += "V;" + std::to_string(vars_[slot]) + ";" + std::to_string(decl_uid(slot->var)) + (slot->arrow ? ";a;" : param != nullptr ? ";p;" : ";l;") +
                     (type->isAnyPointerType() ? "p" : type->isIntegralOrEnumerationType() ? "i" : "f") + ";" +
                     std::to_string(whole ? static_cast<int>(param->getFunctionScopeIndex()) : -1) + "\n";
         }
@@ -192,7 +204,10 @@ private:
     const Slot *tracked(const Expr *expr) const {
         if (expr == nullptr) return nullptr;
         const Expr *plain = expr->IgnoreParens();
-        if (const auto *member = dyn_cast<MemberExpr>(plain)) return tracked_field(record_var(member), dyn_cast<FieldDecl>(member->getMemberDecl()));
+        if (const auto *member = dyn_cast<MemberExpr>(plain)) {
+            if (member->isArrow()) return tracked_arrow(member);
+            return tracked_field(record_var(member), dyn_cast<FieldDecl>(member->getMemberDecl()));
+        }
         const auto *ref = dyn_cast<DeclRefExpr>(plain);
         if (ref == nullptr || ref->refersToEnclosingVariableOrCapture()) return nullptr;
         return tracked_var(dyn_cast<VarDecl>(ref->getDecl()));
@@ -225,6 +240,54 @@ private:
         QualType type = var->getType();
         if (type.isNull() || type->isDependentType() || type.isVolatileQualified() || !type->isRecordType() || type->isUnionType()) return nullptr;
         return var;
+    }
+
+    // The pointer variable of `var->field`: a tracked pointer to a struct or class.
+    const VarDecl *arrow_var(const MemberExpr *member) const {
+        if (member == nullptr || !member->isArrow()) return nullptr;
+        const auto *field = dyn_cast<FieldDecl>(member->getMemberDecl());
+        if (field == nullptr || field->isBitField() || !scalar(field->getType())) return nullptr;
+        const auto *ref = dyn_cast<DeclRefExpr>(member->getBase()->IgnoreParenImpCasts());
+        if (ref == nullptr || ref->refersToEnclosingVariableOrCapture()) return nullptr;
+        const auto *var = dyn_cast<VarDecl>(ref->getDecl());
+        if (var == nullptr || !var->hasLocalStorage() || var->isInvalidDecl() || !scalar(var->getType()) || !var->getType()->isPointerType()) return nullptr;
+        QualType pointee = var->getType()->getPointeeType();
+        if (pointee.isNull() || pointee->isDependentType() || pointee.isVolatileQualified() || !pointee->isRecordType() || pointee->isUnionType()) return nullptr;
+        return var;
+    }
+
+    // A scalar field behind a pointer variable, in a function that names few
+    // enough of them (arrows_ is empty otherwise).
+    const Slot *tracked_arrow(const MemberExpr *member) const {
+        const VarDecl *var = arrow_var(member);
+        if (var == nullptr) return nullptr;
+        const auto *field = cast<FieldDecl>(member->getMemberDecl());
+        if (arrows_.count({var, field}) == 0) return nullptr;
+        Slot &slot = slots_[{var, field}];
+        slot.var = var;
+        slot.field = field;
+        slot.arrow = true;
+        slot.type = field->getType();
+        return &slot;
+    }
+
+    // What is known of fields behind pointers ends here: of the fields behind
+    // `base` (null: every pointer), of field `field` behind other pointers than
+    // `keep` when `field` is set.
+    void forget_arrows(std::string &text, SourceLocation loc, const VarDecl *base, const FieldDecl *field = nullptr, const Slot *keep = nullptr) {
+        if (arrows_.empty() || resetting_) return;
+        resetting_ = true;
+        for (const auto &one : arrows_) {
+            if (base != nullptr && one.first != base) continue;
+            if (field != nullptr && one.second != field) continue;
+            Slot &slot = slots_[one];
+            slot.var = one.first;
+            slot.field = one.second;
+            slot.arrow = true;
+            slot.type = one.second->getType();
+            if (&slot != keep) event(text, 'D', &slot, loc, ";0;0");
+        }
+        resetting_ = false;
     }
 
     // A scalar field of a record variable that is only ever used field by field
@@ -272,12 +335,16 @@ private:
                 if (const VarDecl *var = record_var(member)) {
                     bases.insert(cast<DeclRefExpr>(member->getBase()->IgnoreParens()));
                     used_.insert({var, cast<FieldDecl>(member->getMemberDecl())});
+                } else if (const VarDecl *pointer = arrow_var(member)) {
+                    arrows_.insert({pointer, cast<FieldDecl>(member->getMemberDecl())});
                 }
             } else if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
                 if (!ref->getType().isNull() && ref->getType()->isRecordType()) records.push_back(ref);
             }
             for (const Stmt *child : stmt->children()) work.push_back(child);
         }
+        // a function that names many fields behind pointers follows none of them
+        if (arrows_.size() > 16) arrows_.clear();
         // a record variable named as a whole anywhere is not followed field by field
         for (const DeclRefExpr *ref : records) {
             if (bases.count(ref) > 0) continue;
@@ -378,11 +445,18 @@ private:
     void event(std::string &text, char kind, const Slot *var, SourceLocation loc, const std::string &more = "") {
         text += kind;
         text += ";" + std::to_string(index_of(var)) + ";" + place(loc) + more + "\n";
+        if (kind != 'D') return;
+        // the pointer has another value: its fields are other fields; a store to
+        // a field may be a store to the same field behind another pointer
+        if (var->field == nullptr) forget_arrows(text, loc, var->var);
+        else if (var->arrow) forget_arrows(text, loc, nullptr, var->field, var);
     }
 
     void havoc(std::string &text, bool project, SourceLocation loc, int callee = -1) {
         text += project ? "H;1;" : "H;0;";
         text += place(loc) + ";" + std::to_string(callee) + "\n";
+        // a store through memory, a call into the project or to an unknown function
+        if (project || callee < 0) forget_arrows(text, loc, nullptr);
     }
 
     // An integer constant that fits 32 bits; a null pointer constant is 0.
@@ -549,14 +623,15 @@ private:
             return;
         }
         if (const auto *member = dyn_cast<MemberExpr>(stmt)) {
+            if (member->isArrow()) {
+                if (const Slot *var = pointer_read(member->getBase())) event(text, 'R', var, member->getBeginLoc(), ";" + place(member->getBase()->IgnoreParenImpCasts()->getBeginLoc()));
+            }
             if (const Slot *var = tracked(member)) {
                 if (targets_.count(member) > 0) return;
                 event(text, reads_.count(member) > 0 ? 'U' : 'A', var, member->getBeginLoc());
                 if (reads_.count(member) > 0 && var->getType()->isAnyPointerType() && value_leaves(member)) event(text, 'E', var, member->getBeginLoc());
                 return;
             }
-            if (!member->isArrow()) return;
-            if (const Slot *var = pointer_read(member->getBase())) event(text, 'R', var, member->getBeginLoc(), ";" + place(member->getBase()->IgnoreParenImpCasts()->getBeginLoc()));
             return;
         }
         if (const auto *element = dyn_cast<ArraySubscriptExpr>(stmt)) {
@@ -575,6 +650,11 @@ private:
                 ++index;
             }
             bool library = callee != nullptr && sm_.isInSystemHeader(sm_.getExpansionLoc(callee->getLocation()));
+            // a library function may write through the pointers it is given
+            for (const Expr *arg : call->arguments()) {
+                const Slot *given = tracked(arg->IgnoreParenCasts());
+                if (library && given != nullptr && given->field == nullptr) forget_arrows(text, call->getBeginLoc(), given->var);
+            }
             havoc(text, !library, call->getBeginLoc(), callee_uid);
             return;
         }
@@ -626,7 +706,11 @@ private:
             }
             if (const auto *binary = dyn_cast<BinaryOperator>(user)) {
                 if (binary->isComparisonOp() || binary->isLogicalOp()) return false;
-                if (binary->getOpcode() == BO_Assign) return tracked(binary->getLHS()) == nullptr;
+                if (binary->getOpcode() == BO_Assign) {
+                    // stored behind a pointer, the value is out of this function's hands
+                    const Slot *target = tracked(binary->getLHS());
+                    return target == nullptr || target->arrow;
+                }
                 if (binary->getOpcode() == BO_Comma) return binary->getRHS() == below.get<Stmt>();
                 return true;
             }
@@ -851,6 +935,8 @@ private:
     std::set<const Expr *> targets_;
     mutable std::map<std::pair<const VarDecl *, const FieldDecl *>, Slot> slots_;
     std::set<const VarDecl *> whole_;
+    std::set<std::pair<const VarDecl *, const FieldDecl *>> arrows_;
+    bool resetting_ = false;
     std::set<std::pair<const VarDecl *, const FieldDecl *>> used_;
     std::map<const Slot *, int> vars_;
     std::vector<const Slot *> order_;

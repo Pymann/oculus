@@ -1,2 +1,1 @@
-bad_data_field.c:12:5
 bad_data_global.c:8:12
