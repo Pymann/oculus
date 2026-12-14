@@ -1,2 +1,0 @@
-bad_call_xfile.c:18:12
-bad_call_xfile_impl.c:16:12

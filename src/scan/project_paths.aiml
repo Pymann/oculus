@@ -1,0 +1,142 @@
+# The cross-unit pass of the path engine (doc/ir.md section 8): the summaries of
+# the functions every unit defines for others, by linkage name, and the engine
+# once more on each unit that calls one of them.  What the units reported from
+# their own knowledge is corrected: hits that only the summaries show are
+# added, hits they rule out are withdrawn.
+
+- import: "src/ir/project_facts.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/flow/path_solve.aiml"
+- import: "src/rules/path_rules.aiml"
+
+# The hits of `paths` as findings into `into` (key file:line:col:rule -> index
+# in `list`); a key already there stays.
+- def:
+    name: path_hit_findings
+    args: [[paths, ref<PathInput>], [into, map<string:i32>], [list, list<Finding>]]
+    return: void
+    body:
+      - decl: [hid, i32, 0]
+      - while:
+          condition: { lt: [hid, paths.hit_reason.len] }
+          body:
+            - decl: [reason, i32, { at: [paths.hit_reason, hid] }]
+            - decl: [hit, Finding]
+            - set: [hit.file_name, { at: [paths.fn_file, { at: [paths.hit_fn, hid] }] }]
+            - set: [hit.line, { at: [paths.hit_line, hid] }]
+            - set: [hit.column, { at: [paths.hit_col, hid] }]
+            - set: [hit.rule_id, { call: [path_rule, reason] }]
+            - set: [hit.message, { call: [path_message, reason] }]
+            - set: [hid, { "+": [hid, 1] }]
+            - decl: [key, string, "${hit.file_name}:${hit.line}:${hit.column}:${hit.rule_id}"]
+            - if:
+                condition: { "&&": [{ gt: [hit.rule_id, 0] }, { eq: [{ call: [into.has, key] }, false] }] }
+                then:
+                  - call: [into.set, key, list.len]
+                  - call: [list.push, hit]
+
+# `added`: the findings only the summaries of other units show.  `gone`: key
+# file:line:col:rule -> message of the findings of single units that do not
+# hold with them.
+- def:
+    name: project_paths
+    args: [[exports, list<UnitExport>], [added, list<Finding>], [gone, map<string:string>]]
+    return: void
+    body:
+      # the summaries of the project by linkage name; the first definition counts
+      - decl: [known, map<string:i32>]
+      - decl: [sums, PathTables]
+      - decl: [uix, i32, 0]
+      - while:
+          condition: { lt: [uix, exports.len] }
+          body:
+            - decl: [unit, ref<UnitExport>, { at: [exports, uix] }]
+            - set: [uix, { "+": [uix, 1] }]
+            - decl: [six, i32, 0]
+            - while:
+                condition: { lt: [six, unit.paths.sum_key.len] }
+                body:
+                  - decl: [key, string, { at: [unit.paths.sum_key, six] }]
+                  - if:
+                      condition: { eq: [{ call: [known.has, key] }, false] }
+                      then:
+                        - call: [known.set, key, sums.facts.len]
+                        - call: [sums.facts.push, { at: [unit.paths.sum_fact, six] }]
+                        - call: [sums.deref.push, { at: [unit.paths.sum_deref, six] }]
+                        - call: [sums.release.push, { at: [unit.paths.sum_release, six] }]
+                        - call: [sums.keep.push, { at: [unit.paths.sum_keep, six] }]
+                        - call: [sums.ensure.push, { at: [unit.paths.sum_ensure, six] }]
+                  - set: [six, { "+": [six, 1] }]
+      - decl: [before, map<string:i32>]
+      - decl: [before_list, list<Finding>]
+      - decl: [after, map<string:i32>]
+      - decl: [after_list, list<Finding>]
+      - set: [uix, 0]
+      - while:
+          condition: { lt: [uix, exports.len] }
+          body:
+            - decl: [unit, ref<UnitExport>, { at: [exports, uix] }]
+            - set: [uix, { "+": [uix, 1] }]
+            - call: [path_hit_findings, unit.paths, before, before_list]
+            # does the unit call a function another unit summarised?
+            - decl: [open, bool, false]
+            - decl: [rix, i32, 0]
+            - while:
+                condition: { lt: [rix, unit.paths.ref_key.len] }
+                body:
+                  - decl: [key, string, { at: [unit.paths.ref_key, rix] }]
+                  - if: { condition: { "&&": [{ gt: [key.len, 0] }, { call: [known.has, key] }] }, then: [{ set: [open, true] }] }
+                  - set: [rix, { "+": [rix, 1] }]
+            - if:
+                condition: { eq: [open, false] }
+                then:
+                  - call: [path_hit_findings, unit.paths, after, after_list]
+                else:
+                  - decl: [again, PathInput]
+                  - set: [again.state, unit.paths.state]
+                  - set: [again.fn_uid, unit.paths.fn_uid]
+                  - set: [again.fn_user, unit.paths.fn_user]
+                  - set: [again.fn_file_uid, unit.paths.fn_file_uid]
+                  - set: [again.fn_file, unit.paths.fn_file]
+                  - set: [again.fn_key, unit.paths.fn_key]
+                  - set: [again.fn_cfg, unit.paths.fn_cfg]
+                  - set: [again.ref_uid, unit.paths.ref_uid]
+                  - set: [again.ref_fact, unit.paths.ref_fact]
+                  - set: [again.ref_deref, unit.paths.ref_deref]
+                  - set: [again.ref_release, unit.paths.ref_release]
+                  - set: [again.ref_key, unit.paths.ref_key]
+                  - decl: [tables, PathTables]
+                  - call: [path_tables, again, tables]
+                  - set: [rix, 0]
+                  - while:
+                      condition: { lt: [rix, again.ref_key.len] }
+                      body:
+                        - decl: [key, string, { at: [again.ref_key, rix] }]
+                        - decl: [uid, i32, { at: [again.ref_uid, rix] }]
+                        - if:
+                            condition: { "&&": [{ gt: [key.len, 0] }, { call: [known.has, key] }] }
+                            then:
+                              - decl: [from, i32, { call: [known.get, key, 0] }]
+                              - idx: [tables.facts, uid, { at: [sums.facts, from] }]
+                              - idx: [tables.deref, uid, { at: [sums.deref, from] }]
+                              - idx: [tables.release, uid, { at: [sums.release, from] }]
+                              - idx: [tables.keep, uid, { at: [sums.keep, from] }]
+                              - idx: [tables.ensure, uid, { at: [sums.ensure, from] }]
+                        - set: [rix, { "+": [rix, 1] }]
+                  - call: [path_solve, again, tables]
+                  - call: [path_hit_findings, again, after, after_list]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, after_list.len] }
+          body:
+            - decl: [hit, Finding, { at: [after_list, fix] }]
+            - if: { condition: { eq: [{ call: [before.has, "${hit.file_name}:${hit.line}:${hit.column}:${hit.rule_id}"] }, false] }, then: [{ call: [added.push, hit] }] }
+            - set: [fix, { "+": [fix, 1] }]
+      - set: [fix, 0]
+      - while:
+          condition: { lt: [fix, before_list.len] }
+          body:
+            - decl: [hit, Finding, { at: [before_list, fix] }]
+            - decl: [key, string, "${hit.file_name}:${hit.line}:${hit.column}:${hit.rule_id}"]
+            - if: { condition: { eq: [{ call: [after.has, key] }, false] }, then: [{ call: [gone.set, key, hit.message] }] }
+            - set: [fix, { "+": [fix, 1] }]

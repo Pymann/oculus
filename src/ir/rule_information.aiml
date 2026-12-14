@@ -8,6 +8,7 @@
 - import: "src/ir/entities.aiml"
 - import: "src/ir/nodes.aiml"
 - import: "src/ir/macros.aiml"
+- import: "src/ir/path_input.aiml"
 
 - model:
     name: RuleInformation
@@ -24,9 +25,9 @@
       - [decls, list<IrDecl>]
       - [nodes, list<IrNode>]
       - [macros, list<IrMacro>]
-      # derived on first use by src/rules/path_rules.aiml, not by a frontend: the
-      # hits of the path engine, -1 and then file, line, column, reason each
-      - [path_hits, list<i32>]
+      # derived on first use by src/rules/path_rules.aiml, not by a frontend: what
+      # the path engine reads of the unit and what it found (src/ir/path_input.aiml)
+      - [paths, PathInput]
 
 # Bounds checks for uids.  Rules read a record inline with
 # `{ at: [info.types, uid] }` after the check; returning a list element by value

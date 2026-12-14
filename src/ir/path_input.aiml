@@ -1,0 +1,51 @@
+# What the path engine (src/flow/path_engine.aiml) needs of one translation unit,
+# and what it found there.  Derived from the RuleInformation on first use
+# (src/flow/path_solve.aiml), not delivered by a frontend.  It holds no reference
+# into the unit, so the project keeps it per unit for the cross-unit pass
+# (src/scan/project_paths.aiml, doc/ir.md section 8).
+
+- model:
+    name: PathInput
+    fields:
+      # filled once the engine ran on the unit: 1, then the number of declarations
+      # of the unit (callees are named by declaration uid).  A list, because the
+      # rules fill it through the unit they are given.
+      - [state, list<i32>]
+      # the functions with a graph: declaration, 1 when in a user file, the file
+      # (unit-local uid and the path findings name), the linkage name when other
+      # units can call it ("" otherwise), the graph
+      - [fn_uid, list<i32>]
+      - [fn_user, list<i32>]
+      - [fn_file_uid, list<i32>]
+      - [fn_file, list<string>]
+      - [fn_key, list<string>]
+      - [fn_cfg, list<string>]
+      # the declarations without a graph that a graph names: what the library model
+      # says of them, and the linkage name of a function another unit may define
+      - [ref_uid, list<i32>]
+      - [ref_fact, list<i32>]
+      - [ref_deref, list<i32>]
+      - [ref_release, list<i32>]
+      - [ref_key, list<string>]
+      # the summaries of the functions other units can call, by linkage name
+      - [sum_key, list<string>]
+      - [sum_fact, list<i32>]
+      - [sum_deref, list<i32>]
+      - [sum_release, list<i32>]
+      - [sum_keep, list<i32>]
+      - [sum_ensure, list<i32>]
+      # the hits: index of the function in fn_*, line, column, reason
+      - [hit_fn, list<i32>]
+      - [hit_line, list<i32>]
+      - [hit_col, list<i32>]
+      - [hit_reason, list<i32>]
+
+# The tables of the engine, one entry per declaration (path_engine.aiml: callee_*).
+- model:
+    name: PathTables
+    fields:
+      - [facts, list<i32>]
+      - [deref, list<i32>]
+      - [release, list<i32>]
+      - [keep, list<i32>]
+      - [ensure, list<i32>]
