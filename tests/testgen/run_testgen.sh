@@ -394,6 +394,8 @@ sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q '
 sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 2 }' || fail "shapes: run_command never sees a code above 10"
 sed -n '/^  count_spaces:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'len: { length_of: text }' || fail "shapes: count_spaces' len is not the length of text"
 grep -q 'count_spaces(.*strlen(arg\[0\].text)' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: count_spaces' len not from strlen"
+sed -n '/^  is_readme:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'file: { strings: \[.*"README.md"\] }' || fail "shapes: no text axis for the path of is_readme"
+sed -n '/^  is_readme:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[0, .*, 1\]' || fail "shapes: is_readme never sees README.md"
 # main(argc, argv) as oc_unit_main: argc counts the arguments that are not null
 "$OCULUS" testgen --std c99 -o "$WORK/cli" "$SAMPLE_BUILD/cli.c" 2>/dev/null || fail "cli: generate: exit $?"
 grep -q 'argv1: { strings: \[null, .*"build", "--fast"\] }' "$WORK/cli/cli.yaml" || fail "cli: no argument axis with build and --fast"

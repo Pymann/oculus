@@ -238,3 +238,11 @@ int count_spaces(const char *text, unsigned long len) {
     }
     return found;
 }
+
+// a std::filesystem::path is a text like a std::string, with the literals it
+// is compared with
+#include <filesystem>
+
+int is_readme(const std::filesystem::path &file) {
+    return file.string() == "README.md" ? 1 : 0;
+}
