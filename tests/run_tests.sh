@@ -396,6 +396,10 @@ for fe in inproc json; do
     expect "paths-overflow/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_overflow.c 2>/dev/null | grep -E 'OC-0444' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '12:12:OC-0444 18:5:OC-0444 30:12:OC-0444 39:12:OC-0444 45:12:OC-0444 '"
     # an index outside an array of known size on a path or past a test; one past the end as an address, guarded and compared indexes are fine
     expect "paths-index/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_index.c 2>/dev/null | grep -E 'OC-0130' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '12:19:OC-0130 20:25:OC-0130 32:19:OC-0130 '"
+    # a local char array read as a string without a null: overwritten terminator, strncpy, memcpy, printf %s; terminated, bounded and padded are fine
+    expect "paths-terminator/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_terminator.c 2>/dev/null | grep -E 'OC-0474' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '13:19:OC-0474 20:16:OC-0474 27:19:OC-0474 33:32:OC-0474 '"
+    # a string copied with its null into malloc(strlen(s)): direct, through a length variable and a pointer copy; one byte more is fine
+    expect "paths-short/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_short.c 2>/dev/null | grep -E 'OC-0473' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '11:22:OC-0473 24:18:OC-0473 '"
     # a C++ assert ends the paths on which its condition fails
     expect "paths-assert/$fe" 1 - sh -c "\"$OCULUS\" --frontend $fe --std c++17 tests/e2e/flow/paths_assert.cpp 2>/dev/null | grep -E 'OC-(0091|0445)'"
     # memory from a new expression given to free; delete, a deleting helper and nothrow new are fine

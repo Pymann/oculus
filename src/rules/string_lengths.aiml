@@ -6,6 +6,7 @@
 - import: "src/report/finding.aiml"
 - import: "src/rules/rule.aiml"
 - import: "src/rules/rule_kit.aiml"
+- import: "src/rules/path_rules.aiml"
 - import: "src/rules/lexical_comments.aiml"
 
 - class:
@@ -41,6 +42,7 @@
           return: void
           body:
             - call: [mark_findings, unit, "unterminated_string_argument", 474, "this array has no terminating null: its initialiser fills every element, but the function reads a string", out]
+            - call: [path_findings_new, unit, 474, 21, 22, out]
 
 - class:
     name: StringFunctionsInBoundsRule

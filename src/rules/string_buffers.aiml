@@ -6,6 +6,7 @@
 - import: "src/rules/rule.aiml"
 - import: "src/rules/rule_kit.aiml"
 - import: "src/rules/lexical_comments.aiml"
+- import: "src/rules/path_rules.aiml"
 
 - class:
     name: StringBufferSizeRule
@@ -23,6 +24,7 @@
           return: void
           body:
             - call: [mark_findings, unit, "short_string_buffer", 473, "this buffer has no room for the terminating null of the string copied into it", out]
+            - call: [path_findings_new, unit, 473, 23, 23, out]
 
 - class:
     name: ExternalFormatStringRule

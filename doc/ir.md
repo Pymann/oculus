@@ -428,6 +428,19 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   outside the array on a path, when that number comes from a definition (an index
   known only from `i == j` is left out), and, as "may", an index behind a test whose
   upper bound lets the size through (`i <= size`).
+- Terminators (OC-0474): a local char array is a variable of the engine too.  Its
+  initialiser gives the first null when the rest is padding (`D`, class 1, -1 for
+  none); `Y` lines are stores into it (a null or not at a known index, or what a
+  library call did: strncpy to the full size, strcpy and the like, memcpy or memset
+  over every element); a `J` line is a call that reads it as a string (strlen,
+  puts, `%s` without a precision and the like).  A read without a null on the path
+  is a finding, after a strncpy to the full size a "may".  Any other use of the
+  array makes its state unknown.
+- Short buffers (OC-0473): an `a` line says that a pointer gets memory of strlen(s)
+  bytes from malloc (also through a local set once to strlen(s)); a `c` line that a
+  call copies s with its null to where a pointer points (strcpy, memcpy of the
+  length plus one).  When the memory the pointer holds on the path is such an
+  allocation for the same s, the copy is a finding; copies of the pointer carry it.
 - Conditions: an explicit cast to bool (`static_cast<bool>(x)`, the C++ expansion
   of `assert`) is read as its operand, so a failed assert ends the path as in C.
 - A summary says per parameter whether the first access through it is a read (the
