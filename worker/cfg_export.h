@@ -78,6 +78,13 @@
 //
 // Only variables of scalar type (numbers, enumerations, pointers) with automatic
 // storage are named; a compound assignment and ++ or -- are a U followed by a D.
+// A scalar field `var.field` of an automatic struct or class variable is named
+// like a variable of its own (a V line with the declaration of `var`) when the
+// function uses the record only field by field: a record that is named as a
+// whole anywhere (copied, assigned, passed, its address taken, a member
+// function called) has no fields here.  Its declaration gives every field it
+// uses a D: class 6 without an initialiser, the values of a brace list, class
+// 0 after any other initialiser.
 // Edges that Clang proves dead (`if (0)`) are left out.  Code of an unevaluated
 // operand (sizeof) and the body of a lambda are not part of the graph; the lambda's
 // call operator has a graph of its own.  A negated condition (`!p`, `p == NULL`)
@@ -86,6 +93,15 @@
 #pragma once
 
 class CfgExport {
+    // What the events name: a variable, or one scalar field of a record variable
+    // (`field` set).
+    struct Slot {
+        const VarDecl *var = nullptr;
+        const FieldDecl *field = nullptr;
+        QualType type;
+        QualType getType() const { return type; }
+    };
+
 public:
     explicit CfgExport(ASTContext &context) : context_(context), sm_(context.getSourceManager()) {}
 
@@ -103,6 +119,9 @@ public:
         if (cfg == nullptr) return "";
         reads_.clear();
         targets_.clear();
+        slots_.clear();
+        whole_.clear();
+        used_.clear();
         vars_.clear();
         order_.clear();
         keys_.clear();
@@ -154,12 +173,14 @@ public:
         }
         std::string text = "C;" + std::to_string(cfg->getNumBlockIDs()) + ";" + std::to_string(cfg->getEntry().getBlockID()) + ";" +
                            std::to_string(cfg->getExit().getBlockID()) + "\n";
-        for (const VarDecl *var : order_) {
-            QualType type = var->getType();
-            const auto *param = dyn_cast<ParmVarDecl>(var);
-            text += "V;" + std::to_string(vars_[var]) + ";" + std::to_string(decl_uid(var)) + (param != nullptr ? ";p;" : ";l;") +
+        for (const Slot *slot : order_) {
+            QualType type = slot->type;
+            const auto *param = dyn_cast<ParmVarDecl>(slot->var);
+            // a field is not the parameter itself: it has no position
+            bool whole = param != nullptr && slot->field == nullptr && param->getDeclContext() == fn;
+            text += "V;" + std::to_string(vars_[slot]) + ";" + std::to_string(decl_uid(slot->var)) + (param != nullptr ? ";p;" : ";l;") +
                     (type->isAnyPointerType() ? "p" : type->isIntegralOrEnumerationType() ? "i" : "f") + ";" +
-                    std::to_string(param != nullptr && param->getDeclContext() == fn ? static_cast<int>(param->getFunctionScopeIndex()) : -1) + "\n";
+                    std::to_string(whole ? static_cast<int>(param->getFunctionScopeIndex()) : -1) + "\n";
         }
         decl_uid_ = nullptr;
         return text + conditions_ + blocks;
@@ -168,50 +189,134 @@ public:
 private:
     // A variable the events name: scalar, automatic, of this function or a block
     // inside it.
-    const VarDecl *tracked(const Expr *expr) const {
+    const Slot *tracked(const Expr *expr) const {
         if (expr == nullptr) return nullptr;
-        const auto *ref = dyn_cast<DeclRefExpr>(expr->IgnoreParens());
+        const Expr *plain = expr->IgnoreParens();
+        if (const auto *member = dyn_cast<MemberExpr>(plain)) return tracked_field(record_var(member), dyn_cast<FieldDecl>(member->getMemberDecl()));
+        const auto *ref = dyn_cast<DeclRefExpr>(plain);
         if (ref == nullptr || ref->refersToEnclosingVariableOrCapture()) return nullptr;
         return tracked_var(dyn_cast<VarDecl>(ref->getDecl()));
     }
 
-    const VarDecl *tracked_var(const VarDecl *var) const {
+    static bool scalar(QualType type) {
+        return !type.isNull() && !type->isDependentType() && !type->isReferenceType() && type->isScalarType() && !type.isVolatileQualified();
+    }
+
+    const Slot *slot_of(const VarDecl *var, const FieldDecl *field, QualType type) const {
+        Slot &slot = slots_[{var, field}];
+        slot.var = var;
+        slot.field = field;
+        slot.type = type;
+        return &slot;
+    }
+
+    const Slot *tracked_var(const VarDecl *var) const {
+        if (var == nullptr || !var->hasLocalStorage() || var->isInvalidDecl() || !scalar(var->getType())) return nullptr;
+        return slot_of(var, nullptr, var->getType());
+    }
+
+    // The record variable of `var.field`: automatic, a struct or class by value.
+    const VarDecl *record_var(const MemberExpr *member) const {
+        if (member == nullptr || member->isArrow() || !isa<FieldDecl>(member->getMemberDecl())) return nullptr;
+        const auto *ref = dyn_cast<DeclRefExpr>(member->getBase()->IgnoreParens());
+        if (ref == nullptr || ref->refersToEnclosingVariableOrCapture()) return nullptr;
+        const auto *var = dyn_cast<VarDecl>(ref->getDecl());
         if (var == nullptr || !var->hasLocalStorage() || var->isInvalidDecl()) return nullptr;
         QualType type = var->getType();
-        if (type.isNull() || type->isDependentType() || type->isReferenceType() || !type->isScalarType()) return nullptr;
-        if (type.isVolatileQualified()) return nullptr;
+        if (type.isNull() || type->isDependentType() || type.isVolatileQualified() || !type->isRecordType() || type->isUnionType()) return nullptr;
         return var;
     }
 
+    // A scalar field of a record variable that is only ever used field by field
+    // in this function: nothing else can change it.
+    const Slot *tracked_field(const VarDecl *var, const FieldDecl *field) const {
+        if (var == nullptr || field == nullptr || whole_.count(var) > 0 || field->isBitField() || !scalar(field->getType())) return nullptr;
+        return slot_of(var, field, field->getType());
+    }
+
     // The pointer variable an expression reads directly (`p` of `*p`, `p->x`, `p[i]`).
-    const VarDecl *pointer_read(const Expr *expr) const {
-        const VarDecl *var = tracked(expr != nullptr ? expr->IgnoreParenImpCasts() : nullptr);
+    const Slot *pointer_read(const Expr *expr) const {
+        const Slot *var = tracked(expr != nullptr ? expr->IgnoreParenImpCasts() : nullptr);
         return var != nullptr && var->getType()->isAnyPointerType() ? var : nullptr;
     }
 
     // Which references are plain reads (under an lvalue-to-rvalue conversion) and
     // which are the target of an assignment, ++ or --; every other reference lets
     // the variable escape.
+    static const Expr *named(const Expr *expr) {
+        const Expr *plain = expr->IgnoreParens();
+        return isa<DeclRefExpr>(plain) || isa<MemberExpr>(plain) ? plain : nullptr;
+    }
+
     void classify(const Stmt *root) {
         std::vector<const Stmt *> work{root};
+        std::set<const DeclRefExpr *> bases;
+        std::vector<const DeclRefExpr *> records;
         while (!work.empty()) {
             const Stmt *stmt = work.back();
             work.pop_back();
             if (stmt == nullptr) continue;
-            if (const auto *cast = dyn_cast<ImplicitCastExpr>(stmt)) {
-                if (cast->getCastKind() == CK_LValueToRValue) {
-                    if (const auto *ref = dyn_cast<DeclRefExpr>(cast->getSubExpr()->IgnoreParens())) reads_.insert(ref);
+            if (const auto *convert = dyn_cast<ImplicitCastExpr>(stmt)) {
+                if (convert->getCastKind() == CK_LValueToRValue) {
+                    if (const Expr *ref = named(convert->getSubExpr())) reads_.insert(ref);
                 }
             } else if (const auto *binary = dyn_cast<BinaryOperator>(stmt)) {
                 if (binary->isAssignmentOp()) {
-                    if (const auto *ref = dyn_cast<DeclRefExpr>(binary->getLHS()->IgnoreParens())) targets_.insert(ref);
+                    if (const Expr *ref = named(binary->getLHS())) targets_.insert(ref);
                 }
             } else if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
                 if (unary->isIncrementDecrementOp()) {
-                    if (const auto *ref = dyn_cast<DeclRefExpr>(unary->getSubExpr()->IgnoreParens())) targets_.insert(ref);
+                    if (const Expr *ref = named(unary->getSubExpr())) targets_.insert(ref);
                 }
+            } else if (const auto *member = dyn_cast<MemberExpr>(stmt)) {
+                if (const VarDecl *var = record_var(member)) {
+                    bases.insert(cast<DeclRefExpr>(member->getBase()->IgnoreParens()));
+                    used_.insert({var, cast<FieldDecl>(member->getMemberDecl())});
+                }
+            } else if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
+                if (!ref->getType().isNull() && ref->getType()->isRecordType()) records.push_back(ref);
             }
             for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+        // a record variable named as a whole anywhere is not followed field by field
+        for (const DeclRefExpr *ref : records) {
+            if (bases.count(ref) > 0) continue;
+            if (const auto *var = dyn_cast<VarDecl>(ref->getDecl())) whole_.insert(var);
+        }
+    }
+
+    // The fields of a record variable at its declaration: unset without an
+    // initialiser, the values of a brace list, anything after another initialiser.
+    void record_fields(std::string &text, const VarDecl *var) {
+        if (var == nullptr || !var->hasLocalStorage() || var->isInvalidDecl() || isa<ParmVarDecl>(var) || whole_.count(var) > 0) return;
+        QualType type = var->getType();
+        if (type.isNull() || type->isDependentType() || type.isVolatileQualified() || !type->isRecordType() || type->isUnionType()) return;
+        const RecordDecl *record = type->getAsRecordDecl();
+        if (record == nullptr || record->getDefinition() == nullptr) return;
+        record = record->getDefinition();
+        const auto *cxx = dyn_cast<CXXRecordDecl>(record);
+        const Expr *init = var->getInit();
+        const auto *list = init != nullptr ? dyn_cast<InitListExpr>(init->IgnoreParenImpCasts()) : nullptr;
+        if (list != nullptr && (cxx != nullptr && cxx->getNumBases() > 0)) list = nullptr;
+        bool unset = init == nullptr;
+        if (const auto *built = init != nullptr ? dyn_cast<CXXConstructExpr>(init) : nullptr) {
+            unset = built->getNumArgs() == 0 && built->getConstructor()->isTrivial() && !built->requiresZeroInitialization();
+        }
+        unsigned index = 0;
+        for (const FieldDecl *field : record->fields()) {
+            unsigned at = index++;
+            if (used_.count({var, field}) == 0) continue;
+            const Slot *slot = tracked_field(var, field);
+            if (slot == nullptr) continue;
+            if (unset && !field->hasInClassInitializer()) {
+                event(text, 'D', slot, var->getLocation(), ";6;0");
+            } else if (list != nullptr && at < list->getNumInits()) {
+                const Expr *value = list->getInit(at);
+                if (isa<ImplicitValueInitExpr>(value)) event(text, 'D', slot, var->getLocation(), ";1;0");
+                else define(text, slot, var->getLocation(), value);
+            } else {
+                event(text, 'D', slot, var->getLocation(), ";0;0");
+            }
         }
     }
 
@@ -223,15 +328,15 @@ private:
             const Stmt *stmt = work.back();
             work.pop_back();
             if (stmt == nullptr) continue;
-            const VarDecl *var = nullptr;
+            const Slot *var = nullptr;
             const Expr *value = nullptr;
             SourceLocation loc;
             if (const auto *decls = dyn_cast<DeclStmt>(stmt)) {
                 if (decls->isSingleDecl()) {
                     var = tracked_var(dyn_cast<VarDecl>(decls->getSingleDecl()));
                     if (var != nullptr) {
-                        value = var->getInit();
-                        loc = var->getLocation();
+                        value = var->var->getInit();
+                        loc = var->var->getLocation();
                     }
                 }
             } else if (const auto *binary = dyn_cast<BinaryOperator>(stmt); binary != nullptr && binary->getOpcode() == BO_Assign) {
@@ -255,7 +360,7 @@ private:
         }
     }
 
-    int index_of(const VarDecl *var) {
+    int index_of(const Slot *var) {
         auto known = vars_.find(var);
         if (known != vars_.end()) return known->second;
         int index = static_cast<int>(vars_.size());
@@ -270,7 +375,7 @@ private:
         return std::to_string(sm_.getExpansionLineNumber(at)) + ";" + std::to_string(sm_.getExpansionColumnNumber(at));
     }
 
-    void event(std::string &text, char kind, const VarDecl *var, SourceLocation loc, const std::string &more = "") {
+    void event(std::string &text, char kind, const Slot *var, SourceLocation loc, const std::string &more = "") {
         text += kind;
         text += ";" + std::to_string(index_of(var)) + ";" + place(loc) + more + "\n";
     }
@@ -351,7 +456,7 @@ private:
     }
 
     // A D event with the class of the assigned value (nullptr: any value).
-    void define(std::string &text, const VarDecl *var, SourceLocation loc, const Expr *value) {
+    void define(std::string &text, const Slot *var, SourceLocation loc, const Expr *value) {
         event(text, 'D', var, loc, value_class(value));
     }
 
@@ -368,7 +473,7 @@ private:
             more = ";1;" + std::to_string(number);
         } else if (const auto *call = dyn_cast<CallExpr>(plain)) {
             more = ";2;" + std::to_string(callee_of(call));
-        } else if (const VarDecl *from = tracked(plain)) {
+        } else if (const Slot *from = tracked(plain)) {
             more = ";3;" + std::to_string(index_of(from));
         } else if (fixed_object(plain)) {
             more = ";7;0";
@@ -388,9 +493,11 @@ private:
     void plain_events(const Stmt *stmt, std::string &text) {
         if (const auto *decls = dyn_cast<DeclStmt>(stmt)) {
             for (const Decl *one : decls->decls()) {
-                const VarDecl *var = tracked_var(dyn_cast<VarDecl>(one));
-                if (var != nullptr && var->hasInit() && split_.count(stmt) == 0) define(text, var, var->getLocation(), var->getInit());
-                if (var != nullptr && !var->hasInit() && !isa<ParmVarDecl>(var)) event(text, 'D', var, var->getLocation(), ";6;0");
+                const auto *local = dyn_cast<VarDecl>(one);
+                const Slot *var = tracked_var(local);
+                if (var != nullptr && local->hasInit() && split_.count(stmt) == 0) define(text, var, local->getLocation(), local->getInit());
+                if (var != nullptr && !local->hasInit() && !isa<ParmVarDecl>(local)) event(text, 'D', var, local->getLocation(), ";6;0");
+                if (var == nullptr) record_fields(text, local);
             }
             return;
         }
@@ -398,17 +505,17 @@ private:
             BinaryOperatorKind opcode = binary->getOpcode();
             if ((opcode == BO_Div || opcode == BO_Rem || opcode == BO_DivAssign || opcode == BO_RemAssign) && binary->getRHS()->getType()->isIntegerType()) {
                 const Expr *divisor = binary->getRHS()->IgnoreParenImpCasts();
-                if (const VarDecl *var = tracked(divisor)) event(text, 'Z', var, divisor->getBeginLoc());
+                if (const Slot *var = tracked(divisor)) event(text, 'Z', var, divisor->getBeginLoc());
             }
             if ((opcode == BO_Shl || opcode == BO_Shr || opcode == BO_ShlAssign || opcode == BO_ShrAssign) && binary->getLHS()->getType()->isIntegerType() && !binary->getLHS()->getType()->isDependentType()) {
                 const Expr *amount = binary->getRHS()->IgnoreParenImpCasts();
                 QualType shifted = binary->isCompoundAssignmentOp() ? cast<CompoundAssignOperator>(binary)->getComputationLHSType() : binary->getLHS()->getType();
-                if (const VarDecl *var = tracked(amount)) {
+                if (const Slot *var = tracked(amount)) {
                     if (!shifted.isNull() && shifted->isIntegerType()) event(text, 'S', var, amount->getBeginLoc(), ";" + std::to_string(context_.getIntWidth(shifted)));
                 }
             }
             if (!binary->isAssignmentOp()) return;
-            const VarDecl *var = tracked(binary->getLHS());
+            const Slot *var = tracked(binary->getLHS());
             if (var == nullptr) {
                 havoc(text, false, binary->getOperatorLoc());
                 return;
@@ -424,11 +531,11 @@ private:
         }
         if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
             if (unary->getOpcode() == UO_Deref) {
-                if (const VarDecl *var = pointer_read(unary->getSubExpr())) event(text, 'R', var, unary->getBeginLoc(), ";" + place(unary->getSubExpr()->IgnoreParenImpCasts()->getBeginLoc()));
+                if (const Slot *var = pointer_read(unary->getSubExpr())) event(text, 'R', var, unary->getBeginLoc(), ";" + place(unary->getSubExpr()->IgnoreParenImpCasts()->getBeginLoc()));
                 return;
             }
             if (!unary->isIncrementDecrementOp()) return;
-            const VarDecl *var = tracked(unary->getSubExpr());
+            const Slot *var = tracked(unary->getSubExpr());
             if (var == nullptr) {
                 havoc(text, false, unary->getOperatorLoc());
                 return;
@@ -442,12 +549,18 @@ private:
             return;
         }
         if (const auto *member = dyn_cast<MemberExpr>(stmt)) {
+            if (const Slot *var = tracked(member)) {
+                if (targets_.count(member) > 0) return;
+                event(text, reads_.count(member) > 0 ? 'U' : 'A', var, member->getBeginLoc());
+                if (reads_.count(member) > 0 && var->getType()->isAnyPointerType() && value_leaves(member)) event(text, 'E', var, member->getBeginLoc());
+                return;
+            }
             if (!member->isArrow()) return;
-            if (const VarDecl *var = pointer_read(member->getBase())) event(text, 'R', var, member->getBeginLoc(), ";" + place(member->getBase()->IgnoreParenImpCasts()->getBeginLoc()));
+            if (const Slot *var = pointer_read(member->getBase())) event(text, 'R', var, member->getBeginLoc(), ";" + place(member->getBase()->IgnoreParenImpCasts()->getBeginLoc()));
             return;
         }
         if (const auto *element = dyn_cast<ArraySubscriptExpr>(stmt)) {
-            if (const VarDecl *var = pointer_read(element->getBase())) event(text, 'R', var, element->getBeginLoc(), ";" + place(element->getBase()->IgnoreParenImpCasts()->getBeginLoc()));
+            if (const Slot *var = pointer_read(element->getBase())) event(text, 'R', var, element->getBeginLoc(), ";" + place(element->getBase()->IgnoreParenImpCasts()->getBeginLoc()));
             return;
         }
         if (const auto *call = dyn_cast<CallExpr>(stmt)) {
@@ -456,7 +569,7 @@ private:
             int callee_uid = callee_of(call);
             unsigned index = 0;
             for (const Expr *arg : call->arguments()) {
-                if (const VarDecl *var = tracked(arg->IgnoreParenCasts())) {
+                if (const Slot *var = tracked(arg->IgnoreParenCasts())) {
                     event(text, 'P', var, arg->getBeginLoc(), ";" + std::to_string(callee_uid) + ";" + std::to_string(index));
                 }
                 ++index;
@@ -466,14 +579,14 @@ private:
             return;
         }
         if (const auto *gone = dyn_cast<CXXDeleteExpr>(stmt)) {
-            if (const VarDecl *var = pointer_read(gone->getArgument())) event(text, 'F', var, gone->getArgument()->IgnoreParenImpCasts()->getBeginLoc());
+            if (const Slot *var = pointer_read(gone->getArgument())) event(text, 'F', var, gone->getArgument()->IgnoreParenImpCasts()->getBeginLoc());
         }
         if (isa<CXXConstructExpr>(stmt) || isa<CXXNewExpr>(stmt) || isa<CXXDeleteExpr>(stmt)) {
             havoc(text, true, stmt->getBeginLoc());
             return;
         }
         if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
-            const VarDecl *var = tracked(ref);
+            const Slot *var = tracked(ref);
             if (var == nullptr || targets_.count(ref) > 0) return;
             event(text, reads_.count(ref) > 0 ? 'U' : 'A', var, ref->getBeginLoc());
             if (reads_.count(ref) > 0 && var->getType()->isAnyPointerType() && value_leaves(ref)) event(text, 'E', var, ref->getBeginLoc());
@@ -481,14 +594,14 @@ private:
         }
         if (const auto *back = dyn_cast<ReturnStmt>(stmt)) {
             const Expr *value = back->getRetValue();
-            const VarDecl *var = value != nullptr ? tracked(value->IgnoreParenCasts()) : nullptr;
+            const Slot *var = value != nullptr ? tracked(value->IgnoreParenCasts()) : nullptr;
             text += "Q;" + std::to_string(var != nullptr ? index_of(var) : -1) + ";" + place(value != nullptr ? value->getBeginLoc() : back->getBeginLoc()) + value_class(value) + "\n";
             return;
         }
         if (const auto *lambda = dyn_cast<LambdaExpr>(stmt)) {
             for (const LambdaCapture &capture : lambda->captures()) {
                 if (!capture.capturesVariable() || capture.getCaptureKind() != LCK_ByRef) continue;
-                const VarDecl *var = tracked_var(dyn_cast<VarDecl>(capture.getCapturedVar()));
+                const Slot *var = tracked_var(dyn_cast<VarDecl>(capture.getCapturedVar()));
                 if (var != nullptr) event(text, 'A', var, capture.getLocation());
             }
         }
@@ -497,7 +610,7 @@ private:
     // Whether the value read by `ref` goes where the events do not follow it:
     // anything but a dereference, a test, a comparison, a call argument, a copy
     // into another named variable, a return value or delete.
-    bool value_leaves(const DeclRefExpr *ref) const {
+    bool value_leaves(const Expr *ref) const {
         DynTypedNode below = DynTypedNode::create<Stmt>(*ref);
         for (int guard = 0; guard < 64; ++guard) {
             auto parents = context_.getParents(below);
@@ -532,7 +645,7 @@ private:
     // The branch a block ends in, as a T line.
     void branch(const CFGBlock *block, std::string &text) {
         if (const auto *choice = dyn_cast_or_null<SwitchStmt>(block->getTerminatorStmt())) {
-            const VarDecl *var = choice->getCond() != nullptr ? tracked(choice->getCond()->IgnoreParenImpCasts()) : nullptr;
+            const Slot *var = choice->getCond() != nullptr ? tracked(choice->getCond()->IgnoreParenImpCasts()) : nullptr;
             if (var == nullptr || !var->getType()->isIntegralOrEnumerationType()) return;
             std::string cases;
             int other = -1;
@@ -591,7 +704,7 @@ private:
         if (const auto *store = dyn_cast<BinaryOperator>(plain); store != nullptr && store->getOpcode() == BO_Assign && tracked(store->getLHS()) != nullptr) {
             plain = store->getLHS()->IgnoreParens();
         }
-        if (const VarDecl *var = tracked(plain)) {
+        if (const Slot *var = tracked(plain)) {
             form = 1;
             ref = index_of(var);
             return;
@@ -643,7 +756,7 @@ private:
             if (known) {
                 const Expr *named = subject->IgnoreParenImpCasts();
                 if (const auto *store = dyn_cast<BinaryOperator>(named); store != nullptr && store->getOpcode() == BO_Assign) named = store->getLHS()->IgnoreParens();
-                if (const VarDecl *var = tracked(named)) {
+                if (const Slot *var = tracked(named)) {
                     ref = index_of(var);
                     value = number;
                     if (op == BO_EQ || op == BO_NE) {
@@ -667,15 +780,15 @@ private:
         if (!pure(plain, purity, reads)) return;
         std::string compared = ";0;0;0";
         if (const auto *binary = dyn_cast<BinaryOperator>(plain); binary != nullptr && binary->isComparisonOp() && binary->getOpcode() != BO_Cmp) {
-            const VarDecl *left = tracked(binary->getLHS()->IgnoreParenImpCasts());
-            const VarDecl *right = tracked(binary->getRHS()->IgnoreParenImpCasts());
+            const Slot *left = tracked(binary->getLHS()->IgnoreParenImpCasts());
+            const Slot *right = tracked(binary->getRHS()->IgnoreParenImpCasts());
             if (left != nullptr && right != nullptr) {
                 BinaryOperatorKind op = binary->getOpcode();
                 int code = op == BO_LT ? 1 : op == BO_LE ? 2 : op == BO_GT ? 3 : op == BO_GE ? 4 : op == BO_EQ ? 5 : 6;
                 compared = ";" + std::to_string(code) + ";" + std::to_string(index_of(left)) + ";" + std::to_string(index_of(right));
             } else if (binary->isEqualityOp() && (left != nullptr) != (right != nullptr)) {
                 // a variable against other memory: equal means the value is known there too
-                const VarDecl *named = left != nullptr ? left : right;
+                const Slot *named = left != nullptr ? left : right;
                 if (named->getType()->isAnyPointerType()) {
                     compared = std::string(binary->getOpcode() == BO_EQ ? ";7;" : ";8;") + std::to_string(index_of(named)) + ";-1";
                 }
@@ -711,10 +824,16 @@ private:
             if (unary->isIncrementDecrementOp()) return false;
             if (unary->getOpcode() == UO_Deref) purity = 2;
         }
+        if (const auto *member = dyn_cast<MemberExpr>(stmt)) {
+            if (const Slot *var = tracked(member)) {
+                reads.insert(index_of(var));
+                return true;
+            }
+        }
         if (isa<MemberExpr>(stmt) || isa<ArraySubscriptExpr>(stmt)) purity = 2;
         if (const auto *ref = dyn_cast<DeclRefExpr>(stmt)) {
             if (ref->getType().isVolatileQualified()) return false;
-            if (const VarDecl *var = tracked(ref)) {
+            if (const Slot *var = tracked(ref)) {
                 reads.insert(index_of(var));
             } else if (!isa<EnumConstantDecl>(ref->getDecl()) && !isa<FunctionDecl>(ref->getDecl())) {
                 purity = 2;
@@ -728,15 +847,18 @@ private:
 
     ASTContext &context_;
     SourceManager &sm_;
-    std::set<const DeclRefExpr *> reads_;
-    std::set<const DeclRefExpr *> targets_;
-    std::map<const VarDecl *, int> vars_;
-    std::vector<const VarDecl *> order_;
+    std::set<const Expr *> reads_;
+    std::set<const Expr *> targets_;
+    mutable std::map<std::pair<const VarDecl *, const FieldDecl *>, Slot> slots_;
+    std::set<const VarDecl *> whole_;
+    std::set<std::pair<const VarDecl *, const FieldDecl *>> used_;
+    std::map<const Slot *, int> vars_;
+    std::vector<const Slot *> order_;
     std::map<std::string, int> keys_;
     int groups_ = 0;
     std::set<const Stmt *> elements_;
     std::set<const Stmt *> split_;
-    std::map<const Stmt *, std::pair<const VarDecl *, SourceLocation>> arms_;
+    std::map<const Stmt *, std::pair<const Slot *, SourceLocation>> arms_;
     std::string conditions_;
     std::function<int(const NamedDecl *)> decl_uid_;
 };

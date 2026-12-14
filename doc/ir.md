@@ -327,8 +327,8 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   OC-0422 runs on it (`src/rules/path_rules.aiml`, with OC-0447 and OC-0172); the library facts it needs are
   a table in `src/flow/library_model.aiml` until section 7 makes them data.  For a
   project function without a summary a pointer passed to it is not followed, and a null
-  known from a test ends at the call.  Fields of
-  records are not followed yet.  The engine also follows released pointers (free, delete,
+  known from a test ends at the call.  Fields behind a pointer
+  are not followed yet.  The engine also follows released pointers (free, delete,
   a realloc that succeeded; copies share a symbol) and what a variable still holds of the
   memory and streams a call obtained, up to every return.  The three former analyses of
   the worker and their marks (`null_dereference`, `use_after_free`, `double_free`,
@@ -364,6 +364,11 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   file, line, column and reason of each hit); the others read it.  It is a derived
   table, not part of what a frontend delivers.  On the sqlite amalgamation the engine
   costs about 12 s of a 35 s run of one of its rules.
+- State (2026-12-14, fields): the graph names a scalar field of an automatic record
+  variable like a variable of its own when the function uses the record only field by
+  field (`worker/cfg_export.h`); the engine needs nothing new for it.  Fields behind a
+  pointer (`holder->buffer`), array members and records that are passed on are not
+  followed yet.
 - State (2026-12-14, summaries inside a unit): a run of the engine also gives the
   summary of the function: the result may be null, the result is memory or a stream
   the caller releases, the function does not return, and per parameter what holds on
