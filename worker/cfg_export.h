@@ -3,7 +3,9 @@
 // analyses themselves run on the AIML side (src/flow).  Included by unit_tables.h;
 // one text per function definition, one line per record, fields separated by ';':
 //
-//   C;blocks;entry;exit          the graph: number of blocks and the two end blocks
+//   C;blocks;entry;exit;scoped   the graph: number of blocks and the two end blocks;
+//                                scoped: the blocks that hold only the ends of
+//                                lifetimes (the builder adds them for L lines)
 //   V;index;decl;kind;type;pos   a local variable or parameter the events name:
 //                                its index in this function (0, 1, ...), its
 //                                declaration (uid in the unit's table), p
@@ -35,7 +37,9 @@
 //                                address of a named object or a string literal,
 //                                8: the pointer moved (++, --, +=, -=)
 //                                9: the result of a new expression that
-//                                allocates and does not return null
+//                                allocates and does not return null,
+//                                10: the address of the local object `arg`
+//                                (a key of the L lines) of this function
 //   U;var;line;col               its value is read
 //   A;var;line;col               it escapes: its address is taken, it is bound
 //                                to a reference or captured by reference
@@ -60,6 +64,27 @@
 //   M;var;line;col;line;col      as R, where the dereference is the left side of a
 //                                plain assignment: the object is written, not read
 //   N;var;line;col;callee;index  the address of the variable is an argument of a call
+//   K;var;line;col;form;other    a signed operation of int width with the variable
+//                                as an operand: form 1 +, 2 -, 3 *, 4 unary -
+//                                (also +=, -=, *=); plus 8 when the variable is
+//                                the right operand, plus 16 when `other` is a
+//                                variable, else it is the constant other operand
+//   I;var;line;col;size          the variable indexes an array of `size` elements
+//   Y;arr;line;col;index;what    a store into the local char array `arr`: at
+//                                `index` (-1 unknown) a null (what % 4 == 0), not
+//                                a null (1) or anything (2); index -2: strncpy may
+//                                leave it without a terminator, -3: it gets one,
+//                                -4: every element is set and none is null;
+//                                what / 4 is the size of the array
+//   a;ptr;line;col;text          the pointer gets memory of strlen(text) bytes
+//                                from malloc (no room for the null)
+//   c;ptr;line;col;text          a call copies the string `text` with its null to
+//                                where the pointer points (strcpy, memcpy of
+//                                strlen(text) + 1)
+//   J;arr;line;col               the call reads the char array as a string
+//   L;-1;line;col;key            the lifetime of the local object `key` ends here
+//                                (its block is left); only objects whose address
+//                                the function takes have a key (0, 1, ...)
 //   Z;-1;line;col;callee         the right operand of an integer division or
 //                                remainder is the result of a call of `callee`
 //   S;-1;line;col;width;callee   the same for the right operand of a shift
@@ -142,8 +167,13 @@ public:
         if (context_.getDiagnostics().hasUncompilableErrorOccurred()) return "";
         SourceLocation where = sm_.getSpellingLoc(fn->getLocation());
         if (where.isInvalid() || sm_.isInSystemHeader(where) || sm_.isInSystemHeader(sm_.getExpansionLoc(fn->getLocation()))) return "";
+        // the ends of lifetimes only where a pointer variable takes the address of
+        // a local object: elsewhere the graph stays as it was
+        lifetimes_.clear();
+        find_lifetimes(fn->getBody());
         CFG::BuildOptions options;
         options.setAllAlwaysAdd();
+        options.AddLifetime = !lifetimes_.empty();
         std::unique_ptr<CFG> cfg = CFG::buildCFG(fn, fn->getBody(), &context_, options);
         if (cfg == nullptr) return "";
         reads_.clear();
@@ -158,6 +188,8 @@ public:
         keys_.clear();
         conditions_.clear();
         classify(fn->getBody());
+        changed_.clear();
+        find_changed(fn->getBody());
         elements_.clear();
         arms_.clear();
         groups_ = 0;
@@ -171,8 +203,14 @@ public:
         split_conditionals(fn->getBody());
         decl_uid_ = [&decl_uid](const NamedDecl *named) { return decl_uid(named); };
         std::string blocks;
+        int scoped = 0;
         for (const CFGBlock *block : *cfg) {
             if (block == nullptr) continue;
+            bool ends_only = !block->empty();
+            for (const CFGElement &element : *block) {
+                if (!element.getAs<CFGLifetimeEnds>()) ends_only = false;
+            }
+            if (ends_only) scoped++;
             blocks += "B;" + std::to_string(block->getBlockID()) + ";";
             bool first = true;
             for (const CFGBlock::AdjacentBlock &next : block->succs()) {
@@ -185,6 +223,10 @@ public:
             blocks += "\n";
             const Stmt *last = nullptr;
             for (const CFGElement &element : *block) {
+                if (std::optional<CFGLifetimeEnds> end = element.getAs<CFGLifetimeEnds>()) {
+                    lifetime_end(*end, blocks);
+                    continue;
+                }
                 std::optional<CFGStmt> item = element.getAs<CFGStmt>();
                 if (!item) continue;
                 events(item->getStmt(), blocks);
@@ -203,7 +245,7 @@ public:
             branch(block, blocks);
         }
         std::string text = "C;" + std::to_string(cfg->getNumBlockIDs()) + ";" + std::to_string(cfg->getEntry().getBlockID()) + ";" +
-                           std::to_string(cfg->getExit().getBlockID()) + "\n";
+                           std::to_string(cfg->getExit().getBlockID()) + ";" + std::to_string(scoped) + "\n";
         for (const Slot *slot : order_) {
             QualType type = slot->type;
             const auto *param = dyn_cast<ParmVarDecl>(slot->var);
@@ -506,7 +548,12 @@ private:
     // an array variable or array member of a variable, "text".  Nothing an
     // allocation function returned.
     static bool fixed_object(const Expr *plain) {
-        if (isa<StringLiteral>(plain)) return true;
+        return isa<StringLiteral>(plain) || named_object(plain) != nullptr;
+    }
+
+    // The variable whose address `plain` is: `&var`, `&var.field`, an array
+    // variable or array member of a variable; nullptr for anything else.
+    static const VarDecl *named_object(const Expr *plain) {
         const Expr *object = nullptr;
         if (const auto *unary = dyn_cast<UnaryOperator>(plain)) {
             if (unary->getOpcode() == UO_AddrOf) object = unary->getSubExpr()->IgnoreParens();
@@ -515,16 +562,67 @@ private:
         }
         while (object != nullptr) {
             if (const auto *member = dyn_cast<MemberExpr>(object)) {
-                if (member->isArrow() || !isa<FieldDecl>(member->getMemberDecl())) return false;
+                if (member->isArrow() || !isa<FieldDecl>(member->getMemberDecl())) return nullptr;
                 object = member->getBase()->IgnoreParens();
             } else if (const auto *ref = dyn_cast<DeclRefExpr>(object)) {
                 const auto *var = dyn_cast<VarDecl>(ref->getDecl());
-                return var != nullptr && !var->getType()->isReferenceType();
+                return var != nullptr && !var->getType()->isReferenceType() ? var : nullptr;
             } else {
-                return false;
+                return nullptr;
             }
         }
-        return false;
+        return nullptr;
+    }
+
+    // The key of an automatic object of a block whose address `plain` is, -1 for
+    // anything else.
+    int local_key(const Expr *plain) const {
+        const VarDecl *var = named_object(plain);
+        auto found = var != nullptr ? lifetimes_.find(var) : lifetimes_.end();
+        return found != lifetimes_.end() ? found->second : -1;
+    }
+
+    // The automatic objects (not parameters) whose address a pointer variable
+    // takes get a key: `p = &var`, `p = &var.field`, `p = array` and the same in
+    // an initialiser.
+    void find_lifetimes(const Stmt *body) {
+        std::vector<const Stmt *> work{body};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (const auto *store = dyn_cast<BinaryOperator>(stmt); store != nullptr && store->getOpcode() == BO_Assign) key_local(store->getRHS());
+            if (const auto *decls = dyn_cast<DeclStmt>(stmt)) {
+                for (const Decl *one : decls->decls()) {
+                    const auto *local = dyn_cast<VarDecl>(one);
+                    if (local != nullptr && local->getType()->isAnyPointerType()) key_local(local->getInit());
+                }
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+    }
+
+    // A key for the automatic object whose address `value` is.
+    void key_local(const Expr *value) {
+        if (value == nullptr || !value->getType()->isAnyPointerType()) return;
+        const VarDecl *var = named_object(value->IgnoreParenCasts());
+        if (var == nullptr || !var->hasLocalStorage() || isa<ParmVarDecl>(var) || lifetimes_.count(var) != 0) return;
+        int key = static_cast<int>(lifetimes_.size());
+        lifetimes_[var] = key;
+    }
+
+    // An L line where the lifetime of a keyed object ends.
+    void lifetime_end(const CFGLifetimeEnds &end, std::string &text) const {
+        auto found = lifetimes_.find(end.getVarDecl());
+        if (found == lifetimes_.end()) return;
+        const Stmt *trigger = end.getTriggerStmt();
+        SourceLocation loc = end.getVarDecl()->getLocation();
+        if (const auto *block = dyn_cast_or_null<CompoundStmt>(trigger)) {
+            loc = block->getRBracLoc();
+        } else if (trigger != nullptr) {
+            loc = trigger->getBeginLoc();
+        }
+        text += "L;-1;" + place(loc) + ";" + std::to_string(found->second) + ";0\n";
     }
 
     // A pointer expression that is null in some cases by itself: a dynamic_cast
@@ -548,6 +646,315 @@ private:
         return decl_uid_(callee);
     }
 
+    // A local char array whose terminator the events follow (Y and J lines);
+    // its size, 0 for any other variable.
+    uint64_t string_size(const VarDecl *var) const {
+        if (var == nullptr || !var->hasLocalStorage() || isa<ParmVarDecl>(var) || var->isInvalidDecl() || var->getType().isVolatileQualified()) return 0;
+        const ConstantArrayType *array = context_.getAsConstantArrayType(var->getType());
+        if (array == nullptr || !array->getElementType()->isCharType()) return 0;
+        uint64_t size = array->getSize().getZExtValue();
+        return size <= 1000000 ? size : 0;
+    }
+
+    // The first null of the initialiser of a string array when every element
+    // from there on is null (the padding), -1 without a null, -2 unknown.
+    long long first_null(const VarDecl *var, uint64_t size) const {
+        const Expr *init = var->getInit();
+        if (init == nullptr) return -2;
+        init = init->IgnoreParenImpCasts();
+        if (const auto *list = dyn_cast<InitListExpr>(init); list != nullptr && list->getNumInits() == 1 && isa<StringLiteral>(list->getInit(0)->IgnoreParenImpCasts())) {
+            init = list->getInit(0)->IgnoreParenImpCasts();
+        }
+        if (const auto *literal = dyn_cast<StringLiteral>(init)) {
+            if (literal->getCharByteWidth() != 1) return -2;
+            llvm::StringRef bytes = literal->getString();
+            if (bytes.find('\0') != llvm::StringRef::npos) return -2;
+            return bytes.size() < size ? static_cast<long long>(bytes.size()) : -1;
+        }
+        const auto *list = dyn_cast<InitListExpr>(init);
+        if (list == nullptr) return -2;
+        for (unsigned index = 0; index < list->getNumInits(); ++index) {
+            long long value = 0;
+            if (!constant(list->getInit(index), value) || value == 0) return -2;
+        }
+        return list->getNumInits() < size ? static_cast<long long>(list->getNumInits()) : -1;
+    }
+
+    // The library function a call names, "" for another call.
+    std::string library_name(const CallExpr *call) const {
+        const FunctionDecl *callee = call->getDirectCallee();
+        if (callee == nullptr || !callee->getDeclName().isIdentifier()) return "";
+        SourceLocation where = callee->getCanonicalDecl()->getLocation();
+        if (!sm_.isInSystemHeader(where) && callee->getBuiltinID() == 0) return "";
+        return callee->getName().str();
+    }
+
+    // The arguments a printf-like format reads as strings without a precision.
+    static std::set<unsigned> format_strings(const CallExpr *call, unsigned format) {
+        std::set<unsigned> strings;
+        if (format >= call->getNumArgs()) return strings;
+        const auto *literal = dyn_cast<StringLiteral>(call->getArg(format)->IgnoreParenImpCasts());
+        if (literal == nullptr || literal->getCharByteWidth() != 1) return strings;
+        llvm::StringRef text = literal->getString();
+        unsigned arg = format + 1;
+        for (size_t pos = 0; pos < text.size(); ++pos) {
+            if (text[pos] != '%') continue;
+            ++pos;
+            if (pos < text.size() && text[pos] == '%') continue;
+            while (pos < text.size() && llvm::StringRef("-+ #0'").contains(text[pos])) ++pos;
+            if (pos < text.size() && text[pos] == '*') { ++arg; ++pos; }
+            while (pos < text.size() && isdigit(static_cast<unsigned char>(text[pos]))) ++pos;
+            bool precision = false;
+            if (pos < text.size() && text[pos] == '.') {
+                precision = true;
+                ++pos;
+                if (pos < text.size() && text[pos] == '*') { ++arg; ++pos; }
+                while (pos < text.size() && isdigit(static_cast<unsigned char>(text[pos]))) ++pos;
+            }
+            while (pos < text.size() && llvm::StringRef("hlLqjzt").contains(text[pos])) ++pos;
+            if (pos >= text.size()) break;
+            if (text[pos] == 's' && !precision) strings.insert(arg);
+            ++arg;
+        }
+        return strings;
+    }
+
+    // What a call does with string array argument `index` (`size` elements):
+    // 'J' it reads it as a string; a store code for a Y line (-2 strncpy may
+    // leave it without a terminator, -3 it gets one, -4 every element is filled
+    // and none is null, -1 anything); 'A' unknown.
+    int string_call(const CallExpr *call, unsigned index, uint64_t size) const {
+        std::string name = library_name(call);
+        static const std::set<std::string> readers = {"strlen", "strchr", "strrchr", "strdup", "puts", "atoi", "atol", "atoll", "atof",
+                                                      "strtol", "strtoul", "strtoll", "strtoull", "strtod", "strtof", "strtold", "fputs"};
+        static const std::set<std::string> second = {"strcpy", "strcat", "stpcpy"};
+        static const std::set<std::string> both = {"strcmp", "strstr", "strspn", "strcspn", "strpbrk", "strcoll"};
+        static const std::map<std::string, unsigned> formats = {{"printf", 0}, {"fprintf", 1}, {"sprintf", 1}, {"snprintf", 2}, {"dprintf", 1}};
+        static const std::set<std::string> terminating = {"strcpy", "strcat", "stpcpy", "sprintf", "snprintf", "fgets", "strncat", "vsnprintf", "vsprintf"};
+        if (name.empty()) return 'A';
+        if ((readers.count(name) > 0 && index == 0) || (second.count(name) > 0 && index == 1) || both.count(name) > 0) return 'J';
+        auto format = formats.find(name);
+        if (format != formats.end() && format_strings(call, format->second).count(index) > 0) return 'J';
+        if (index == 0 && terminating.count(name) > 0) return -3;
+        long long count = 0;
+        bool known = call->getNumArgs() == 3 && constant(call->getArg(2), count);
+        if (index == 0 && name == "strncpy") return known && count >= static_cast<long long>(size) ? -2 : -1;
+        if (index == 0 && (name == "memcpy" || name == "memmove")) {
+            const auto *literal = dyn_cast<StringLiteral>(call->getArg(1)->IgnoreParenImpCasts());
+            if (!known || literal == nullptr || literal->getCharByteWidth() != 1) return -1;
+            llvm::StringRef bytes = literal->getString();
+            size_t zero = bytes.find('\0');
+            if (zero == llvm::StringRef::npos) zero = bytes.size();
+            if (static_cast<long long>(zero) < count) return -3;
+            return count == static_cast<long long>(size) ? -4 : -1;
+        }
+        if (index == 0 && name == "memset") {
+            long long fill = 0;
+            if (!known || call->getNumArgs() != 3 || !constant(call->getArg(1), fill)) return -1;
+            if (fill == 0) return count > 0 ? -3 : -1;
+            return count == static_cast<long long>(size) ? -4 : -1;
+        }
+        static const std::set<std::string> bounded = {"memcmp", "memchr", "strncmp", "strnlen", "fwrite", "write", "send"};
+        if (bounded.count(name) > 0) return 0;
+        return 'A';
+    }
+
+    // The events of a string array: its initialiser (D, class 1: the first
+    // null, -1 none), stores into it (Y), reads as a string (J), other uses (A).
+    void string_events(const Stmt *stmt, std::string &text) {
+        if (const auto *decls = dyn_cast<DeclStmt>(stmt)) {
+            for (const Decl *one : decls->decls()) {
+                const auto *var = dyn_cast<VarDecl>(one);
+                uint64_t size = string_size(var);
+                if (size == 0) continue;
+                long long first = first_null(var, size);
+                if (first == -2) continue;
+                event(text, 'D', slot_of(var, nullptr, var->getType()), var->getLocation(), ";1;" + std::to_string(first));
+            }
+            return;
+        }
+        const auto *ref = dyn_cast<DeclRefExpr>(stmt);
+        if (ref == nullptr || ref->refersToEnclosingVariableOrCapture()) return;
+        const auto *var = dyn_cast<VarDecl>(ref->getDecl());
+        uint64_t size = string_size(var);
+        if (size == 0) return;
+        const Slot *slot = slot_of(var, nullptr, var->getType());
+        // the user of the array, past parentheses and the decay
+        const Expr *self = ref;
+        const Stmt *user = nullptr;
+        for (int guard = 0; guard < 8; ++guard) {
+            auto parents = context_.getParents(*self);
+            if (parents.empty()) break;
+            user = parents[0].get<Stmt>();
+            const auto *decay = dyn_cast_or_null<ImplicitCastExpr>(user);
+            if (!isa_and_nonnull<ParenExpr>(user) && (decay == nullptr || (decay->getCastKind() != CK_ArrayToPointerDecay && decay->getCastKind() != CK_NoOp && decay->getCastKind() != CK_BitCast))) break;
+            self = cast<Expr>(user);
+            user = nullptr;
+        }
+        std::string where = ";" + std::to_string(size);
+        if (const auto *element = dyn_cast_or_null<ArraySubscriptExpr>(user); element != nullptr && element->getBase()->IgnoreParenImpCasts() == ref) {
+            auto parents = context_.getParents(*element);
+            const Stmt *above = parents.empty() ? nullptr : parents[0].get<Stmt>();
+            const auto *store = dyn_cast_or_null<BinaryOperator>(above);
+            bool plain_store = store != nullptr && store->getOpcode() == BO_Assign && store->getLHS() == element;
+            bool other_store = (store != nullptr && store->isCompoundAssignmentOp() && store->getLHS() == element) ||
+                               (isa_and_nonnull<UnaryOperator>(above) && cast<UnaryOperator>(above)->isIncrementDecrementOp());
+            if (isa_and_nonnull<UnaryOperator>(above) && cast<UnaryOperator>(above)->getOpcode() == UO_AddrOf) {
+                event(text, 'A', slot, ref->getBeginLoc());
+                return;
+            }
+            if (!plain_store && !other_store) return;
+            long long index = -1;
+            if (!constant(element->getIdx(), index) || index < 0 || index >= static_cast<long long>(size)) index = -1;
+            long long value = 0;
+            int kind = 2;
+            if (plain_store && constant(store->getRHS(), value)) kind = value == 0 ? 0 : 1;
+            text += "Y;" + std::to_string(index_of(slot)) + ";" + place(element->getBeginLoc()) + ";" + std::to_string(index) + ";" + std::to_string(kind + 4 * static_cast<long long>(size)) + "\n";
+            return;
+        }
+        if (const auto *call = dyn_cast_or_null<CallExpr>(user)) {
+            for (unsigned index = 0; index < call->getNumArgs(); ++index) {
+                if (call->getArg(index)->IgnoreParenImpCasts() != ref) continue;
+                int what = string_call(call, index, size);
+                if (what == 0) return;
+                if (what == 'J') {
+                    event(text, 'J', slot, ref->getBeginLoc());
+                } else if (what == 'A') {
+                    event(text, 'A', slot, ref->getBeginLoc());
+                } else {
+                    text += "Y;" + std::to_string(index_of(slot)) + ";" + place(ref->getBeginLoc()) + ";" + std::to_string(what) + ";" + std::to_string(2 + 4 * static_cast<long long>(size)) + "\n";
+                }
+                return;
+            }
+        }
+        if (isa_and_nonnull<UnaryExprOrTypeTraitExpr>(user)) return;
+        event(text, 'A', slot, ref->getBeginLoc());
+    }
+
+    // The string variable whose strlen `expr` is: `strlen(s)`, or a local
+    // integer set once to that and never changed; nullptr for anything else.
+    const Slot *strlen_of(const Expr *expr, int depth = 0) const {
+        if (expr == nullptr || depth > 2) return nullptr;
+        const Expr *plain = expr->IgnoreParenImpCasts();
+        if (const auto *call = dyn_cast<CallExpr>(plain)) {
+            if (call->getNumArgs() != 1 || library_name(call) != "strlen") return nullptr;
+            return tracked(call->getArg(0)->IgnoreParenCasts());
+        }
+        const auto *ref = dyn_cast<DeclRefExpr>(plain);
+        const auto *var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        if (var == nullptr || !var->hasLocalStorage() || isa<ParmVarDecl>(var) || var->getInit() == nullptr || !var->getType()->isIntegerType()) return nullptr;
+        if (changed_.count(var) > 0) return nullptr;
+        return strlen_of(var->getInit(), depth + 1);
+    }
+
+    // The local variables a statement of the body assigns, increments or
+    // takes the address of (strlen_of leaves them out).
+    void find_changed(const Stmt *body) {
+        std::vector<const Stmt *> work{body};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            const Expr *target = nullptr;
+            if (const auto *binary = dyn_cast<BinaryOperator>(stmt); binary != nullptr && binary->isAssignmentOp()) target = binary->getLHS();
+            if (const auto *unary = dyn_cast<UnaryOperator>(stmt); unary != nullptr && (unary->isIncrementDecrementOp() || unary->getOpcode() == UO_AddrOf)) target = unary->getSubExpr();
+            if (const auto *ref = target != nullptr ? dyn_cast<DeclRefExpr>(target->IgnoreParenImpCasts()) : nullptr) {
+                if (const auto *var = dyn_cast<VarDecl>(ref->getDecl())) changed_.insert(var);
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+    }
+
+    // An `a` line where a pointer variable gets memory of strlen(s) bytes from
+    // malloc, a `c` line where a call copies the string s with its null into
+    // what a pointer variable points to (strcpy, memcpy of strlen(s) + 1).
+    void length_events(const Stmt *stmt, std::string &text) {
+        const Expr *value = nullptr;
+        const Slot *target = nullptr;
+        if (const auto *decls = dyn_cast<DeclStmt>(stmt); decls != nullptr && decls->isSingleDecl()) {
+            const auto *var = dyn_cast<VarDecl>(decls->getSingleDecl());
+            if (var != nullptr && var->getType()->isAnyPointerType()) {
+                target = tracked_var(var);
+                value = var->getInit();
+            }
+        } else if (const auto *store = dyn_cast<BinaryOperator>(stmt); store != nullptr && store->getOpcode() == BO_Assign) {
+            target = tracked(store->getLHS());
+            value = store->getRHS();
+        }
+        if (target != nullptr && value != nullptr) {
+            const auto *call = dyn_cast<CallExpr>(value->IgnoreParenCasts());
+            const Slot *text_var = call != nullptr && call->getNumArgs() == 1 && library_name(call) == "malloc" ? strlen_of(call->getArg(0)) : nullptr;
+            if (text_var != nullptr) text += "a;" + std::to_string(index_of(target)) + ";" + place(stmt->getBeginLoc()) + ";" + std::to_string(index_of(text_var)) + ";0\n";
+            return;
+        }
+        const auto *call = dyn_cast<CallExpr>(stmt);
+        if (call == nullptr || call->getNumArgs() < 2) return;
+        std::string name = library_name(call);
+        const Slot *dest = tracked(call->getArg(0)->IgnoreParenCasts());
+        const Slot *source = tracked(call->getArg(1)->IgnoreParenCasts());
+        if (dest == nullptr || source == nullptr) return;
+        bool whole = name == "strcpy" && call->getNumArgs() == 2;
+        if ((name == "memcpy" || name == "memmove") && call->getNumArgs() == 3) {
+            const auto *sum = dyn_cast<BinaryOperator>(call->getArg(2)->IgnoreParenImpCasts());
+            long long one = 0;
+            whole = sum != nullptr && sum->getOpcode() == BO_Add && constant(sum->getRHS(), one) && one == 1 && strlen_of(sum->getLHS()) == source;
+        }
+        if (whole) text += "c;" + std::to_string(index_of(dest)) + ";" + place(call->getArg(0)->getBeginLoc()) + ";" + std::to_string(index_of(source)) + ";0\n";
+    }
+
+    // An integer constant of the range of a 32-bit int (constant() keeps a margin).
+    bool int_constant(const Expr *expr, long long &value) const {
+        if (expr == nullptr || expr->isValueDependent() || expr->getType().isNull()) return false;
+        const Expr *plain = expr->IgnoreParenCasts();
+        if (!plain->getType()->isIntegralOrEnumerationType()) return false;
+        Expr::EvalResult result;
+        if (!plain->EvaluateAsInt(result, context_, Expr::SE_NoSideEffects) || !result.Val.isInt()) return false;
+        llvm::APSInt number = result.Val.getInt();
+        if (!number.isRepresentableByInt64()) return false;
+        value = number.getExtValue();
+        return value >= -2147483648LL && value <= 2147483647LL;
+    }
+
+    // A K line: a signed operation of int width (+, -, *, their compound
+    // assignments, unary -) with a tracked variable as an operand and a constant
+    // or another tracked variable as the other.
+    void arithmetic(const Stmt *stmt, std::string &text) {
+        const auto *expr = dyn_cast<Expr>(stmt);
+        if (expr == nullptr || expr->isValueDependent() || expr->isTypeDependent()) return;
+        QualType type = expr->getType();
+        const Expr *left = nullptr;
+        const Expr *right = nullptr;
+        int form = 0;
+        if (const auto *binary = dyn_cast<BinaryOperator>(expr)) {
+            BinaryOperatorKind code = binary->getOpcode();
+            if (code == BO_Add || code == BO_AddAssign) form = 1;
+            if (code == BO_Sub || code == BO_SubAssign) form = 2;
+            if (code == BO_Mul || code == BO_MulAssign) form = 3;
+            if (const auto *compound = dyn_cast<CompoundAssignOperator>(binary)) type = compound->getComputationResultType();
+            left = binary->getLHS();
+            right = binary->getRHS();
+        } else if (const auto *unary = dyn_cast<UnaryOperator>(expr); unary != nullptr && unary->getOpcode() == UO_Minus) {
+            form = 4;
+            left = unary->getSubExpr();
+        }
+        if (form == 0 || type.isNull() || !type->isSignedIntegerType() || context_.getTypeSize(type) != 32) return;
+        if (!left->getType()->isIntegerType() || (right != nullptr && !right->getType()->isIntegerType())) return;
+        const Slot *one = tracked(left->IgnoreParenImpCasts());
+        const Slot *two = right != nullptr ? tracked(right->IgnoreParenImpCasts()) : nullptr;
+        long long number = 0;
+        std::string line;
+        if (one != nullptr && right == nullptr) {
+            line = std::to_string(index_of(one)) + ";" + place(expr->getBeginLoc()) + ";" + std::to_string(form) + ";0";
+        } else if (one != nullptr && two != nullptr) {
+            line = std::to_string(index_of(one)) + ";" + place(expr->getBeginLoc()) + ";" + std::to_string(form + 16) + ";" + std::to_string(index_of(two));
+        } else if (one != nullptr && int_constant(right, number)) {
+            line = std::to_string(index_of(one)) + ";" + place(expr->getBeginLoc()) + ";" + std::to_string(form) + ";" + std::to_string(number);
+        } else if (two != nullptr && right != nullptr && int_constant(left, number)) {
+            line = std::to_string(index_of(two)) + ";" + place(expr->getBeginLoc()) + ";" + std::to_string(form + 8) + ";" + std::to_string(number);
+        }
+        if (!line.empty()) text += "K;" + line + "\n";
+    }
+
     // A D event with the class of the assigned value (nullptr: any value).
     void define(std::string &text, const Slot *var, SourceLocation loc, const Expr *value) {
         event(text, 'D', var, loc, value_class(value));
@@ -562,7 +969,7 @@ private:
             more = ";0;0";
         } else if (sometimes_null(value->IgnoreParenImpCasts())) {
             more = ";5;0";
-        } else if (constant(value, number)) {
+        } else if (constant(value, number) || int_constant(value, number)) {
             more = ";1;" + std::to_string(number);
         } else if (const auto *fresh = dyn_cast<CXXNewExpr>(plain); fresh != nullptr && fresh->getNumPlacementArgs() == 0 && !fresh->shouldNullCheckAllocation()) {
             more = ";9;0";
@@ -570,6 +977,8 @@ private:
             more = ";2;" + std::to_string(callee_of(call));
         } else if (const Slot *from = tracked(plain)) {
             more = ";3;" + std::to_string(index_of(from));
+        } else if (int key = local_key(plain); key >= 0) {
+            more = ";10;" + std::to_string(key);
         } else if (fixed_object(plain)) {
             more = ";7;0";
         } else if (address(plain)) {
@@ -580,7 +989,10 @@ private:
 
     void events(const Stmt *stmt, std::string &text) {
         if (stmt == nullptr) return;
+        arithmetic(stmt, text);
+        string_events(stmt, text);
         plain_events(stmt, text);
+        length_events(stmt, text);
         if (errno_of_) {
             int what = errno_of_(stmt);
             if (what > 0) {
@@ -669,6 +1081,7 @@ private:
         }
         if (const auto *element = dyn_cast<ArraySubscriptExpr>(stmt)) {
             if (const Slot *var = pointer_read(element->getBase())) event(text, stored_to(element) ? 'M' : 'R', var, element->getBeginLoc(), ";" + place(element->getBase()->IgnoreParenImpCasts()->getBeginLoc()));
+            bounded_index(element, text);
             return;
         }
         if (const auto *call = dyn_cast<CallExpr>(stmt)) {
@@ -730,6 +1143,39 @@ private:
 
     // Whether `access` is the left side of a plain assignment: the object is
     // written, not read.
+    // An I line: a tracked variable indexes an array of known size.  Left out:
+    // `&array[index]` (one past the end is an address), the last member of a
+    // record (a flexible array in the old style).
+    void bounded_index(const ArraySubscriptExpr *element, std::string &text) {
+        const Expr *base = element->getBase()->IgnoreParenImpCasts();
+        const ConstantArrayType *array = context_.getAsConstantArrayType(base->getType());
+        if (array == nullptr || base->getType()->isDependentType()) return;
+        uint64_t size = array->getSize().getZExtValue();
+        if (size == 0 || size > 2000000000ULL) return;
+        if (const auto *member = dyn_cast<MemberExpr>(base)) {
+            const auto *field = dyn_cast<FieldDecl>(member->getMemberDecl());
+            if (field == nullptr) return;
+            const RecordDecl *record = field->getParent();
+            const FieldDecl *last = nullptr;
+            for (const FieldDecl *each : record->fields()) last = each;
+            if (last == field) return;
+        }
+        const Expr *index = element->getIdx()->IgnoreParenImpCasts();
+        if (!index->getType()->isIntegerType()) return;
+        const Slot *var = tracked(index);
+        if (var == nullptr) return;
+        DynTypedNode below = DynTypedNode::create<Stmt>(*element);
+        for (int guard = 0; guard < 8; ++guard) {
+            auto parents = context_.getParents(below);
+            if (parents.empty()) break;
+            const Stmt *user = parents[0].get<Stmt>();
+            if (const auto *unary = dyn_cast_or_null<UnaryOperator>(user); unary != nullptr && unary->getOpcode() == UO_AddrOf) return;
+            if (user == nullptr || !isa<ParenExpr>(user)) break;
+            below = parents[0];
+        }
+        event(text, 'I', var, index->getBeginLoc(), ";" + std::to_string(size));
+    }
+
     bool stored_to(const Expr *access) const {
         DynTypedNode below = DynTypedNode::create<Stmt>(*access);
         for (int guard = 0; guard < 8; ++guard) {
@@ -848,6 +1294,11 @@ private:
     // negation of that form.  form stays 0 when nothing can be said.
     void atom(const Expr *condition, bool &flip, int &form, int &ref, long long &value) {
         const Expr *plain = condition->IgnoreParenImpCasts();
+        // `static_cast<bool>(x)`, `(bool)x`: as x (the C++ expansion of assert)
+        if (const auto *cast = dyn_cast<ExplicitCastExpr>(plain); cast != nullptr && cast->getType()->isBooleanType()) {
+            atom(cast->getSubExpr(), flip, form, ref, value);
+            return;
+        }
         if (const auto *unary = dyn_cast<UnaryOperator>(plain); unary != nullptr && unary->getOpcode() == UO_LNot) {
             flip = !flip;
             atom(unary->getSubExpr(), flip, form, ref, value);
@@ -1015,6 +1466,10 @@ private:
     bool resetting_ = false;
     std::set<std::pair<const VarDecl *, const FieldDecl *>> used_;
     std::map<const Slot *, int> vars_;
+    // the automatic objects whose address the function takes, by key
+    std::map<const VarDecl *, int> lifetimes_;
+    // the locals a statement assigns, increments or takes the address of
+    std::set<const VarDecl *> changed_;
     std::vector<const Slot *> order_;
     std::map<std::string, int> keys_;
     int groups_ = 0;

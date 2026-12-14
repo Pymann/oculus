@@ -1,12 +1,14 @@
 # OC-0438 math_domain_checked, OC-0444 no_signed_overflow and OC-0442
 # no_unsigned_wrap (catalogue in Pymann/coding-rules). Read the marks math_domain,
-# signed_overflow and unsigned_wrap (doc/ir.md).
+# signed_overflow and unsigned_wrap (doc/ir.md); OC-0444 also the path engine's
+# hits of reason 18 (src/flow/path_engine.aiml).
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
 - import: "src/rules/rule.aiml"
 - import: "src/rules/rule_kit.aiml"
 - import: "src/rules/lexical_comments.aiml"
+- import: "src/rules/path_rules.aiml"
 
 - class:
     name: MathDomainRule
@@ -41,6 +43,7 @@
           return: void
           body:
             - call: [mark_findings, unit, "signed_overflow", 444, "this signed operation overflows for the known values of its operands; the behaviour is undefined", out]
+            - call: [path_findings_new, unit, 444, 18, 18, out]
 
 - class:
     name: UnsignedWrapRule

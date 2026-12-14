@@ -406,6 +406,43 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   the call reports it there, also in another unit.  Paths stay apart, so a reset and
   a test under the same condition are no finding.  The worker no longer marks
   `errno_not_reset`.
+- Lifetimes (OC-0335): where a pointer variable takes the address of a local object
+  (`p = &local`, `p = &local.field`, `p = array`, also in an initialiser), the exporter
+  gives that object a key, the definition class 10 with the key, and builds the
+  graph with the ends of lifetimes: an `L` line where the object's block is left (at
+  its closing brace, a `break`, `continue` or `goto`).  Other functions keep the graph
+  without them.  From an `L` line on, every pointer to that object dangles, and an
+  access through it is a finding; copies carry the state, a new value ends it.  The
+  worker's mark `dead_object_access` stays for the plain nested blocks; the engine adds
+  branches, loops, switches, copies and arrays.
+- Signed overflow (OC-0444): a `K` line names a signed operation of int width (`+`,
+  `-`, `*`, their compound assignments, unary `-`) with a tracked variable as an
+  operand and a constant or another tracked variable as the other.  Where the
+  operands are numbers on a path, the engine computes the result in 64 bits and
+  reports it when it leaves the range of int.  Definitions carry constants of the
+  whole int range for this.  The worker's mark `signed_overflow` stays for
+  operations on constants and unchanged locals.
+- Array indexes (OC-0130): an `I` line says that a tracked variable indexes an array
+  of known size (not `&array[i]`, not the last member of a record, which may be a
+  flexible array in the old style).  The engine reports an index that is a number
+  outside the array on a path, when that number comes from a definition (an index
+  known only from `i == j` is left out), and, as "may", an index behind a test whose
+  upper bound lets the size through (`i <= size`).
+- Terminators (OC-0474): a local char array is a variable of the engine too.  Its
+  initialiser gives the first null when the rest is padding (`D`, class 1, -1 for
+  none); `Y` lines are stores into it (a null or not at a known index, or what a
+  library call did: strncpy to the full size, strcpy and the like, memcpy or memset
+  over every element); a `J` line is a call that reads it as a string (strlen,
+  puts, `%s` without a precision and the like).  A read without a null on the path
+  is a finding, after a strncpy to the full size a "may".  Any other use of the
+  array makes its state unknown.
+- Short buffers (OC-0473): an `a` line says that a pointer gets memory of strlen(s)
+  bytes from malloc (also through a local set once to strlen(s)); a `c` line that a
+  call copies s with its null to where a pointer points (strcpy, memcpy of the
+  length plus one).  When the memory the pointer holds on the path is such an
+  allocation for the same s, the copy is a finding; copies of the pointer carry it.
+- Conditions: an explicit cast to bool (`static_cast<bool>(x)`, the C++ expansion
+  of `assert`) is read as its operand, so a failed assert ends the path as in C.
 - A summary says per parameter whether the first access through it is a read (the
   exporter marks a dereference that only stores as an `M` line).  The address of a
   local that has no value yet, given to a function that reads through that argument

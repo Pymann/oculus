@@ -22,7 +22,15 @@
 # in bits of the shifted operand), 11 the address of the variable is an argument
 # (ev_one the callee, ev_two the argument's index).  ev_write is 1 for a
 # dereference that only stores into the object.  13 what a statement does to
-# errno (ev_var -1, ev_one the class of the O line, ev_two the callee).  A dereference has the place where the
+# errno (ev_var -1, ev_one the class of the O line, ev_two the callee), 14 the
+# block of the local object with key ev_one is left (an L line), 15 a signed
+# operation of int width with the variable as an operand (a K line: ev_one the
+# form, ev_two the other operand), 16 the variable indexes an array of ev_one
+# elements (an I line), 17 a store into a local char array (a Y line: ev_one the
+# index or what the call did, ev_two what was stored plus 4 times the size), 18 the
+# array is read as a string (a J line), 19 the pointer gets memory of the length
+# of string variable ev_one from malloc (an `a` line), 20 a call copies that string
+# with its null to where the pointer points (a `c` line).  A dereference has the place where the
 # variable is named in ev_one (line) and ev_two (column).
 #
 # A block that ends in a branch on a condition has cond_form > 0: cond_true and
@@ -45,6 +53,8 @@
     name: FlowCfg
     fields:
       - [block_count, i32, 0]
+      # the blocks that only end lifetimes (added for the L lines)
+      - [scope_blocks, i32, 0]
       - [entry, i32, -1]
       - [exit, i32, -1]
       - [var_decl, list<i32>]
@@ -134,6 +144,7 @@
       - set: [cfg.block_count, { call: [cfg_field, parts, 1, 0] }]
       - set: [cfg.entry, { call: [cfg_field, parts, 2, -1] }]
       - set: [cfg.exit, { call: [cfg_field, parts, 3, -1] }]
+      - set: [cfg.scope_blocks, { call: [cfg_field, parts, 4, 0] }]
       - decl: [bix, i32, 0]
       - while:
           condition: { lt: [bix, cfg.block_count] }
@@ -265,7 +276,7 @@
       - decl: [lines, list<string>, { call: [text.split, "\n"] }]
       - decl: [current, i32, -1]
       # the event tags in the order of their kinds, and the other line tags
-      - decl: [events, string, "DUARPHFEQZSNMO"]
+      - decl: [events, string, "DUARPHFEQZSNMOLKIYJac"]
       - decl: [tags, string, "CVBTXWG"]
       - decl: [lix, i32, 0]
       - while:

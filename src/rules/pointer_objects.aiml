@@ -1,12 +1,14 @@
 # OC-0130, OC-0131, OC-0132 for known objects (catalogue in Pymann/coding-rules).
 # Read the marks array_out_of_bounds, pointer_difference_objects and
-# pointer_order_objects (doc/ir.md).
+# pointer_order_objects (doc/ir.md).  OC-0130 also the path engine's hits of
+# reasons 19 and 20 (src/flow/path_engine.aiml).
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
 - import: "src/rules/rule.aiml"
 - import: "src/rules/rule_kit.aiml"
 - import: "src/rules/lexical_comments.aiml"
+- import: "src/rules/path_rules.aiml"
 
 - class:
     name: PointerArithInBoundsRule
@@ -24,6 +26,7 @@
           return: void
           body:
             - call: [mark_findings, unit, "array_out_of_bounds", 130, "this index or offset leaves the array; valid are 0 to the last element (and one past the end for an address that is not read)", out]
+            - call: [path_findings_new, unit, 130, 19, 20, out]
 
 - class:
     name: PointerSubtractionSameArrayRule

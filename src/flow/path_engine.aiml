@@ -12,6 +12,10 @@
 #   9 released if the call it was passed to succeeded (realloc; P: the event
 #     that assigned the result of that call, -1 before)
 #   10 no value yet (declared without an initialiser)
+# What kind 2 (not zero) carries: 1 the address of a named object, 2 a moved
+# pointer, 3 memory from new, 16 + K the address of the local object with key K
+# (an L line of the graph), -2 - E the address of a local object whose block was
+# left at event E (dangling).
 # and a symbol: variables with the same symbol (not 0) hold the same pointer,
 # because one was copied from the other.  And what it holds: the event (plus 1)
 # of the call that obtained memory or a stream which is not released yet, 0 for
@@ -28,7 +32,14 @@
 # released pointer that is dereferenced or passed to a call (reason 4) or
 # released again (reason 5); hit_origin is the event of the first release.  And
 # a return while a variable still holds what a call obtained (reason 6;
-# hit_origin the event of that call).  hit_since says for every hit where the
+# hit_origin the event of that call).  And a pointer to a local object
+# dereferenced after the object's block was left (reason 17; hit_origin the event
+# where the block was left).  And a signed operation of int width whose operands
+# are numbers on a path and whose result does not fit (reason 18).  And an array
+# index outside the array on a path (reason 19) or behind a test whose upper bound
+# lies past the end (reason 20).  And a local char array read as a string without
+# a null (reason 21) or after strncpy filled it (reason 22).  And a string copied
+# with its null into memory of its length only (reason 23).  hit_since says for every hit where the
 # state behind it was set: the assignment, the test, the release, the call.
 #
 # The caller says what it knows of the callees, by declaration uid: callee_facts
@@ -51,6 +62,16 @@
 # call, because the callee may test the pointer and not return.
 
 - import: "src/flow/flow_cfg.aiml"
+
+# The payload of a pointer that is not zero (kind 2) says it is the address of an
+# object: a named object (1), a local object (16 + key) or one whose block was
+# left (-2 - event).
+- def:
+    name: path_object_payload
+    args: [[payload, i32]]
+    return: bool
+    body:
+      - return: { "||": [{ eq: [payload, 1] }, { gte: [payload, 16] }, { lte: [payload, -2] }] }
 
 - class:
     name: PathEngine
@@ -129,6 +150,10 @@
       - [cur, list<i32>, null]
       - [base, list<i32>, null]
       - [escaped, list<i32>, null]
+      # the allocations of strlen(s) bytes: the event that obtained the memory
+      # and the string variable s
+      - [short_site, list<i32>, null]
+      - [short_text, list<i32>, null]
     methods:
       - def:
           name: put
@@ -239,7 +264,7 @@
             # does this path return null: surely, or in some cases
             - decl: [surely, bool, { "&&": [{ eq: [one, 1] }, { eq: [two, 0] }] }]
             - decl: [maybe, bool, { eq: [one, 5] }]
-            - decl: [fixed, bool, { eq: [one, 7] }]
+            - decl: [fixed, bool, { "||": [{ eq: [one, 7] }, { eq: [one, 10] }] }]
             - if:
                 condition: { "&&": [{ eq: [one, 2] }, { gte: [two, 0] }, { lt: [two, <.callee_facts.len] }] }
                 then: [{ if: { condition: { eq: [{ band: [{ at: [<.callee_facts, two] }, 64] }, 64] }, then: [{ set: [fixed, true] }] } }]
@@ -247,7 +272,7 @@
                 condition: { "&&": [{ gte: [back, 0] }, { lt: [back, <.vars] }] }
                 then:
                   - if:
-                      condition: { "&&": [{ eq: [{ at: [<.cur, { "*": [back, 2] }] }, 2] }, { eq: [{ at: [<.cur, { "+": [{ "*": [back, 2] }, 1] }] }, 1] }] }
+                      condition: { "&&": [{ eq: [{ at: [<.cur, { "*": [back, 2] }] }, 2] }, { call: [path_object_payload, { at: [<.cur, { "+": [{ "*": [back, 2] }, 1] }] }] }] }
                       then: [{ set: [fixed, true] }]
             - if: { condition: fixed, then: [{ set: [<.sum_fixed, { "+": [<.sum_fixed, 1] }] }], else: [{ set: [<.sum_other, { "+": [<.sum_other, 1] }] }] }
             - if:
@@ -430,7 +455,7 @@
           body:
             - if: { condition: { "||": [{ eq: [report, false] }, { neq: [{ at: [<.cur, { "*": [var, 2] }] }, 2] }] }, then: [{ return: null }] }
             - decl: [origin, i32, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }]
-            - if: { condition: { eq: [origin, 1] }, then: [{ call: [<.note_hit, event, 12, -1, var] }] }
+            - if: { condition: { call: [path_object_payload, origin] }, then: [{ call: [<.note_hit, event, 12, -1, var] }] }
             - if: { condition: { eq: [origin, 2] }, then: [{ call: [<.note_hit, event, 13, -1, var] }] }
             # a function of the project that releases may use delete
             - if: { condition: { "&&": [library, { eq: [origin, 3] }] }, then: [{ call: [<.note_hit, event, 15, -1, var] }] }
@@ -481,6 +506,139 @@
             - if: { condition: { "&&": [{ lt: [origin, 0] }, { gte: [var, 0] }, { lt: [var, <.vars] }] }, then: [{ set: [since, { at: [<.cur, { "+": [<.width, var] }] }] }] }
             - call: [<.hit_since.push, since]
 
+      # Event `eix` leaves the block of the local object with key `key`: every
+      # pointer to it dangles from here.
+      - def:
+          name: block_left
+          args: [[eix, i32], [key, i32]]
+          return: void
+          body:
+            - decl: [var, i32, 0]
+            - while:
+                condition: { lt: [var, <.vars] }
+                body:
+                  - if:
+                      condition: { "&&": [{ eq: [{ at: [<.cur, { "*": [var, 2] }] }, 2] }, { eq: [{ at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }, { "+": [key, 16] }] }] }
+                      then: [{ call: [<.put, var, 2, { "-": [-2, eix] }] }]
+                  - set: [var, { "+": [var, 1] }]
+
+      # Event `eix` is a signed operation of int width (a K line): a hit (reason
+      # 18) when the operands are numbers on this path and the result does not fit.
+      - def:
+          name: overflow
+          args: [[cfg, ref<FlowCfg>], [eix, i32], [report, bool]]
+          return: void
+          body:
+            - decl: [var, i32, { at: [cfg.ev_var, eix] }]
+            - decl: [form, i32, { at: [cfg.ev_one, eix] }]
+            - decl: [other, i32, { at: [cfg.ev_two, eix] }]
+            - if: { condition: { "||": [{ eq: [report, false] }, { lt: [var, 0] }, { gte: [var, <.vars] }] }, then: [{ return: null }] }
+            - if: { condition: { neq: [{ at: [<.cur, { "*": [var, 2] }] }, 1] }, then: [{ return: null }] }
+            - decl: [mine, i64, { cast: [{ at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }, i64] }]
+            - decl: [theirs, i64, { cast: [other, i64] }]
+            - if:
+                condition: { eq: [{ band: [form, 16] }, 16] }
+                then:
+                  - if: { condition: { "||": [{ lt: [other, 0] }, { gte: [other, <.vars] }] }, then: [{ return: null }] }
+                  - if: { condition: { neq: [{ at: [<.cur, { "*": [other, 2] }] }, 1] }, then: [{ return: null }] }
+                  - set: [theirs, { cast: [{ at: [<.cur, { "+": [{ "*": [other, 2] }, 1] }] }, i64] }]
+            - decl: [left, i64, mine]
+            - decl: [right, i64, theirs]
+            - if:
+                condition: { eq: [{ band: [form, 8] }, 8] }
+                then:
+                  - set: [left, theirs]
+                  - set: [right, mine]
+            - decl: [code, i32, { band: [form, 7] }]
+            - decl: [result, i64, { "+": [left, right] }]
+            - if: { condition: { eq: [code, 2] }, then: [{ set: [result, { "-": [left, right] }] }] }
+            - if: { condition: { eq: [code, 3] }, then: [{ set: [result, { "*": [left, right] }] }] }
+            - if: { condition: { eq: [code, 4] }, then: [{ set: [result, { "-": [{ cast: [0, i64] }, mine] }] }] }
+            - decl: [top, i64, 2147483647]
+            - decl: [bottom, i64, { "-": [{ "-": [{ cast: [0, i64] }, top] }, { cast: [1, i64] }] }]
+            - if: { condition: { "||": [{ gt: [result, top] }, { lt: [result, bottom] }] }, then: [{ call: [<.note_hit, eix, 18, -1, var] }] }
+
+      # Event `eix` on a local char array (Y or J line).  Its state: 1 the
+      # elements from P to the end are null and those before are not known to be
+      # (P -1: no element is null), 2 it holds a null somewhere, 3 strncpy may
+      # have left it without one, 0 unknown.  A J line reads it as a string: a
+      # hit without a null (reason 21) or after such a strncpy (reason 22).
+      - def:
+          name: text_event
+          args: [[cfg, ref<FlowCfg>], [eix, i32], [report, bool]]
+          return: void
+          body:
+            - decl: [var, i32, { at: [cfg.ev_var, eix] }]
+            - decl: [where, i32, { at: [cfg.ev_one, eix] }]
+            - decl: [what, i32, { at: [cfg.ev_two, eix] }]
+            - if: { condition: { "||": [{ lt: [var, 0] }, { gte: [var, <.vars] }] }, then: [{ return: null }] }
+            - if: { condition: { gte: [{ at: [cfg.ev_kind, eix] }, 19] }, then: [{ call: [<.short_copy, cfg, eix, report] }, { return: null }] }
+            - decl: [state, i32, { at: [<.cur, { "*": [var, 2] }] }]
+            - decl: [first, i32, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }]
+            - if:
+                condition: { eq: [{ at: [cfg.ev_kind, eix] }, 18] }
+                then:
+                  - if: { condition: { "&&": [report, { eq: [state, 1] }, { eq: [first, -1] }] }, then: [{ call: [<.note_hit, eix, 21, -1, var] }] }
+                  - if: { condition: { "&&": [report, { eq: [state, 3] }] }, then: [{ call: [<.note_hit, eix, 22, -1, var] }] }
+                  - return: null
+            - decl: [size, i32, { "/": [what, 4] }]
+            - decl: [stored, i32, { "%": [what, 4] }]
+            - if: { condition: { eq: [where, -2] }, then: [{ call: [<.put, var, 3, 0] }, { return: null }] }
+            - if: { condition: { eq: [where, -3] }, then: [{ call: [<.put, var, 2, 0] }, { return: null }] }
+            - if: { condition: { eq: [where, -4] }, then: [{ call: [<.put, var, 1, -1] }, { return: null }] }
+            - if:
+                condition: { lt: [where, 0] }
+                then:
+                  - if: { condition: { eq: [stored, 0] }, then: [{ call: [<.put, var, 2, 0] }], else: [{ call: [<.put, var, 0, 0] }] }
+                  - return: null
+            # a null at a known index
+            - if:
+                condition: { eq: [stored, 0] }
+                then:
+                  - if: { condition: { "&&": [{ eq: [state, 1] }, { gte: [first, 0] }, { gte: [where, first] }] }, then: [{ return: null }] }
+                  - call: [<.put, var, 2, 0]
+                  - return: null
+            # something else at a known index: the first null of the padding moves on
+            - if:
+                condition: { "&&": [{ eq: [state, 1] }, { gte: [first, 0] }, { eq: [where, first] }] }
+                then:
+                  - decl: [next, i32, { "+": [where, 1] }]
+                  - if: { condition: { "||": [{ gte: [next, size] }, { eq: [stored, 2] }] }, then: [{ set: [next, -1] }] }
+                  - if: { condition: { eq: [stored, 2] }, then: [{ call: [<.put, var, 0, 0] }], else: [{ call: [<.put, var, 1, next] }] }
+                  - return: null
+            - if: { condition: { "&&": [{ eq: [state, 1] }, { gte: [first, 0] }, { gt: [where, first] }] }, then: [{ call: [<.put, var, 2, 0] }, { return: null }] }
+            - if: { condition: { "&&": [{ eq: [state, 1] }, { eq: [first, -1] }, { eq: [stored, 2] }] }, then: [{ call: [<.put, var, 0, 0] }, { return: null }] }
+            - if: { condition: { eq: [state, 2] }, then: [{ call: [<.put, var, 0, 0] }] }
+
+      # Event `eix`: an `a` line notes that the memory the pointer holds has the
+      # length of a string only; a `c` line that copies that string with its null
+      # into it is a hit (reason 23, the origin the allocation).
+      - def:
+          name: short_copy
+          args: [[cfg, ref<FlowCfg>], [eix, i32], [report, bool]]
+          return: void
+          body:
+            - decl: [var, i32, { at: [cfg.ev_var, eix] }]
+            - decl: [text, i32, { at: [cfg.ev_one, eix] }]
+            - decl: [held, i32, { at: [<.cur, { call: [<.held_at, var] }] }]
+            - if: { condition: { lte: [held, 0] }, then: [{ return: null }] }
+            - if:
+                condition: { eq: [{ at: [cfg.ev_kind, eix] }, 19] }
+                then:
+                  - call: [<.short_site.push, { "-": [held, 1] }]
+                  - call: [<.short_text.push, text]
+                  - return: null
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.short_site.len] }
+                body:
+                  - if:
+                      condition: { "&&": [report, { eq: [{ at: [<.short_site, idx] }, { "-": [held, 1] }] }, { eq: [{ at: [<.short_text, idx] }, text] }] }
+                      then:
+                        - call: [<.note_hit, eix, 23, { "-": [held, 1] }, var]
+                        - return: null
+                  - set: [idx, { "+": [idx, 1] }]
+
       # The pointer `var` is dereferenced at `event`.
       - def:
           name: dereference
@@ -495,6 +653,12 @@
             - if: { condition: { "&&": [{ eq: [kind, 1] }, { eq: [payload, 0] }] }, then: [{ set: [reason, 1] }] }
             - if: { condition: { eq: [kind, 7] }, then: [{ set: [reason, 2] }] }
             - if: { condition: { eq: [kind, 3] }, then: [{ set: [reason, 3] }] }
+            # the object behind it is gone: stays so for later accesses
+            - if:
+                condition: { "&&": [{ eq: [kind, 2] }, { lte: [payload, -2] }] }
+                then:
+                  - if: { condition: report, then: [{ call: [<.note_hit, event, 17, { "-": [-2, payload] }, var] }] }
+                  - return: null
             - if:
                 condition: { "&&": [report, { gt: [reason, 0] }] }
                 then:
@@ -524,6 +688,9 @@
                 then:
                   - call: [<.errno_step, eix, one, two, report]
                   - return: null
+            - if: { condition: { eq: [kind, 14] }, then: [{ call: [<.block_left, eix, one] }, { return: null }] }
+            - if: { condition: { eq: [kind, 15] }, then: [{ call: [<.overflow, cfg, eix, report] }, { return: null }] }
+            - if: { condition: { gte: [kind, 17] }, then: [{ call: [<.text_event, cfg, eix, report] }, { return: null }] }
             - if:
                 condition: { eq: [kind, 5] }
                 then:
@@ -627,16 +794,21 @@
                         - call: [<.put, var, 0, 0]
                   - return: null
             - if:
-                condition: { eq: [kind, 10] }
+                condition: { "||": [{ eq: [kind, 10] }, { eq: [kind, 16] }] }
                 then:
                   # a shift amount: a number outside 0 .. width - 1 on this path
                   # (reason 9), or behind a test whose upper bound lies past the
-                  # width (reason 10)
+                  # width (reason 10); the same for an array index and the size of
+                  # the array (reasons 19 and 20)
                   - decl: [state, i32, { at: [<.cur, { "*": [var, 2] }] }]
                   - decl: [number, i32, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }]
                   - decl: [why, i32, 0]
                   - if: { condition: { "&&": [{ eq: [state, 1] }, { "||": [{ lt: [number, 0] }, { gte: [number, one] }] }] }, then: [{ set: [why, 9] }] }
                   - if: { condition: { "&&": [{ eq: [state, 5] }, { gt: [number, one] }] }, then: [{ set: [why, 10] }] }
+                  - if: { condition: { "&&": [{ eq: [kind, 16] }, { gt: [why, 0] }] }, then: [{ set: [why, { "+": [why, 10] }] }] }
+                  # an index known only from a test against another variable (`i == j`) is
+                  # weak evidence: the paths it holds on are often impossible
+                  - if: { condition: { "&&": [{ eq: [why, 19] }, { lte: [{ at: [<.cur, { "+": [<.width, var] }] }, 0] }] }, then: [{ set: [why, 0] }] }
                   - if: { condition: { "&&": [report, { gt: [why, 0] }, { gt: [one, 0] }] }, then: [{ call: [<.note_hit, eix, why, -1, var] }] }
                   - return: null
             - if:
@@ -691,6 +863,7 @@
                       then:
                         - set: [value, 2]
                         - set: [payload, 1]
+                  - if: { condition: { eq: [one, 10] }, then: [{ set: [value, 2] }, { set: [payload, { "+": [two, 16] }] }] }
                   # memory from a new expression (payload 3): not null, and not for free
                   - if:
                       condition: { eq: [one, 9] }
@@ -1043,7 +1216,7 @@
                       condition: { "&&": [{ gte: [named, 0] }, { lt: [named, <.vars] }, { "||": [{ "&&": [{ eq: [opr, 8] }, holds] }, { "&&": [{ eq: [opr, 7] }, { eq: [holds, false] }] }] }] }
                       then:
                         - if:
-                            condition: { "&&": [{ eq: [{ at: [<.cur, { "*": [named, 2] }] }, 2] }, { eq: [{ at: [<.cur, { "+": [{ "*": [named, 2] }, 1] }] }, 1] }] }
+                            condition: { "&&": [{ eq: [{ at: [<.cur, { "*": [named, 2] }] }, 2] }, { call: [path_object_payload, { at: [<.cur, { "+": [{ "*": [named, 2] }, 1] }] }] }] }
                             then: [{ return: false }]
                   - return: true
             - if: { condition: { "||": [{ lt: [form, 1] }, { gt: [form, 4] }, { lt: [ref, 0] }, { gte: [ref, <.vars] }] }, then: [{ return: true }] }
@@ -1275,6 +1448,8 @@
             - set: [<.cur, []]
             - set: [<.base, []]
             - set: [<.escaped, []]
+            - set: [<.short_site, []]
+            - set: [<.short_text, []]
             - set: [<.vars, cfg.var_decl.len]
             - set: [<.errno_slot, { "+": [{ "*": [<.vars, 2] }, cfg.key_purity.len] }]
             - set: [<.width, { "+": [{ "*": [<.vars, 5] }, { "+": [cfg.key_purity.len, 2] }] }]
@@ -1347,7 +1522,8 @@
             - call: [queue.push, cfg.entry]
             - idx: [queued, cfg.entry, 1]
             - decl: [head, i32, 0]
-            - decl: [budget, i32, { "+": [{ "*": [cfg.block_count, 400] }, 2000] }]
+            # the blocks that only end lifetimes do not add to it
+            - decl: [budget, i32, { "+": [{ "*": [{ "-": [cfg.block_count, cfg.scope_blocks] }, 400] }, 2000] }]
             - while:
                 condition: { lt: [head, queue.len] }
                 body:
