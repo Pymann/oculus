@@ -394,6 +394,19 @@
                   - if: { condition: { gt: [why, 0] }, then: [{ call: [<.put, var, 2, 0] }] }
                   - return: null
             - if:
+                condition: { eq: [kind, 10] }
+                then:
+                  # a shift amount: a number outside 0 .. width - 1 on this path
+                  # (reason 9), or behind a test whose upper bound lies past the
+                  # width (reason 10)
+                  - decl: [state, i32, { at: [<.cur, { "*": [var, 2] }] }]
+                  - decl: [number, i32, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }]
+                  - decl: [why, i32, 0]
+                  - if: { condition: { "&&": [{ eq: [state, 1] }, { "||": [{ lt: [number, 0] }, { gte: [number, one] }] }] }, then: [{ set: [why, 9] }] }
+                  - if: { condition: { "&&": [{ eq: [state, 5] }, { gt: [number, one] }] }, then: [{ set: [why, 10] }] }
+                  - if: { condition: { "&&": [report, { gt: [why, 0] }, { gt: [one, 0] }] }, then: [{ call: [<.note_hit, eix, why, -1] }] }
+                  - return: null
+            - if:
                 condition: { eq: [kind, 0] }
                 then:
                   - decl: [value, i32, 0]

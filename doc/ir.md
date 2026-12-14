@@ -341,6 +341,11 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   `index < count` that never ran from zero).  A comparison of two variables of which
   one is a number in the state bounds the other.  These findings add to the marks
   `zero_divisor` and `unchecked_divisor` of the worker (`src/rules/arithmetic_ranges.aiml`).
+- State (2026-12-14, shift amounts): a variable that is the right operand of a shift
+  is an event (`S`, with the width of the promoted left operand).  The engine reports
+  it for OC-0091 when it is a number outside 0 .. width - 1 on the path, and when a
+  test before it left an upper bound past the width (`position > 40U` failed, a loop
+  `index <= 32U`).  These findings add to the mark `shift_out_of_range`.
 - State (2026-12-14, summaries inside a unit): a run of the engine also gives the
   summary of the function: the result may be null, the result is memory or a stream
   the caller releases, the function does not return, and per parameter what holds on

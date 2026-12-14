@@ -18,7 +18,8 @@
 # pointer is the operand of delete, 7 its value goes where the events do not
 # follow it, 8 the function returns (ev_var the returned variable or -1; ev_one and
 # ev_two the class of the returned value and its argument, as for a definition),
-# 9 the variable is an integer divisor.  A dereference has the place where the
+# 9 the variable is an integer divisor, 10 it is a shift amount (ev_one the width
+# in bits of the shifted operand).  A dereference has the place where the
 # variable is named in ev_one (line) and ev_two (column).
 #
 # A block that ends in a branch on a condition has cond_form > 0: cond_true and
@@ -252,7 +253,7 @@
       - decl: [lines, list<string>, { call: [text.split, "\n"] }]
       - decl: [current, i32, -1]
       # the event tags in the order of their kinds, and the other line tags
-      - decl: [events, string, "DUARPHFEQZ"]
+      - decl: [events, string, "DUARPHFEQZS"]
       - decl: [tags, string, "CVBTXWG"]
       - decl: [lix, i32, 0]
       - while:

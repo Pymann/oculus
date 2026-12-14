@@ -12,13 +12,13 @@
 - import: "src/flow/path_engine.aiml"
 - import: "src/flow/library_model.aiml"
 
-# The messages of the engine's hits by reason (1 .. 8); "" for another reason.
+# The messages of the engine's hits by reason (1 .. 10); "" for another reason.
 - def:
     name: path_message
     args: [[reason, i32]]
     return: string
     body:
-      - decl: [texts, list<string>, ["", "this pointer may be null here: it was set to null on a path that reaches this point without a test", "this pointer may be null here: a test before found it null, and that path reaches this point", "this pointer may be null here: it holds a value that is null in some cases (a result that is null on failure, a failed cast), without a test on this path", "the memory behind this pointer was released on a path that reaches this access", "this pointer was already released on a path that reaches this point; it is released a second time", "the function leaves here while it still holds memory or a stream it obtained; release it or hand it to the caller", "this divisor is zero on a path that reaches this point", "this divisor may be zero here: the test before it leaves zero in"]]
+      - decl: [texts, list<string>, ["", "this pointer may be null here: it was set to null on a path that reaches this point without a test", "this pointer may be null here: a test before found it null, and that path reaches this point", "this pointer may be null here: it holds a value that is null in some cases (a result that is null on failure, a failed cast), without a test on this path", "the memory behind this pointer was released on a path that reaches this access", "this pointer was already released on a path that reaches this point; it is released a second time", "the function leaves here while it still holds memory or a stream it obtained; release it or hand it to the caller", "this divisor is zero on a path that reaches this point", "this divisor may be zero here: the test before it leaves zero in", "this shift amount is negative or not less than the width of the shifted type on a path that reaches this point", "this shift amount may reach the width of the shifted type: the test before it allows that"]]
       - if: { condition: { "||": [{ lt: [reason, 0] }, { gte: [reason, texts.len] }] }, then: [{ return: "" }] }
       - return: { at: [texts, reason] }
 
@@ -207,3 +207,28 @@
           return: void
           body:
             - call: [path_findings, unit, 172, 6, 6, out]
+
+# As path_findings, for a rule that has findings from elsewhere: only the places
+# `out` does not hold yet for the rule are added.
+- def:
+    name: path_findings_new
+    args: [[unit, IrUnit], [rule_id, i32], [first, i32], [last, i32], [out, list<Finding>]]
+    return: void
+    body:
+      - decl: [paths, list<Finding>]
+      - call: [path_findings, unit, rule_id, first, last, paths]
+      - decl: [pid, i32, 0]
+      - while:
+          condition: { lt: [pid, paths.len] }
+          body:
+            - decl: [found, ref<Finding>, { at: [paths, pid] }]
+            - set: [pid, { "+": [pid, 1] }]
+            - decl: [known, bool, false]
+            - decl: [oid, i32, 0]
+            - while:
+                condition: { lt: [oid, out.len] }
+                body:
+                  - decl: [other, ref<Finding>, { at: [out, oid] }]
+                  - set: [oid, { "+": [oid, 1] }]
+                  - if: { condition: { "&&": [{ eq: [other.rule_id, rule_id] }, { eq: [other.line, found.line] }, { eq: [other.column, found.column] }, { eq: [other.file_name, found.file_name] }] }, then: [{ set: [known, true] }] }
+            - if: { condition: { eq: [known, false] }, then: [{ call: [out.push, found] }] }

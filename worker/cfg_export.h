@@ -47,6 +47,8 @@
 //                                returned value as in a D line
 //   Z;var;line;col               the variable is the right operand of an integer
 //                                `/`, `%`, `/=` or `%=`
+//   S;var;line;col;width         the variable is the right operand of a shift
+//                                whose promoted left operand has `width` bits
 // A callee is named by its definition when the unit has one.
 //   P;var;line;col;callee;arg    the variable is argument `arg` (0, 1, ...) of a
 //                                call to declaration `callee` (-1 unknown)
@@ -366,6 +368,13 @@ private:
             if ((opcode == BO_Div || opcode == BO_Rem || opcode == BO_DivAssign || opcode == BO_RemAssign) && binary->getRHS()->getType()->isIntegerType()) {
                 const Expr *divisor = binary->getRHS()->IgnoreParenImpCasts();
                 if (const VarDecl *var = tracked(divisor)) event(text, 'Z', var, divisor->getBeginLoc());
+            }
+            if ((opcode == BO_Shl || opcode == BO_Shr || opcode == BO_ShlAssign || opcode == BO_ShrAssign) && binary->getLHS()->getType()->isIntegerType() && !binary->getLHS()->getType()->isDependentType()) {
+                const Expr *amount = binary->getRHS()->IgnoreParenImpCasts();
+                QualType shifted = binary->isCompoundAssignmentOp() ? cast<CompoundAssignOperator>(binary)->getComputationLHSType() : binary->getLHS()->getType();
+                if (const VarDecl *var = tracked(amount)) {
+                    if (!shifted.isNull() && shifted->isIntegerType()) event(text, 'S', var, amount->getBeginLoc(), ";" + std::to_string(context_.getIntWidth(shifted)));
+                }
             }
             if (!binary->isAssignmentOp()) return;
             const VarDecl *var = tracked(binary->getLHS());
