@@ -315,6 +315,12 @@ function. Text, JSON, CSV or HTML (not SARIF); files outside the database are no
     `format_as` for OC-0294) and `handlers_persist` (OC-0470: the platform keeps
     signal handlers installed, as glibc's `signal` does).
 
+    **Library model** of the project: `library_model` says what the path engine
+    cannot see of the project's own functions (its allocator, its release
+    function), in the form of the catalogue's library model (doc/ir.md section
+    7.2): `{ "library_model": [ { "name": "app_alloc", "null_on_failure": true,
+    "returns_resource": "memory" }, { "name": "app_free", "releases": [0] } ] }`.
+
     **Custom rules** (section 5) are written under `custom_rules`. `enabled`
     (default true; `--no-custom-rules` and `--custom-rules` override it) switches
     all of them on or off. `naming` holds naming rules

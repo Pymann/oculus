@@ -217,6 +217,7 @@ void write_document(llvm::raw_ostream &stream, const UnitResult &unit) {
                     put_bool(out, "is_weak", decl.is_weak, false);
                     put_bool(out, "outside_use", decl.outside_use, false);
                     put_bool(out, "tentative", decl.tentative, false);
+                    put_num(out, "flow_attrs", decl.flow_attrs, 0);
                     put_text(out, "template_state", decl.template_state);
                     put_text(out, "flow", decl.flow);
                     put_text(out, "cfg", decl.cfg);

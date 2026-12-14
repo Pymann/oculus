@@ -689,6 +689,24 @@ private:
         }
     }
 
+    // Whether the address of the object `inner` names, or of a part of it, is taken.
+    bool address_taken(const DynTypedNode &inner) const {
+        DynTypedNode below = inner;
+        for (int guard = 0; guard < 16; ++guard) {
+            auto parents = context_.getParents(below);
+            if (parents.empty()) return false;
+            const Stmt *user = parents[0].get<Stmt>();
+            if (user == nullptr) return false;
+            if (const auto *unary = dyn_cast<UnaryOperator>(user)) return unary->getOpcode() == UO_AddrOf;
+            const auto *member = dyn_cast<MemberExpr>(user);
+            const auto *element = dyn_cast<ArraySubscriptExpr>(user);
+            if (!isa<ParenExpr>(user) && (member == nullptr || member->isArrow()) &&
+                (element == nullptr || element->getBase()->IgnoreParens() != below.get<Stmt>())) return false;
+            below = parents[0];
+        }
+        return false;
+    }
+
     // Whether the value read by `ref` goes where the events do not follow it:
     // anything but a dereference, a test, a comparison, a call argument, a copy
     // into another named variable, a return value or delete.
@@ -717,8 +735,9 @@ private:
                 return true;
             }
             if (const auto *unary = dyn_cast<UnaryOperator>(user)) return unary->getOpcode() != UO_LNot && unary->getOpcode() != UO_Deref;
-            if (const auto *element = dyn_cast<ArraySubscriptExpr>(user)) return element->getBase() != below.get<Stmt>();
-            if (const auto *member = dyn_cast<MemberExpr>(user)) return !member->isArrow();
+            // `&p->field`, `&p[i]`: a pointer into what `p` points to goes on
+            if (const auto *element = dyn_cast<ArraySubscriptExpr>(user)) return element->getBase() != below.get<Stmt>() || address_taken(up);
+            if (const auto *member = dyn_cast<MemberExpr>(user)) return !member->isArrow() || address_taken(up);
             if (const auto *choice = dyn_cast<ConditionalOperator>(user)) return choice->getCond() != below.get<Stmt>();
             if (isa<CallExpr>(user) && !isa<CXXOperatorCallExpr>(user)) return false;
             if (isa<IfStmt>(user) || isa<WhileStmt>(user) || isa<ForStmt>(user) || isa<DoStmt>(user) || isa<ReturnStmt>(user) ||

@@ -213,6 +213,10 @@
       - [is_weak, bool, false]
       - [outside_use, bool, false]
       - [tentative, bool, false]
+      # functions, from their attributes, for the path engine: bits 0 .. 7 the
+      # pointer parameters declared nonnull, 256 malloc (the result is a new
+      # allocation), 512 returns_nonnull
+      - [flow_attrs, i32, 0]
       # function and class templates and member functions of class templates:
       # "used" when this unit instantiates them, else "unused" (OC-0295)
       - [template_state, string, ""]

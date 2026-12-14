@@ -106,6 +106,10 @@
                   - set: [again.ref_deref, unit.paths.ref_deref]
                   - set: [again.ref_release, unit.paths.ref_release]
                   - set: [again.ref_key, unit.paths.ref_key]
+                  - set: [again.fixed_uid, unit.paths.fixed_uid]
+                  - set: [again.fixed_fact, unit.paths.fixed_fact]
+                  - set: [again.fixed_deref, unit.paths.fixed_deref]
+                  - set: [again.fixed_release, unit.paths.fixed_release]
                   - decl: [tables, PathTables]
                   - call: [path_tables, again, tables]
                   - set: [rix, 0]
@@ -115,7 +119,7 @@
                         - decl: [key, string, { at: [again.ref_key, rix] }]
                         - decl: [uid, i32, { at: [again.ref_uid, rix] }]
                         - if:
-                            condition: { "&&": [{ gt: [key.len, 0] }, { call: [known.has, key] }] }
+                            condition: { "&&": [{ gt: [key.len, 0] }, { call: [known.has, key] }, { eq: [{ at: [tables.fixed, uid] }, 0] }] }
                             then:
                               - decl: [from, i32, { call: [known.get, key, 0] }]
                               - idx: [tables.facts, uid, { at: [sums.facts, from] }]

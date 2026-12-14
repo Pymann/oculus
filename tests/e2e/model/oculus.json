@@ -1,0 +1,7 @@
+{
+  "library_model": [
+    { "name": "app_alloc", "null_on_failure": true, "returns_resource": "memory" },
+    { "name": "app_free", "releases": [0] },
+    { "name": "app_fill", "accesses": [0] }
+  ]
+}

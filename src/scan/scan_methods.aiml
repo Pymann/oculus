@@ -133,6 +133,17 @@
               body:
                 - decl: [result, UnitResult]
                 - set: [result.file_name, unit.file_name]
+                # the project's own library model, before any rule asks the path engine
+                - if:
+                    condition: { eq: [unit.info.paths.extra_name.len, 0] }
+                    then:
+                      - decl: [mix, i32, 0]
+                      - while:
+                          condition: { lt: [mix, opts.model_names.len] }
+                          body:
+                            - call: [unit.info.paths.extra_name.push, { at: [opts.model_names, mix] }]
+                            - call: [unit.info.paths.extra_bits.push, { at: [opts.model_bits, mix] }]
+                            - set: [mix, { "+": [mix, 1] }]
                 - set: [result.problem, unit.info.problem]
                 - set: [result.compile_errors, unit.info.compile_errors]
                 - set: [result.first_error, unit.info.first_error]

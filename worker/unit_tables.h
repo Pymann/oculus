@@ -277,6 +277,9 @@ struct DeclRec {
     bool is_weak = false;       // weak, weakref, weak_import or alias
     bool outside_use = false;   // used, constructor, destructor, section, dllexport, retain
     bool tentative = false;     // a C tentative definition (`int x;` at file scope)
+    // functions, from their attributes: bits 0 .. 7 the pointer parameters declared
+    // nonnull, 256 malloc (the result is a new allocation), 512 returns_nonnull
+    int flow_attrs = 0;
     // float_loop_counter (a floating variable declared in a for header and used as
     // its counter), exposed_data (a public or protected field of a non-trivial
     // class), vexing_function (a block-scope function declaration written `T f();`),
@@ -850,6 +853,7 @@ public:
             rec.is_noreturn = fn->hasAttr<C11NoReturnAttr>() || fn->hasAttr<CXX11NoReturnAttr>() ||
                               fn->hasAttr<NoReturnAttr>();
             rec.returns_void = fn->getReturnType()->isVoidType();
+            rec.flow_attrs = flow_attributes(fn);
             rec.explicit_specialization = fn->getTemplateSpecializationKind() == TSK_ExplicitSpecialization;
             rec.template_specialization = rec.explicit_specialization && fn->getPrimaryTemplate() != nullptr;
             rec.is_main = fn->isMain();
@@ -6201,6 +6205,24 @@ public:
         if (live == nullptr) return;
         DeadStoreObserver observer(*this, escaped);
         live->runOnAllBlocks(observer);
+    }
+
+    // What the attributes of a function say to the path engine (DeclRec::flow_attrs).
+    // The newest declaration has those of all declarations before it.
+    static int flow_attributes(const FunctionDecl *first) {
+        const FunctionDecl *fn = first->getMostRecentDecl();
+        if (fn == nullptr || fn->getIdentifier() == nullptr || isa<CXXMethodDecl>(fn)) return 0;
+        int bits = 0;
+        if (fn->hasAttr<RestrictAttr>() && fn->getReturnType()->isPointerType()) bits |= 256;
+        if (fn->hasAttr<ReturnsNonNullAttr>()) bits |= 512;
+        for (unsigned index = 0; index < fn->getNumParams() && index < 8; ++index) {
+            const ParmVarDecl *param = fn->getParamDecl(index);
+            if (!param->getType()->isPointerType()) continue;
+            bool named = param->hasAttr<NonNullAttr>();
+            for (const auto *attr : fn->specific_attrs<NonNullAttr>()) named = named || attr->isNonNull(index);
+            if (named) bits |= 1 << index;
+        }
+        return bits;
     }
 
     // A function declared noreturn whose end or a return is reachable (mark

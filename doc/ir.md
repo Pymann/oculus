@@ -446,6 +446,36 @@ of the catalogue repository has one flat entry per function: `name`, `headers`,
 
     aiml tools/gen_library_model.aiml -- src/flow/library_data.aiml ../coding-rules/catalog/lib/c_library.json
 
+Two more sources say the same things about a function (2026-12-14):
+
+- **Attributes.**  The frontend exports them as `IrDecl.flow_attrs`: a pointer
+  parameter declared `nonnull` is an argument the function dereferences, so a null
+  argument is a finding of OC-0422; `returns_nonnull` takes "null on failure" away;
+  `malloc` on a function the model does not name makes its result memory the caller
+  releases that is null on failure (for a function of the project its callers weigh
+  in, as for a summary).  Methods and operators are left out.  `noreturn` ends the
+  path in the graph itself; `format` and `nodiscard` are read by their own rules, not
+  by the engine.
+- **The project.**  `library_model` in `oculus.json` is a list of entries in the form
+  of the catalogue (`src/flow/library_entry.aiml`), for the project's own allocator,
+  its release function, its wrappers:
+
+      { "library_model": [
+          { "name": "app_alloc", "null_on_failure": true, "returns_resource": "memory" },
+          { "name": "app_free", "releases": [0] } ] }
+
+  An entry counts for every function with that name (plain functions, not methods)
+  and before everything else: the built-in model, the attributes, the engine's own
+  summary of the function and the summaries of other units.
+
+What the engine does not take from a summary (2026-12-14): a function that returns
+null only on paths that go through a parameter no other path goes through
+(`*status = 1; return NULL;`) says by that parameter whether the result is null, so
+its result alone is not "null in some cases"; and the untested result of a function
+of the project that is still held at a return is no leak finding, because whether it
+is null may hang on a status.  A pointer into the block (`&p->field`, `&p[i]`) that
+goes somewhere counts as the block going there.
+
 The fuller entry below is the target; fields are added to the files as rules need them.
 
 Data, not code, kept in the catalogue repository (`catalog/lib/*.json`), keyed by

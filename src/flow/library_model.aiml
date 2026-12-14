@@ -3,7 +3,13 @@
 # function of a system header, bit 2 the result is memory or a stream the caller
 # releases, bit 3 the function keeps the pointers it is given; `deref` bit N the function reads or writes through
 # argument N; `release` bits 0 .. 7 the arguments it releases, bits 8 .. 15 those
-# it releases when its result is not null.
+# it releases when its result is not null.  Bit 7 of `facts`: a function of the
+# project known from its attributes only.
+#
+# The attributes count for every function (IrDecl.flow_attrs): a parameter
+# declared nonnull is an argument the function dereferences, returns_nonnull takes
+# "may be null" away, malloc on a function the model does not name makes its
+# result memory the caller releases that is null on failure.
 #
 # The names and what is known of them are data: the library model of the
 # catalogue (catalog/lib of Pymann/coding-rules), built in as
@@ -48,6 +54,15 @@
                         - set: [depth, { "+": [depth, 1] }]
                   - set: [reads, { band: [entry, 255] }]
                   - set: [frees, { band: [{ shr: [entry, 8] }, 65535] }]
+                  # a function the model does not name, declared with the attribute malloc
+                  - if: { condition: { "&&": [{ eq: [entry, 0] }, { eq: [{ band: [rec.flow_attrs, 256] }, 256] }] }, then: [{ set: [fact, { bor: [fact, 5] }] }] }
+                else:
+                  # a function of the project that is declared with the attribute malloc:
+                  # as an allocation function, but its callers weigh in (bit 7)
+                  - if: { condition: { eq: [{ band: [rec.flow_attrs, 256] }, 256] }, then: [{ set: [fact, 133] }] }
+            # the attributes nonnull (the argument is taken as dereferenced) and returns_nonnull
+            - set: [reads, { bor: [reads, { band: [rec.flow_attrs, 255] }] }]
+            - if: { condition: { "&&": [{ eq: [{ band: [rec.flow_attrs, 512] }, 512] }, { eq: [{ band: [fact, 1] }, 1] }] }, then: [{ set: [fact, { "-": [fact, 1] }] }] }
             - call: [facts.push, fact]
             - call: [deref.push, reads]
             - call: [release.push, frees]

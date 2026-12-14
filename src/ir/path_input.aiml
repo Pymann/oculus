@@ -42,6 +42,15 @@
       # where the state behind the hit was set, in the same file (0, 0 unknown)
       - [hit_from_line, list<i32>]
       - [hit_from_col, list<i32>]
+      # `library_model` of oculus.json (name, bits as in library_data.aiml), entered
+      # before the engine runs; and the declarations it names with what it says of
+      # them, which neither a summary nor another unit changes
+      - [extra_name, list<string>]
+      - [extra_bits, list<i32>]
+      - [fixed_uid, list<i32>]
+      - [fixed_fact, list<i32>]
+      - [fixed_deref, list<i32>]
+      - [fixed_release, list<i32>]
 
 # The tables of the engine, one entry per declaration (path_engine.aiml: callee_*).
 - model:
@@ -52,3 +61,5 @@
       - [release, list<i32>]
       - [keep, list<i32>]
       - [ensure, list<i32>]
+      # 1 for a declaration the project's own model describes
+      - [fixed, list<i32>]

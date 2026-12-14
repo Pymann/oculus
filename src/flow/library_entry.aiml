@@ -1,0 +1,60 @@
+# One function of a library model as it is written: an entry of the catalogue
+# (catalog/lib of Pymann/coding-rules, README.md there) or of `library_model` in
+# oculus.json, where a project says the same about its own functions (its
+# allocator, its wrappers).  An entry of oculus.json counts before what the
+# built-in model, the attributes and the engine's own summary say of a function
+# with that name.
+
+- model:
+    name: LibraryEntry
+    fields:
+      - [name, string, ""]
+      - [headers, list<string>]
+      # the result is a null pointer when the call fails
+      - [null_on_failure, bool, false]
+      # the result is something the caller has to release: memory, stream, directory
+      - [returns_resource, string, ""]
+      # the arguments (from 0) the function reads or writes through, those it
+      # releases, and those it releases when its result is not null
+      - [accesses, list<i32>]
+      - [releases, list<i32>]
+      - [releases_on_success, list<i32>]
+      # the function keeps the pointers it is given
+      - [keeps, bool, false]
+
+# The bits of the arguments in `params`, shifted by `base`; -1 for an argument
+# outside 0 .. 7.
+- def:
+    name: library_param_bits
+    args: [[params, list<i32>], [base, i32]]
+    return: i32
+    body:
+      - decl: [bits, i32, 0]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, params.len] }
+          body:
+            - decl: [param, i32, { at: [params, idx] }]
+            - if: { condition: { "||": [{ lt: [param, 0] }, { gt: [param, 7] }] }, then: [{ return: -1 }] }
+            - set: [bits, { bor: [bits, { shl: [1, { "+": [base, param] }] }] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - return: bits
+
+# The entry as the library table has it (src/flow/library_data.aiml): bit 30 null
+# on failure, bits 0 .. 7 accessed, 8 .. 15 released, 16 .. 23 released on
+# success, bit 24 the result is a resource, bit 25 keeps.  -1 when the entry has
+# no name or names an argument outside 0 .. 7.
+- def:
+    name: library_entry_bits
+    args: [[entry, ref<LibraryEntry>]]
+    return: i32
+    body:
+      - decl: [reads, i32, { call: [library_param_bits, entry.accesses, 0] }]
+      - decl: [frees, i32, { call: [library_param_bits, entry.releases, 8] }]
+      - decl: [late, i32, { call: [library_param_bits, entry.releases_on_success, 16] }]
+      - if: { condition: { "||": [{ eq: [entry.name.len, 0] }, { lt: [reads, 0] }, { lt: [frees, 0] }, { lt: [late, 0] }] }, then: [{ return: -1 }] }
+      - decl: [bits, i32, { bor: [reads, { bor: [frees, late] }] }]
+      - if: { condition: entry.null_on_failure, then: [{ set: [bits, { bor: [bits, 1073741824] }] }] }
+      - if: { condition: { gt: [entry.returns_resource.len, 0] }, then: [{ set: [bits, { bor: [bits, 16777216] }] }] }
+      - if: { condition: entry.keeps, then: [{ set: [bits, { bor: [bits, 33554432] }] }] }
+      - return: bits

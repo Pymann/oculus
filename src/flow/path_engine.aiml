@@ -69,6 +69,11 @@
       - [sum_release, i32, 0, { access: public }]
       - [sum_ensure, i32, 0, { access: public }]
       - [sum_keep, i32, 0, { access: public }]
+      # the parameters written or read through on every path that returns null,
+      # those on some path that returns another value, and the null returns
+      - [null_touch, i32, 255]
+      - [live_touch, i32, 0]
+      - [null_returns, i32, 0]
       - [dead, bool, false]
       # the calls of this function whose result a variable took as "null in
       # some cases": the event, the callee, and 1 when the function tests it
@@ -198,6 +203,9 @@
             - decl: [two, i32, { at: [cfg.ev_two, eix] }]
             - decl: [back, i32, { at: [cfg.ev_var, eix] }]
             - if: { condition: { "||": [{ "&&": [{ eq: [one, 1] }, { eq: [two, 0] }] }, { eq: [one, 5] }] }, then: [{ set: [<.sum_facts, { bor: [<.sum_facts, 1] }] }] }
+            # does this path return null: surely, or in some cases
+            - decl: [surely, bool, { "&&": [{ eq: [one, 1] }, { eq: [two, 0] }] }]
+            - decl: [maybe, bool, { eq: [one, 5] }]
             - decl: [fixed, bool, { eq: [one, 7] }]
             - if:
                 condition: { "&&": [{ eq: [one, 2] }, { gte: [two, 0] }, { lt: [two, <.callee_facts.len] }] }
@@ -218,7 +226,15 @@
                   - decl: [kind, i32, { at: [<.cur, { "*": [back, 2] }] }]
                   - decl: [null_now, bool, { "||": [{ eq: [kind, 7] }, { eq: [kind, 3] }, { "&&": [{ eq: [kind, 1] }, { eq: [{ at: [<.cur, { "+": [{ "*": [back, 2] }, 1] }] }, 0] }, { eq: [{ at: [cfg.var_type, back] }, 1] }] }] }]
                   - if: { condition: null_now, then: [{ set: [<.sum_facts, { bor: [<.sum_facts, 1] }] }] }
+                  - if: { condition: { "||": [{ eq: [kind, 7] }, { "&&": [{ eq: [kind, 1] }, null_now] }] }, then: [{ set: [surely, true] }] }
+                  - if: { condition: { eq: [kind, 3] }, then: [{ set: [maybe, true] }] }
                   - if: { condition: { gt: [{ at: [<.cur, { call: [<.held_at, back] }] }, 0] }, then: [{ set: [<.sum_facts, { bor: [<.sum_facts, 4] }] }] }
+            - if:
+                condition: { "||": [surely, maybe] }
+                then:
+                  - set: [<.null_touch, { band: [<.null_touch, derefs] }]
+                  - set: [<.null_returns, { "+": [<.null_returns, 1] }]
+            - if: { condition: { eq: [surely, false] }, then: [{ set: [<.live_touch, { bor: [<.live_touch, derefs] }] }] }
 
       # Nothing holds what variable `var` holds any more: released or handed on.
       - def:
@@ -412,8 +428,18 @@
                       condition: { lt: [each, <.vars] }
                       body:
                         - decl: [held, i32, { at: [<.cur, { call: [<.held_at, each] }] }]
+                        # the untested result of a function of the project: whether it is
+                        # null may hang on what else the function gave back (a status)
+                        - decl: [open, bool, false]
                         - if:
-                            condition: { "&&": [report, { gt: [held, 0] }, { eq: [{ at: [<.escaped, each] }, 0] }, { neq: [{ at: [cfg.var_param, each] }, 2] }] }
+                            condition: { "&&": [{ gt: [held, 0] }, { "||": [{ eq: [{ at: [<.cur, { "*": [each, 2] }] }, 3] }, { eq: [{ at: [<.cur, { "*": [each, 2] }] }, 0] }] }] }
+                            then:
+                              - decl: [maker, i32, { at: [cfg.ev_two, { "-": [held, 1] }] }]
+                              - if:
+                                  condition: { "&&": [{ gte: [maker, 0] }, { lt: [maker, <.callee_facts.len] }] }
+                                  then: [{ set: [open, { eq: [{ band: [{ at: [<.callee_facts, maker] }, 32] }, 32] }] }]
+                        - if:
+                            condition: { "&&": [report, { gt: [held, 0] }, { eq: [open, false] }, { eq: [{ at: [<.escaped, each] }, 0] }, { neq: [{ at: [cfg.var_param, each] }, 2] }] }
                             then: [{ call: [<.note_hit, eix, 6, { "-": [held, 1] }, each] }]
                         - set: [each, { "+": [each, 1] }]
                   - return: null
@@ -1026,6 +1052,9 @@
             - set: [<.sum_release, 255]
             - set: [<.sum_ensure, 255]
             - set: [<.sum_keep, 0]
+            - set: [<.null_touch, 255]
+            - set: [<.live_touch, 0]
+            - set: [<.null_returns, 0]
             - set: [<.site_event, []]
             - set: [<.site_callee, []]
             - set: [<.site_tested, []]
@@ -1170,6 +1199,13 @@
                         - call: [<.through, cfg, bid, sid, true]
                         - set: [sid, { "+": [sid, 1] }]
                   - set: [bid, { "-": [bid, 1] }]
+            # null is returned only on paths that go through a parameter no other path
+            # goes through (`*status = 1; return NULL;`): the function says by that
+            # parameter whether its result is null, so the result alone is not taken
+            # as "null in some cases"
+            - if:
+                condition: { "&&": [{ gt: [<.null_returns, 0] }, { eq: [{ band: [<.sum_facts, 1] }, 1] }, { neq: [{ band: [<.null_touch, { "-": [255, { band: [<.live_touch, 255] }] }] }, 0] }] }
+                then: [{ set: [<.sum_facts, { "-": [<.sum_facts, 1] }] }]
             - if:
                 condition: { eq: [<.sum_returns, false] }
                 then:
