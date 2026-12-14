@@ -203,3 +203,19 @@ int classify(const Symbol *sym) {
     }
     return sym->type_name == "map" ? 2 : 0;
 }
+
+// a class without a constructor without arguments: the fixture's object, its
+// public fields set per case
+class Command {
+public:
+    explicit Command(int start) : code(start) {}
+    int code;
+    std::string verb;
+};
+
+int run_command(const Command *cmd) {
+    if (cmd->verb == "stop") {
+        return 1;
+    }
+    return cmd->code > 10 ? 2 : 0;
+}

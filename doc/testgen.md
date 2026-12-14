@@ -359,6 +359,9 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   a derived one; members of template instances are not used. The object is made once per
   cell (the cell's forked process) and never destroyed. A fixture that fails
   near the depth limit is tried again when it is needed nearer the top.
+  Passed through a pointer, the fixture's object gets the leaves of its public
+  fields like a struct (`cmd.verb`, `cmd.code` for `const Command *cmd`), set
+  on the object before the call when the pointer leaf is `object`.
 - **Fixture members** (`src/testgen/member_fill.aiml`): after a fixture's
   object is made, each public data member that is a null `std::unique_ptr` or
   a null pointer to another class of the project gets that class's fixture

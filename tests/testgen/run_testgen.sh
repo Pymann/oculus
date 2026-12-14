@@ -387,6 +387,9 @@ grep -q 'sym.type_name: { strings: \[.*"dyn_array<", "dyn_array<[a-z]*>", "map",
 sed -n '/^  classify:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 1 }' || fail "shapes: classify never sees the prefix"
 sed -n '/^  classify:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 2 }' || fail "shapes: classify never sees map"
 sed -n '/^  classify:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 3 }' || fail "shapes: classify never sees the text compared with the copy"
+sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'cmd.verb: { strings: \[.*"stop"\] }' || fail "shapes: no field leaves on the fixture of Command"
+sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 1 }' || fail "shapes: run_command never sees the verb stop"
+sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 2 }' || fail "shapes: run_command never sees a code above 10"
 # the project's own fixture (testgen.fixtures): Station from test_station() of
 # testgen.fixture_header, its null source still filled; base 5
 mkdir -p "$WORK/own"

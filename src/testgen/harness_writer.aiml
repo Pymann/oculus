@@ -437,6 +437,19 @@
           condition: { eq: [group.shape, ParamShape.fixture] }
           then:
             - if: { condition: { eq: [group.count, 0] }, then: [{ return: "${group.ctype}()" }] }
+            - if:
+                condition: { gt: [group.fields.len, 0] }
+                then:
+                  - call: [fills.push, "    if (!arg[${first}].value) {"]
+                  - decl: [fix, i32, 0]
+                  - while:
+                      condition: { lt: [fix, group.fields.len] }
+                      body:
+                        - decl: [at_leaf, i32, { "+": [{ "+": [first, 1] }, fix] }]
+                        - decl: [field_leaf, TestAxis, { at: [func.params, at_leaf] }]
+                        - call: [fills.push, "        ${group.ctype}()${{ at: [group.fields, fix] }} = ${{ call: [harness_leaf_value, field_leaf, at_leaf, field_leaf.ctype] }};"]
+                        - set: [fix, { "+": [fix, 1] }]
+                  - call: [fills.push, "    }"]
             - return: "arg[${first}].value ? 0 : &${group.ctype}()"
       - if: { condition: { eq: [group.shape, ParamShape.subclass] }, then: [{ return: { call: [harness_subclass, group, local, decls, fills] } }] }
       - if:

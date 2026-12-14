@@ -369,6 +369,8 @@
                                   - set: [group.count, 1]
                                   - call: [func.groups.push, group]
                                   - return: ""
+                            # the object of the fixture, its public fields set per case
+                            - if: { condition: { eq: [fixed.len, 0] }, then: [{ call: [<.fixture_fields, func, elem_uid, par.name] }] }
                             - return: fixed
                       - decl: [guard, i32, { "-": [func.params.len, 1] }]
                       - decl: [paths, list<string>]

@@ -371,3 +371,22 @@
                 - set: [group.count, { "-": [func.params.len, group.first] }]
                 - call: [func.groups.push, group]
                 - return: ""
+
+          # The public fields of a fixture's object as leaves of its group (a
+          # std::string, scalars, nested records), set on the object before the call
+          # when the pointer leaf is `object`.
+          - def:
+              name: fixture_fields
+              args: [[func, ref<TestFunction>], [type_uid, i32], [par_name, string]]
+              return: void
+              body:
+                - decl: [last, i32, { "-": [func.groups.len, 1] }]
+                - if: { condition: { lt: [last, 0] }, then: [{ return: null }] }
+                - decl: [group, TestParam, { at: [func.groups, last] }]
+                - if: { condition: { "||": [{ neq: [group.shape, ParamShape.fixture] }, { neq: [group.count, 1] }] }, then: [{ return: null }] }
+                - decl: [paths, list<string>]
+                - decl: [fine, bool, { call: [<.record_leaves, type_uid, par_name, func.name, func.params, paths] }]
+                - if: { condition: { "||": [{ eq: [fine, false] }, { eq: [paths.len, 0] }] }, then: [{ return: null }] }
+                - set: [group.fields, paths]
+                - set: [group.count, { "-": [func.params.len, group.first] }]
+                - idx: [func.groups, last, group]
