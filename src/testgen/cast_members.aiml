@@ -1,0 +1,127 @@
+# Cast members in the test model builder (doc/testgen.md section 4.3): a
+# fixture's object passed through a pointer gets, for each public member that
+# holds a std::unique_ptr or a pointer to a class of the project, an enum leaf
+# `<param>.<member>.kind` when the function `dynamic_cast`s to subclasses of
+# that class: `given` keeps the member's object, each other value puts the
+# fixture object of one such subclass there (`decl.initialValue.kind: { enum:
+# [given, VariableExpr, CallExpr] }`), so the branch behind each cast is reached.
+# Methods of the builder instance of TestgenBuild (src/testgen/build_group.aiml).
+
+- import: "src/ir/ir.aiml"
+- import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/type_shapes.aiml"
+- import: "src/testgen/cxx_names.aiml"
+
+- groupmethods:
+    group: TestgenBuild
+    instances:
+      - instance: builder
+        methods:
+          # The class definitions the current function casts to with
+          # dynamic_cast (each once, at most 8).
+          - def:
+              name: cast_classes
+              args: []
+              return: list<i32>
+              body:
+                - decl: [out, list<i32>]
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { "&&": [{ lt: [idx, <.fscope.scope.len] }, { lt: [out.len, 8] }] }
+                    body:
+                      - decl: [one, ref<IrNode>, { at: [<.fscope.info.nodes, { at: [<.fscope.scope, idx] }] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - if:
+                          condition: { eq: [{ call: [regex.search, "^CXXDynamicCastExpr$", one.kind] }, 0] }
+                          then:
+                            - decl: [target, i32, { call: [<.pointee_record, one.type_uid] }]
+                            - if: { condition: { "&&": [{ gte: [target, 0] }, { eq: [{ call: [out.contains, target] }, false] }] }, then: [{ call: [out.push, target] }] }
+                - return: out
+
+          # The class definition a pointer type (or std::unique_ptr) points
+          # to; -1 when it is none.
+          - def:
+              name: pointee_record
+              args: [[type_uid, i32]]
+              return: i32
+              body:
+                - decl: [canon_uid, i32, { call: [shape_canonical, <.info, type_uid] }]
+                - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: -1 }] }
+                - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+                - decl: [pointee_uid, i32, -1]
+                - if:
+                    condition: { eq: [{ call: [cxx_std_kind, canon.name] }, 4] }
+                    then:
+                      - decl: [targs, list<string>, { call: [cxx_template_list, canon.name] }]
+                      - if: { condition: { gt: [targs.len, 0] }, then: [{ set: [pointee_uid, { call: [<.type_named, { at: [targs, 0] }] }] }] }
+                - if: { condition: canon.is_pointer, then: [{ set: [pointee_uid, canon.element_uid] }] }
+                - if: { condition: { lt: [pointee_uid, 0] }, then: [{ return: -1 }] }
+                - decl: [pointed_uid, i32, { call: [shape_canonical, <.info, pointee_uid] }]
+                - if: { condition: { lt: [pointed_uid, 0] }, then: [{ return: -1 }] }
+                - decl: [pointed, IrType, { at: [<.info.types, pointed_uid] }]
+                - if: { condition: { "||": [{ eq: [pointed.is_record, false] }, { gte: [{ call: [regex.search, "^const ", pointed.name] }, 0] }] }, then: [{ return: -1 }] }
+                - return: { call: [shape_record_definition, <.info, pointed.decl_uid] }
+
+          # The kind leaves of the members of class `record_uid` (parameter
+          # `par_name`): each leaf is pushed to `leaves`, its member path,
+          # "@<owned>|.<member>|<base class>", to `paths`.
+          - def:
+              name: cast_member_leaves
+              args: [[record_uid, i32], [par_name, string], [leaves, list<TestAxis>], [paths, list<string>]]
+              return: void
+              body:
+                - if: { condition: { eq: [<.model.cplusplus, false] }, then: [{ return: null }] }
+                - decl: [casts, list<i32>, { call: [<.cast_classes] }]
+                - if: { condition: { eq: [casts.len, 0] }, then: [{ return: null }] }
+                - decl: [fields, list<i32>, { call: [shape_fields, <.info, record_uid] }]
+                - decl: [fix, i32, 0]
+                - while:
+                    condition: { lt: [fix, fields.len] }
+                    body:
+                      - decl: [field, IrDecl, { at: [<.info.decls, { at: [fields, fix] }] }]
+                      - set: [fix, { "+": [fix, 1] }]
+                      - decl: [usable, bool, { "&&": [{ gt: [field.name.len, 0] }, { eq: [{ call: [regex.search, "^(private|protected)$", field.access] }, -1] }] }]
+                      - decl: [base, i32, -1]
+                      - if: { condition: usable, then: [{ set: [base, { call: [<.pointee_record, field.type_uid] }] }] }
+                      - if: { condition: { gte: [base, 0] }, then: [{ call: [<.cast_member_leaf, field, base, casts, par_name, leaves, paths] }] }
+
+          - def:
+              name: cast_member_leaf
+              args: [[field, IrDecl], [base, i32], [casts, list<i32>], [par_name, string], [leaves, list<TestAxis>], [paths, list<string>]]
+              return: void
+              body:
+                - decl: [canon_uid, i32, { call: [shape_canonical, <.info, field.type_uid] }]
+                - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+                - if: { condition: { gte: [{ call: [regex.search, "const$", canon.name] }, 0] }, then: [{ return: null }] }
+                - decl: [owned, string, "pointer"]
+                - if: { condition: { eq: [{ call: [cxx_std_kind, canon.name] }, 4] }, then: [{ set: [owned, "owned"] }] }
+                - decl: [table, string, "oc_casts_${<.model.enums.len}"]
+                - decl: [entry, TestEnum]
+                - set: [entry.table, table]
+                - call: [entry.names.push, "given"]
+                - call: [entry.values.push, "0"]
+                - decl: [kind, TestAxis]
+                - set: [kind.name, "${par_name}.${field.name}.kind"]
+                - set: [kind.kind, AxisKind.enumeration]
+                - set: [kind.ctype, "int"]
+                - set: [kind.enum_table, table]
+                - call: [kind.enumerators.push, "given"]
+                - decl: [cix, i32, 0]
+                - while:
+                    condition: { lt: [cix, casts.len] }
+                    body:
+                      - decl: [sub, i32, { at: [casts, cix] }]
+                      - set: [cix, { "+": [cix, 1] }]
+                      - decl: [made, string, ""]
+                      - if: { condition: { "&&": [{ neq: [sub, base] }, { call: [<.derives_from, sub, base, 0] }] }, then: [{ set: [made, { call: [<.fixture_of, sub, 1] }] }] }
+                      - if:
+                          condition: { call: [made.starts_with, "oc_fix_"] }
+                          then:
+                            - decl: [short, string, { call: [regex.replace, "^oc_fix_", made, ""] }]
+                            - call: [entry.names.push, short]
+                            - call: [entry.values.push, "${kind.enumerators.len}"]
+                            - call: [kind.enumerators.push, short]
+                - if: { condition: { lt: [kind.enumerators.len, 2] }, then: [{ return: null }] }
+                - call: [<.model.enums.push, entry]
+                - call: [leaves.push, kind]
+                - call: [paths.push, "@${owned}|.${field.name}|${{ call: [cxx_qualified, <.info, base] }}"]

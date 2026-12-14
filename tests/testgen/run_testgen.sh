@@ -392,6 +392,10 @@ sed -n '/^  classify:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'val
 sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'cmd.verb: { strings: \[.*"stop"\] }' || fail "shapes: no field leaves on the fixture of Command"
 sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 1 }' || fail "shapes: run_command never sees the verb stop"
 sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 2 }' || fail "shapes: run_command never sees a code above 10"
+# a member the function casts: a kind leaf with the subclasses it casts to
+sed -n '/^  classify_statement:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'stmt.head.kind: { enum: \[given, Word, Number\] }' || fail "shapes: no kind leaf for Statement::head"
+sed -n '/^  classify_statement:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 1 }' || fail "shapes: classify_statement never sees a Word"
+sed -n '/^  classify_statement:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 2 }' || fail "shapes: classify_statement never sees a Number"
 sed -n '/^  count_spaces:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'len: { length_of: text }' || fail "shapes: count_spaces' len is not the length of text"
 grep -q 'count_spaces(.*strlen(arg\[0\].text)' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: count_spaces' len not from strlen"
 sed -n '/^  is_readme:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'file: { strings: \[.*"README.md"\] }' || fail "shapes: no text axis for the path of is_readme"

@@ -386,7 +386,16 @@
                 - if: { condition: { "||": [{ neq: [group.shape, ParamShape.fixture] }, { neq: [group.count, 1] }] }, then: [{ return: null }] }
                 - decl: [paths, list<string>]
                 - decl: [fine, bool, { call: [<.record_leaves, type_uid, par_name, func.name, func.params, paths] }]
-                - if: { condition: { "||": [{ eq: [fine, false] }, { eq: [paths.len, 0] }] }, then: [{ return: null }] }
+                - if: { condition: { eq: [fine, false] }, then: [{ return: null }] }
+                # the members the function casts (src/testgen/cast_members.aiml)
+                - decl: [canon_uid, i32, { call: [shape_canonical, <.info, type_uid] }]
+                - if:
+                    condition: { gte: [canon_uid, 0] }
+                    then:
+                      - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+                      - decl: [record_uid, i32, { call: [shape_record_definition, <.info, canon.decl_uid] }]
+                      - if: { condition: { gte: [record_uid, 0] }, then: [{ call: [<.cast_member_leaves, record_uid, par_name, func.params, paths] }] }
+                - if: { condition: { eq: [paths.len, 0] }, then: [{ return: null }] }
                 - set: [group.fields, paths]
                 - set: [group.count, { "-": [func.params.len, group.first] }]
                 - idx: [func.groups, last, group]

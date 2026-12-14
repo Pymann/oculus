@@ -228,6 +228,42 @@ int run_command(const Command *cmd) {
     return cmd->code > 10 ? 2 : 0;
 }
 
+// a member the function casts: its kind leaf puts an object of each subclass
+// cast to there (stmt.head.kind: given, Word, Number)
+class Token {
+public:
+    virtual ~Token() {}
+    virtual int weight() const { return 0; }
+};
+
+class Word : public Token {
+public:
+    int letters = 4;
+};
+
+class Number : public Token {
+public:
+    int digits = 3;
+};
+
+class Statement {
+public:
+    explicit Statement(int at_line) : line(at_line) {}
+    int line;
+    std::unique_ptr<Token> head;
+};
+
+int classify_statement(const Statement *stmt) {
+    if (dynamic_cast<const Word *>(stmt->head.get()) != nullptr) {
+        return 1;
+    }
+    const Number *num = dynamic_cast<const Number *>(stmt->head.get());
+    if (num != nullptr) {
+        return num->digits > 2 ? 2 : 3;
+    }
+    return 0;
+}
+
 // a text followed by a length: the length is the text's (strlen), never more
 int count_spaces(const char *text, unsigned long len) {
     int found = 0;

@@ -383,6 +383,13 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   gets one element the same way (`CallExpr::args` holds one expression, so a
   builtin that wants one argument gets past its check); here a related class
   is allowed (the children of a tree node), only never the object itself.
+- **Cast members** (`src/testgen/cast_members.aiml`): when a fixture's object
+  passed through a pointer has a public `std::unique_ptr` or pointer member to
+  a class of the project, and the function `dynamic_cast`s to subclasses of
+  that class, the member gets an enum leaf `<param>.<member>.kind`: `given`
+  keeps the member's object, every other value puts the fixture object of one
+  of those subclasses there (`stmt.head.kind: { enum: [given, Word, Number] }`),
+  so the branch behind each cast is reached.
   Other members of the class's own type or of a related class stay null, and an
   object already given to one `unique_ptr` member is not given to a second one
   (it would be deleted twice). The same

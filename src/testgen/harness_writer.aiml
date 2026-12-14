@@ -323,6 +323,29 @@
       - if: { condition: { eq: [axis.kind, AxisKind.text] }, then: [{ return: "std::string(arg[${idx}].text != 0 ? arg[${idx}].text : \"\")" }] }
       - return: "(${ctype})arg[${idx}].value"
 
+# A member kind leaf (src/testgen/cast_members.aiml), path
+# "@<owned|pointer>|.<member>|<base class>": value 0 keeps the member's object,
+# each other value puts the object of the fixture its enumerator names there.
+- def:
+    name: harness_cast_member
+    args: [[fixture, string], [field_path, string], [leaf, TestAxis], [at_leaf, i32], [fills, list<string>]]
+    return: void
+    body:
+      - decl: [parts, list<string>, { call: [field_path.split, "|"] }]
+      - if: { condition: { lt: [parts.len, 3] }, then: [{ return: null }] }
+      - decl: [member, string, "${fixture}()${{ at: [parts, 1] }}"]
+      - decl: [base, string, { at: [parts, 2] }]
+      - decl: [eix, i32, 1]
+      - while:
+          condition: { lt: [eix, leaf.enumerators.len] }
+          body:
+            - decl: [made, string, "oc_upcast<${base}>(&oc_fix_${{ at: [leaf.enumerators, eix] }}())"]
+            - if:
+                condition: { eq: [{ call: [regex.search, "^@owned$", { at: [parts, 0] }] }, 0] }
+                then: [{ call: [fills.push, "        if (arg[${at_leaf}].value == ${eix}) { (void)${member}.release(); ${member}.reset(${made}); }"] }]
+                else: [{ call: [fills.push, "        if (arg[${at_leaf}].value == ${eix}) { ${member} = ${made}; }"] }]
+            - set: [eix, { "+": [eix, 1] }]
+
 # The tables of the runtime for one function: its leaves and its outputs.
 - def:
     name: harness_tables
@@ -459,7 +482,11 @@
                       body:
                         - decl: [at_leaf, i32, { "+": [{ "+": [first, 1] }, fix] }]
                         - decl: [field_leaf, TestAxis, { at: [func.params, at_leaf] }]
-                        - call: [fills.push, "        ${group.ctype}()${{ at: [group.fields, fix] }} = ${{ call: [harness_leaf_value, field_leaf, at_leaf, field_leaf.ctype] }};"]
+                        - decl: [field_path, string, { at: [group.fields, fix] }]
+                        - if:
+                            condition: { call: [field_path.starts_with, "@"] }
+                            then: [{ call: [harness_cast_member, group.ctype, field_path, field_leaf, at_leaf, fills] }]
+                            else: [{ call: [fills.push, "        ${group.ctype}()${field_path} = ${{ call: [harness_leaf_value, field_leaf, at_leaf, field_leaf.ctype] }};"] }]
                         - set: [fix, { "+": [fix, 1] }]
                   - call: [fills.push, "    }"]
             - return: "arg[${first}].value ? 0 : &${group.ctype}()"
