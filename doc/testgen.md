@@ -355,7 +355,9 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
 - **Fixture members** (`src/testgen/member_fill.aiml`): after a fixture's
   object is made, each public data member that is a null `std::unique_ptr` or
   a null pointer to another class of the project gets that class's fixture
-  object; for an abstract class with a constructor without arguments, a
+  object; else the object of its first concrete subclass (`oc_fixsub_<class>()`,
+  so an `IfStmt`'s `cond` holds a real expression node); else, for an abstract
+  class with a constructor without arguments, a
   fixture `oc_fixfake_<class>()` holding a new object of its fake subclass
   (`ctx.gen` set up after construction, `Station::source` in the sample).
   Members of the class's own type or of a related class stay null. The same

@@ -1,8 +1,8 @@
 # Fixture members in the test model builder (doc/testgen.md section 4.2): after
 # a fixture object is built, each public data member that holds a null
 # std::unique_ptr or a null pointer to a class of the project gets an object of
-# that class: its fixture, or for an abstract class a fixture holding a new
-# object of its fake subclass.  A context object whose code generator is set up
+# that class: its fixture, else the object of its first concrete subclass, or
+# for an abstract class a fixture holding a new object of its fake subclass.  A context object whose code generator is set up
 # after construction (`ctx.gen = makeGenerator(ctx)`) then reaches the methods
 # that use it.
 # Methods of the builder instance of TestgenBuild (src/testgen/build_group.aiml).
@@ -27,7 +27,38 @@
               body:
                 - decl: [name, string, { call: [<.fixture_of, class_uid, depth] }]
                 - if: { condition: { gt: [name.len, 0] }, then: [{ return: name }] }
+                - decl: [subs, list<string>, { call: [<.subclass_fixtures, class_uid] }]
+                - if: { condition: { gt: [subs.len, 0] }, then: [{ return: { call: [<.sub_fixture, class_uid, { at: [subs, 0] }] } }] }
                 - return: { call: [<.fake_fixture, class_uid] }
+
+          # A fixture of class `class_uid` holding the object of fixture `sub`,
+          # one of its concrete subclasses (the first in declaration order);
+          # a null reference when the subclass does not derive publicly.
+          - def:
+              name: sub_fixture
+              args: [[class_uid, i32], [sub, string]]
+              return: string
+              body:
+                - decl: [qualified, string, { call: [cxx_qualified, <.info, class_uid] }]
+                - if: { condition: { "||": [{ eq: [qualified.len, 0] }, { gte: [{ call: [regex.search, "\\(anonymous|\\(unnamed|\\(lambda", qualified] }, 0] }] }, then: [{ return: "" }] }
+                - decl: [name, string, "oc_fixsub_${{ call: [cxx_ident, qualified] }}"]
+                - decl: [fix, i32, 0]
+                - while:
+                    condition: { lt: [fix, <.model.fixtures.len] }
+                    body:
+                      - decl: [known, ref<TestFake>, { at: [<.model.fixtures, fix] }]
+                      - if: { condition: { eq: [known.name, name] }, then: [{ return: name }] }
+                      - set: [fix, { "+": [fix, 1] }]
+                - decl: [fixture, TestFake]
+                - set: [fixture.name, name]
+                - set: [fixture.base, qualified]
+                - call: [fixture.lines.push, "static ${qualified} &${name}(void)"]
+                - call: [fixture.lines.push, "{"]
+                - call: [fixture.lines.push, "    static ${qualified} &oc_obj = *oc_upcast<${qualified}>(&${sub}());"]
+                - call: [fixture.lines.push, "    return oc_obj;"]
+                - call: [fixture.lines.push, "}"]
+                - call: [<.model.fixtures.push, fixture]
+                - return: name
 
           # A fixture holding a new object of the fake subclass of abstract class
           # `class_uid`: only when the fake overrides every pure method left
