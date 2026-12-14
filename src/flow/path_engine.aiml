@@ -12,6 +12,7 @@
 #   9 released if the call it was passed to succeeded (realloc; P: the event
 #     that assigned the result of that call, -1 before)
 #   10 no value yet (declared without an initialiser)
+#   11 between two bounds, lo < value < hi (P: path_range)
 # What kind 2 (not zero) carries: 1 the address of a named object, 2 a moved
 # pointer, 3 memory from new, 16 + K the address of the local object with key K
 # (an L line of the graph), -2 - E the address of a local object whose block was
@@ -62,6 +63,30 @@
 # call, because the callee may test the pointer and not return.
 
 - import: "src/flow/flow_cfg.aiml"
+
+# A range lo < x < hi as the payload of kind 11, -1 when a bound lies outside
+# -16384 .. 16383.
+- def:
+    name: path_range
+    args: [[low, i32], [high, i32]]
+    return: i32
+    body:
+      - if: { condition: { "||": [{ lt: [low, -16384] }, { gt: [low, 16383] }, { lt: [high, -16384] }, { gt: [high, 16383] }] }, then: [{ return: -1 }] }
+      - return: { "+": [{ "*": [{ "+": [low, 16384] }, 32768] }, { "+": [high, 16384] }] }
+
+- def:
+    name: path_low
+    args: [[range, i32]]
+    return: i32
+    body:
+      - return: { "-": [{ "/": [range, 32768] }, 16384] }
+
+- def:
+    name: path_high
+    args: [[range, i32]]
+    return: i32
+    body:
+      - return: { "-": [{ "%": [range, 32768] }, 16384] }
 
 # The payload of a pointer that is not zero (kind 2) says it is the address of an
 # object: a named object (1), a local object (16 + key) or one whose block was
@@ -779,6 +804,7 @@
                   - if: { condition: { "&&": [{ eq: [state, 1] }, { eq: [number, 0] }] }, then: [{ set: [why, 7] }] }
                   - if: { condition: { "&&": [{ eq: [state, 5] }, { eq: [number, 1] }] }, then: [{ set: [why, 8] }] }
                   - if: { condition: { "&&": [{ eq: [state, 6] }, { eq: [number, -1] }] }, then: [{ set: [why, 8] }] }
+                  - if: { condition: { "&&": [{ eq: [state, 11] }, { lt: [{ call: [path_low, number] }, 0] }, { gt: [{ call: [path_high, number] }, 0] }] }, then: [{ set: [why, 8] }] }
                   - if: { condition: { "&&": [report, { gt: [why, 0] }] }, then: [{ call: [<.note_hit, eix, why, -1, var] }] }
                   # past the division the divisor is not zero on this path
                   - if: { condition: { gt: [why, 0] }, then: [{ call: [<.put, var, 2, 0] }] }
@@ -805,6 +831,7 @@
                   - decl: [why, i32, 0]
                   - if: { condition: { "&&": [{ eq: [state, 1] }, { "||": [{ lt: [number, 0] }, { gte: [number, one] }] }] }, then: [{ set: [why, 9] }] }
                   - if: { condition: { "&&": [{ eq: [state, 5] }, { gt: [number, one] }] }, then: [{ set: [why, 10] }] }
+                  - if: { condition: { "&&": [{ eq: [state, 11] }, { gt: [{ call: [path_high, number] }, one] }] }, then: [{ set: [why, 10] }] }
                   - if: { condition: { "&&": [{ eq: [kind, 16] }, { gt: [why, 0] }] }, then: [{ set: [why, { "+": [why, 10] }] }] }
                   # an index known only from a test against another variable (`i == j`) is
                   # weak evidence: the paths it holds on are often impossible
@@ -1247,6 +1274,7 @@
                         - if: { condition: { eq: [kind, 2] }, then: [{ return: false }] }
                         - if: { condition: { "&&": [{ eq: [kind, 5] }, { lte: [val, 0] }] }, then: [{ return: false }] }
                         - if: { condition: { "&&": [{ eq: [kind, 6] }, { gte: [val, 0] }] }, then: [{ return: false }] }
+                        - if: { condition: { "&&": [{ eq: [kind, 11] }, { "||": [{ gte: [{ call: [path_low, val] }, 0] }, { lte: [{ call: [path_high, val] }, 0] }] }] }, then: [{ return: false }] }
                         # a null pointer holds nothing
                         - call: [<.let_go, ref]
                         - if:
@@ -1270,6 +1298,7 @@
                         - if: { condition: { "&&": [{ eq: [kind, 2] }, { eq: [bound, 0] }] }, then: [{ return: false }] }
                         - if: { condition: { "&&": [{ eq: [kind, 5] }, { gte: [bound, val] }] }, then: [{ return: false }] }
                         - if: { condition: { "&&": [{ eq: [kind, 6] }, { lte: [bound, val] }] }, then: [{ return: false }] }
+                        - if: { condition: { "&&": [{ eq: [kind, 11] }, { "||": [{ lte: [bound, { call: [path_low, val] }] }, { gte: [bound, { call: [path_high, val] }] }] }] }, then: [{ return: false }] }
                         - if: { condition: { neq: [kind, 3] }, then: [{ call: [<.put, ref, 1, bound] }] }
                       else:
                         - if: { condition: { "&&": [{ eq: [kind, 1] }, { eq: [val, bound] }] }, then: [{ return: false }] }
@@ -1286,12 +1315,25 @@
                 then:
                   - if: { condition: { "&&": [{ eq: [kind, 1] }, { gte: [val, limit] }] }, then: [{ return: false }] }
                   - if: { condition: { "&&": [{ eq: [kind, 6] }, { gte: [{ "+": [val, 1] }, limit] }] }, then: [{ return: false }] }
+                  # a lower bound and now an upper one: a range
+                  - if: { condition: { "&&": [{ eq: [kind, 6] }, { gte: [{ call: [path_range, val, limit] }, 0] }] }, then: [{ call: [<.put, ref, 11, { call: [path_range, val, limit] }] }] }
+                  - if:
+                      condition: { eq: [kind, 11] }
+                      then:
+                        - if: { condition: { gte: [{ "+": [{ call: [path_low, val] }, 1] }, limit] }, then: [{ return: false }] }
+                        - if: { condition: { lt: [limit, { call: [path_high, val] }] }, then: [{ call: [<.put, ref, 11, { call: [path_range, { call: [path_low, val] }, limit] }] }] }
                   - if: { condition: { "&&": [{ eq: [kind, 5] }, { lt: [limit, val] }] }, then: [{ call: [<.put, ref, 5, limit] }] }
                   - if: { condition: { eq: [kind, 0] }, then: [{ call: [<.put, ref, 5, limit] }] }
                   - if: { condition: { "&&": [{ eq: [kind, 2] }, { lte: [limit, 0] }, { eq: [pointer, false] }] }, then: [{ call: [<.put, ref, 5, limit] }] }
                 else:
                   - if: { condition: { "&&": [{ eq: [kind, 1] }, { lte: [val, limit] }] }, then: [{ return: false }] }
                   - if: { condition: { "&&": [{ eq: [kind, 5] }, { lte: [{ "-": [val, 1] }, limit] }] }, then: [{ return: false }] }
+                  - if: { condition: { "&&": [{ eq: [kind, 5] }, { gte: [{ call: [path_range, limit, val] }, 0] }] }, then: [{ call: [<.put, ref, 11, { call: [path_range, limit, val] }] }] }
+                  - if:
+                      condition: { eq: [kind, 11] }
+                      then:
+                        - if: { condition: { lte: [{ "-": [{ call: [path_high, val] }, 1] }, limit] }, then: [{ return: false }] }
+                        - if: { condition: { gt: [limit, { call: [path_low, val] }] }, then: [{ call: [<.put, ref, 11, { call: [path_range, limit, { call: [path_high, val] }] }] }] }
                   - if: { condition: { "&&": [{ eq: [kind, 6] }, { gt: [limit, val] }] }, then: [{ call: [<.put, ref, 6, limit] }] }
                   - if: { condition: { eq: [kind, 0] }, then: [{ call: [<.put, ref, 6, limit] }] }
                   - if: { condition: { "&&": [{ eq: [kind, 2] }, { gte: [limit, 0] }, { eq: [pointer, false] }] }, then: [{ call: [<.put, ref, 6, limit] }] }
