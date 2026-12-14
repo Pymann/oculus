@@ -409,6 +409,13 @@ grep -q 'argv1: { strings: \[null, .*"build", "--fast"\] }' "$WORK/cli/cli.yaml"
 (cd "$WORK/cli" && ./cli_test --suite cli.yaml --record --quiet) || fail "cli: record: exit $?"
 grep -q '^        - \[1, 1, 1, ' "$WORK/cli/cli.yaml" || fail "cli: main without arguments does not return 1"
 grep -q '^        - \[2, 2, 2, .*, 3\]' "$WORK/cli/cli.yaml" || fail "cli: main build / build --fast"
+# a function that keeps hanging: after --hang-limit timeouts its other cells
+# are not run
+"$OCULUS" testgen --std c99 -o "$WORK/hangs" "$SAMPLE_BUILD/hangs.c" 2>/dev/null || fail "hangs: generate: exit $?"
+"$CC" -std=c99 -Wall -Wextra -Werror -I"$WORK/hangs" -I"$SAMPLE_BUILD" \
+    "$WORK/hangs/hangs_harness.c" "$WORK/cli/oc_testrt.o" -o "$WORK/hangs/hangs_test" || fail "hangs: build"
+(cd "$WORK/hangs" && ./hangs_test --suite hangs.yaml --record --hang-limit 2 > record.txt 2>&1)
+grep -q 'cells not run after 2 timeouts' "$WORK/hangs/record.txt" || fail "hangs: cells run after the hang limit"
 # the project's own fixture (testgen.fixtures): Station from test_station() of
 # testgen.fixture_header, its null source still filled; base 5
 mkdir -p "$WORK/own"

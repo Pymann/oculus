@@ -73,8 +73,9 @@ c++ -std=c++17 -I. -I<source dir> meter_harness.cpp oc_testrt.o -o meter_test
 Runtime options: `--suite FILE` (required), `--record`, `--result FILE`
 (JSON: per function its axes with their values, the totals, and per cell its
 index, state, returned and expected value, stub call counts and problem),
-`--no-fork` (run cells in-process, for debuggers), `--quiet`, `--memory` and
-`--fail-alloc N` (section 5.2).
+`--no-fork` (run cells in-process, for debuggers), `--quiet`, `--memory`,
+`--fail-alloc N` (section 5.2) and `--hang-limit N` (timeouts of a function
+after which its other cells are not run, default 8, section 5.1).
 
 ### 2.1 Report
 
@@ -561,7 +562,9 @@ Tensors in `expect`:
 
 A cell is passed, failed (any tensor or property differs), crashed (a signal
 in the forked child), timeout (the 5 s alarm), exited or unchecked (no tensor
-entry). A cell whose function calls `exit()` is no crash: `--record` writes its
+entry). After 8 cells of one function timed out, its other cells are not run
+and count as timed out, so a function that hangs for most inputs costs 40 s,
+not 5 s per cell (`--hang-limit N` sets the number, 0 runs every cell). A cell whose function calls `exit()` is no crash: `--record` writes its
 exit code into the sparse tensor `exits` (`- { at: [3], value: 1 }`) and the
 check passes the cell when the code is the same, fails it for another code
 (`exit(4), expected exit(3)`), for an exit where a return was recorded and for

@@ -1392,6 +1392,11 @@ static void oc_catch_crashes(void)
     }
 }
 
+/* After this many cells of one function timed out, its other cells are not
+ * run (each would cost the 5 s alarm): they count as timed out.
+ * `--hang-limit N` sets it, 0 runs every cell. */
+static int oc_hang_limit = 8;
+
 static void oc_run_cell(const oc_function *fn, const oc_arg *args, int use_fork, oc_observed *seen)
 {
     int stubs = oc_stub_count();
@@ -1651,6 +1656,8 @@ typedef struct {
     int unchecked;
     int exited;
     int timed_out;
+    /* cells not run: the function had timed out the hang limit times */
+    int hang_skipped;
     int dropped;
     int mem_bad;       /* --memory: cells with a heap error */
     int mem_leaking;   /* --memory: cells whose call leaked */
@@ -2526,16 +2533,18 @@ int main(int argc, char **argv)
             quiet = 1;
         } else if (strcmp(argv[idx], "--memory") == 0) {
             oc_memory = 1;
+        } else if (strcmp(argv[idx], "--hang-limit") == 0 && idx + 1 < argc) {
+            oc_hang_limit = atoi(argv[++idx]);
         } else if (strcmp(argv[idx], "--fail-alloc") == 0 && idx + 1 < argc) {
             oc_memory = 1;
             oc_fail_alloc = atoi(argv[++idx]);
         } else {
-            fprintf(stderr, "usage: %s --suite FILE [--record] [--result FILE] [--no-fork] [--quiet] [--memory] [--fail-alloc N]\n", argv[0]);
+            fprintf(stderr, "usage: %s --suite FILE [--record] [--result FILE] [--no-fork] [--quiet] [--memory] [--fail-alloc N] [--hang-limit N]\n", argv[0]);
             return 2;
         }
     }
     if (suite == NULL) {
-        fprintf(stderr, "usage: %s --suite FILE [--record] [--result FILE] [--no-fork] [--quiet] [--memory] [--fail-alloc N]\n", argv[0]);
+        fprintf(stderr, "usage: %s --suite FILE [--record] [--result FILE] [--no-fork] [--quiet] [--memory] [--fail-alloc N] [--hang-limit N]\n", argv[0]);
         return 2;
     }
     if (oc_memory && (oc_mem_start == NULL || oc_mem_stop == NULL)) {
@@ -2569,6 +2578,7 @@ int main(int argc, char **argv)
         const oc_node *spec = functions->items[idx];
         const oc_node *expect = oc_get(spec, "expect");
         int cell;
+        int hangs = 0;
         oc_text failures = { NULL, 0, 0 };
         oc_text cells_json = { NULL, 0, 0 };
         const char *combine_text;
@@ -2589,8 +2599,19 @@ int main(int argc, char **argv)
         run->seen = (oc_observed *)oc_alloc(sizeof(oc_observed) * (size_t)(run->cells.count > 0 ? run->cells.count : 1));
         for (cell = 0; cell < run->cells.count; cell++) {
             oc_arg args[OC_MAX_ARGS];
+            if (use_fork && oc_hang_limit > 0 && hangs >= oc_hang_limit) {
+                /* a function that keeps hanging: its other cells count as
+                 * timed out without costing 5 s each */
+                memset(&run->seen[cell], 0, sizeof(run->seen[cell]));
+                run->seen[cell].crashed = SIGALRM;
+                run->hang_skipped++;
+                continue;
+            }
             oc_arguments(run, run->cells.index + cell * run->rank, args);
             oc_run_cell(run->fn, args, use_fork, &run->seen[cell]);
+            if (run->seen[cell].crashed == SIGALRM) {
+                hangs++;
+            }
         }
         if (!record || oc_specified(spec)) {
             for (cell = 0; cell < run->cells.count; cell++) {
@@ -2624,6 +2645,9 @@ int main(int argc, char **argv)
             }
             if (run->exited > 0 || run->timed_out > 0) {
                 printf(" (%d exited, %d timed out)", run->exited, run->timed_out);
+            }
+            if (run->hang_skipped > 0) {
+                printf(" (%d cells not run after %d timeouts)", run->hang_skipped, oc_hang_limit);
             }
             if (oc_memory) {
                 printf("; memory: %d cells with errors, %d cells leaked %lld bytes", run->mem_bad, run->mem_leaking, run->mem_leaked);
