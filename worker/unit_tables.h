@@ -2216,6 +2216,7 @@ public:
             if (const auto *fn = dyn_cast<FunctionDecl>(known.first)) functions.emplace_back(known.second, fn);
         }
         std::sort(functions.begin(), functions.end());
+        cfg_.set_errno([this](const Stmt *stmt) { return static_cast<int>(errno_event(stmt)); });
         for (const auto &one : functions) {
             std::string text = cfg_.function_cfg(one.second, [this](const NamedDecl *named) { return decl_of(named); });
             decls[static_cast<size_t>(one.first)].cfg = std::move(text);
@@ -5556,7 +5557,7 @@ public:
                 auto after = read_ahead.find(stmt);
                 auto checked = tested_ahead.find(stmt);
                 if (before == zeroed.end() || after == read_ahead.end() || checked == tested_ahead.end()) continue;
-                if (!before->second && after->second) mark_errno("errno_not_reset", call->getBeginLoc());
+                // OC-0214 (errno not reset) is the path engine's (O lines of cfg_export.h)
                 if (before->second && !checked->second && errno_only_signal(call->getDirectCallee()->getName()))
                     mark_errno("errno_not_checked", call->getBeginLoc());
             } else if (event == ErrnoEvent::test) {

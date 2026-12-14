@@ -397,6 +397,15 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   line) is not null and is memory for `delete`: given to a library function that
   frees, it is a finding of OC-0173.  Leaks of such memory are not reported; smart
   pointers hold no raw pointer the engine follows.
+- errno (OC-0214): `O` lines say what a statement does to errno.  The engine keeps two
+  slots in each state: what errno is (zero, another value, as at the entry) and the
+  call that set it without a reset before it, while that call is still open.  A test
+  or a read of errno reports that call.  The summary says what a function leaves in
+  errno and whether such a call is still open at its returns, always or only when
+  errno was not zero at the call, and where it is; a caller that tests errno after
+  the call reports it there, also in another unit.  Paths stay apart, so a reset and
+  a test under the same condition are no finding.  The worker no longer marks
+  `errno_not_reset`.
 - A summary says per parameter whether the first access through it is a read (the
   exporter marks a dereference that only stores as an `M` line).  The address of a
   local that has no value yet, given to a function that reads through that argument

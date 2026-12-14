@@ -148,6 +148,12 @@
             - call: [tables.fixed.push, 0]
             - call: [tables.ret.push, 0]
             - call: [tables.first.push, 0]
+            - call: [tables.errno_out.push, 3]
+            - call: [tables.errno_pend.push, 0]
+            - call: [tables.errno_fn.push, -1]
+            - call: [tables.errno_line.push, 0]
+            - call: [tables.errno_col.push, 0]
+            - call: [tables.errno_file.push, ""]
             - call: [tables.num.push, 0]
             - set: [idx, { "+": [idx, 1] }]
       - set: [idx, 0]
@@ -202,6 +208,8 @@
             - set: [engine.callee_ensure, tables.ensure]
             - set: [engine.callee_ret, tables.ret]
             - set: [engine.callee_first, tables.first]
+            - set: [engine.callee_errno_out, tables.errno_out]
+            - set: [engine.callee_errno_pend, tables.errno_pend]
             - set: [engine.callee_num, tables.num]
             - decl: [fix, i32, 0]
             - while:
@@ -233,6 +241,9 @@
                         - idx: [tables.ensure, fid, engine.sum_ensure]
                         - idx: [tables.ret, fid, engine.sum_ret]
                         - idx: [tables.first, fid, engine.sum_first]
+                        - idx: [tables.errno_out, fid, engine.sum_errno_out]
+                        - idx: [tables.errno_pend, fid, engine.sum_errno_pend]
+                        - call: [path_errno_site, graph, { "-": [fix, 1] }, fid, engine.sum_errno_site, tables]
                         - idx: [tables.num, fid, engine.sum_num]
             - set: [round, { "+": [round, 1] }]
       # the summaries other units read, before the callers of this unit weigh in
@@ -253,6 +264,14 @@
                   - call: [input.sum_ensure.push, { at: [tables.ensure, own] }]
                   - call: [input.sum_ret.push, { at: [tables.ret, own] }]
                   - call: [input.sum_first.push, { at: [tables.first, own] }]
+                  - call: [input.sum_errno_out.push, { at: [tables.errno_out, own] }]
+                  - call: [input.sum_errno_pend.push, { at: [tables.errno_pend, own] }]
+                  - call: [input.sum_errno_line.push, { at: [tables.errno_line, own] }]
+                  - call: [input.sum_errno_col.push, { at: [tables.errno_col, own] }]
+                  - decl: [site_fn, i32, { at: [tables.errno_fn, own] }]
+                  - decl: [site_file, string, { at: [tables.errno_file, own] }]
+                  - if: { condition: { gte: [site_fn, 0] }, then: [{ set: [site_file, { at: [input.fn_file, site_fn] }] }] }
+                  - call: [input.sum_errno_file.push, site_file]
                   - call: [input.sum_num.push, { at: [tables.num, own] }]
             - set: [fill, { "+": [fill, 1] }]
       # A function of the project whose result most of its callers use without a
@@ -275,6 +294,8 @@
       - set: [engine.callee_ensure, tables.ensure]
       - set: [engine.callee_ret, tables.ret]
       - set: [engine.callee_first, tables.first]
+      - set: [engine.callee_errno_out, tables.errno_out]
+      - set: [engine.callee_errno_pend, tables.errno_pend]
       - set: [engine.callee_num, tables.num]
       - decl: [idx, i32, 0]
       - while:
@@ -315,13 +336,55 @@
                             then:
                               - set: [line, { at: [cfg.ev_one, event] }]
                               - set: [column, { at: [cfg.ev_two, event] }]
+                        - decl: [hit_fn, i32, own]
+                        - decl: [hit_file, string, ""]
+                        # an open errno call inside a callee is reported there
+                        - if:
+                            condition: { "&&": [{ eq: [reason, 16] }, { eq: [{ at: [cfg.ev_kind, event] }, 13] }, { eq: [{ at: [cfg.ev_one, event] }, 6] }] }
+                            then:
+                              - decl: [callee, i32, { at: [cfg.ev_two, event] }]
+                              - set: [line, 0]
+                              - if:
+                                  condition: { "&&": [{ gte: [callee, 0] }, { lt: [callee, tables.errno_fn.len] }] }
+                                  then:
+                                    - set: [hit_fn, { at: [tables.errno_fn, callee] }]
+                                    - set: [hit_file, { at: [tables.errno_file, callee] }]
+                                    - set: [line, { at: [tables.errno_line, callee] }]
+                                    - set: [column, { at: [tables.errno_col, callee] }]
+                              - if: { condition: { "&&": [{ lt: [hit_fn, 0] }, { eq: [hit_file.len, 0] }] }, then: [{ set: [line, 0] }] }
                         - if:
                             condition: { gt: [line, 0] }
                             then:
-                              - call: [input.hit_fn.push, own]
+                              - call: [input.hit_fn.push, hit_fn]
+                              - call: [input.hit_file.push, hit_file]
                               - call: [input.hit_line.push, line]
                               - call: [input.hit_col.push, column]
                               - call: [input.hit_reason.push, reason]
                               - call: [input.hit_from_line.push, from_line]
                               - call: [input.hit_from_col.push, from_col]
       - free: [engine]
+
+# Where the call that sets errno and is still open at the returns of function
+# `own` (index into fn_*; declaration `fid`) is: in the function itself, or in
+# a callee of it, as the callee's entry says.
+- def:
+    name: path_errno_site
+    args: [[graph, ref<FlowCfg>], [own, i32], [fid, i32], [site, i32], [tables, ref<PathTables>]]
+    return: void
+    body:
+      - idx: [tables.errno_fn, fid, -1]
+      - idx: [tables.errno_file, fid, ""]
+      - if: { condition: { "||": [{ eq: [{ at: [tables.errno_pend, fid] }, 0] }, { lt: [site, 0] }, { gte: [site, graph.ev_kind.len] }] }, then: [{ return: null }] }
+      - if:
+          condition: { "&&": [{ eq: [{ at: [graph.ev_kind, site] }, 13] }, { eq: [{ at: [graph.ev_one, site] }, 6] }] }
+          then:
+            - decl: [callee, i32, { at: [graph.ev_two, site] }]
+            - if: { condition: { "||": [{ lt: [callee, 0] }, { gte: [callee, tables.errno_fn.len] }] }, then: [{ idx: [tables.errno_pend, fid, 0] }, { return: null }] }
+            - idx: [tables.errno_fn, fid, { at: [tables.errno_fn, callee] }]
+            - idx: [tables.errno_file, fid, { at: [tables.errno_file, callee] }]
+            - idx: [tables.errno_line, fid, { at: [tables.errno_line, callee] }]
+            - idx: [tables.errno_col, fid, { at: [tables.errno_col, callee] }]
+            - return: null
+      - idx: [tables.errno_fn, fid, own]
+      - idx: [tables.errno_line, fid, { at: [graph.ev_line, site] }]
+      - idx: [tables.errno_col, fid, { at: [graph.ev_col, site] }]
