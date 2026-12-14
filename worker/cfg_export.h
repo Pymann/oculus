@@ -34,6 +34,8 @@
 //                                declaration without an initialiser), 7: the
 //                                address of a named object or a string literal,
 //                                8: the pointer moved (++, --, +=, -=)
+//                                9: the result of a new expression that
+//                                allocates and does not return null
 //   U;var;line;col               its value is read
 //   A;var;line;col               it escapes: its address is taken, it is bound
 //                                to a reference or captured by reference
@@ -49,6 +51,12 @@
 //                                end); `var` is the variable it returns, -1 for
 //                                anything else; then class and arg of the
 //                                returned value as in a D line
+//   M;var;line;col;line;col      as R, where the dereference is the left side of a
+//                                plain assignment: the object is written, not read
+//   N;var;line;col;callee;index  the address of the variable is an argument of a call
+//   Z;-1;line;col;callee         the right operand of an integer division or
+//                                remainder is the result of a call of `callee`
+//   S;-1;line;col;width;callee   the same for the right operand of a shift
 //   Z;var;line;col               the variable is the right operand of an integer
 //                                `/`, `%`, `/=` or `%=`
 //   S;var;line;col;width         the variable is the right operand of a shift
@@ -547,6 +555,8 @@ private:
             more = ";5;0";
         } else if (constant(value, number)) {
             more = ";1;" + std::to_string(number);
+        } else if (const auto *fresh = dyn_cast<CXXNewExpr>(plain); fresh != nullptr && fresh->getNumPlacementArgs() == 0 && !fresh->shouldNullCheckAllocation()) {
+            more = ";9;0";
         } else if (const auto *call = dyn_cast<CallExpr>(plain)) {
             more = ";2;" + std::to_string(callee_of(call));
         } else if (const Slot *from = tracked(plain)) {
@@ -582,12 +592,16 @@ private:
             if ((opcode == BO_Div || opcode == BO_Rem || opcode == BO_DivAssign || opcode == BO_RemAssign) && binary->getRHS()->getType()->isIntegerType()) {
                 const Expr *divisor = binary->getRHS()->IgnoreParenImpCasts();
                 if (const Slot *var = tracked(divisor)) event(text, 'Z', var, divisor->getBeginLoc());
+                else if (const auto *call = dyn_cast<CallExpr>(divisor); call != nullptr && call->getDirectCallee() != nullptr)
+                    text += "Z;-1;" + place(divisor->getBeginLoc()) + ";" + std::to_string(callee_of(call)) + "\n";
             }
             if ((opcode == BO_Shl || opcode == BO_Shr || opcode == BO_ShlAssign || opcode == BO_ShrAssign) && binary->getLHS()->getType()->isIntegerType() && !binary->getLHS()->getType()->isDependentType()) {
                 const Expr *amount = binary->getRHS()->IgnoreParenImpCasts();
                 QualType shifted = binary->isCompoundAssignmentOp() ? cast<CompoundAssignOperator>(binary)->getComputationLHSType() : binary->getLHS()->getType();
                 if (const Slot *var = tracked(amount)) {
                     if (!shifted.isNull() && shifted->isIntegerType()) event(text, 'S', var, amount->getBeginLoc(), ";" + std::to_string(context_.getIntWidth(shifted)));
+                } else if (const auto *call = dyn_cast<CallExpr>(amount); call != nullptr && call->getDirectCallee() != nullptr && !shifted.isNull() && shifted->isIntegerType()) {
+                    text += "S;-1;" + place(amount->getBeginLoc()) + ";" + std::to_string(context_.getIntWidth(shifted)) + ";" + std::to_string(callee_of(call)) + "\n";
                 }
             }
             if (!binary->isAssignmentOp()) return;
@@ -607,7 +621,7 @@ private:
         }
         if (const auto *unary = dyn_cast<UnaryOperator>(stmt)) {
             if (unary->getOpcode() == UO_Deref) {
-                if (const Slot *var = pointer_read(unary->getSubExpr())) event(text, 'R', var, unary->getBeginLoc(), ";" + place(unary->getSubExpr()->IgnoreParenImpCasts()->getBeginLoc()));
+                if (const Slot *var = pointer_read(unary->getSubExpr())) event(text, stored_to(unary) ? 'M' : 'R', var, unary->getBeginLoc(), ";" + place(unary->getSubExpr()->IgnoreParenImpCasts()->getBeginLoc()));
                 return;
             }
             if (!unary->isIncrementDecrementOp()) return;
@@ -626,7 +640,7 @@ private:
         }
         if (const auto *member = dyn_cast<MemberExpr>(stmt)) {
             if (member->isArrow()) {
-                if (const Slot *var = pointer_read(member->getBase())) event(text, 'R', var, member->getBeginLoc(), ";" + place(member->getBase()->IgnoreParenImpCasts()->getBeginLoc()));
+                if (const Slot *var = pointer_read(member->getBase())) event(text, stored_to(member) ? 'M' : 'R', var, member->getBeginLoc(), ";" + place(member->getBase()->IgnoreParenImpCasts()->getBeginLoc()));
             }
             if (const Slot *var = tracked(member)) {
                 if (targets_.count(member) > 0) return;
@@ -637,7 +651,7 @@ private:
             return;
         }
         if (const auto *element = dyn_cast<ArraySubscriptExpr>(stmt)) {
-            if (const Slot *var = pointer_read(element->getBase())) event(text, 'R', var, element->getBeginLoc(), ";" + place(element->getBase()->IgnoreParenImpCasts()->getBeginLoc()));
+            if (const Slot *var = pointer_read(element->getBase())) event(text, stored_to(element) ? 'M' : 'R', var, element->getBeginLoc(), ";" + place(element->getBase()->IgnoreParenImpCasts()->getBeginLoc()));
             return;
         }
         if (const auto *call = dyn_cast<CallExpr>(stmt)) {
@@ -649,6 +663,14 @@ private:
                 if (const Slot *var = tracked(arg->IgnoreParenCasts())) {
                     event(text, 'P', var, arg->getBeginLoc(), ";" + std::to_string(callee_uid) + ";" + std::to_string(index));
                 }
+                ++index;
+            }
+            // the address of a local scalar as an argument: the callee may read through it
+            index = 0;
+            for (const Expr *arg : call->arguments()) {
+                const auto *taken = dyn_cast<UnaryOperator>(arg->IgnoreParenCasts());
+                const Slot *var = taken != nullptr && taken->getOpcode() == UO_AddrOf ? tracked(taken->getSubExpr()->IgnoreParens()) : nullptr;
+                if (var != nullptr && var->field == nullptr) event(text, 'N', var, arg->getBeginLoc(), ";" + std::to_string(callee_uid) + ";" + std::to_string(index));
                 ++index;
             }
             bool library = callee != nullptr && sm_.isInSystemHeader(sm_.getExpansionLoc(callee->getLocation()));
@@ -687,6 +709,22 @@ private:
                 if (var != nullptr) event(text, 'A', var, capture.getLocation());
             }
         }
+    }
+
+    // Whether `access` is the left side of a plain assignment: the object is
+    // written, not read.
+    bool stored_to(const Expr *access) const {
+        DynTypedNode below = DynTypedNode::create<Stmt>(*access);
+        for (int guard = 0; guard < 8; ++guard) {
+            auto parents = context_.getParents(below);
+            if (parents.empty()) return false;
+            const Stmt *user = parents[0].get<Stmt>();
+            if (user == nullptr) return false;
+            if (const auto *binary = dyn_cast<BinaryOperator>(user)) return binary->getOpcode() == BO_Assign && binary->getLHS()->IgnoreParens() == access;
+            if (!isa<ParenExpr>(user)) return false;
+            below = parents[0];
+        }
+        return false;
     }
 
     // Whether the address of the object `inner` names, or of a part of it, is taken.

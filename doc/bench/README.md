@@ -14,8 +14,9 @@ findings are right). Three sources, all repeatable:
 ## Depth per rule
 
 The catalogue says per rule what a complete check needs (`depth`, T0 to T4, from its
-`needs`).  What Oculus reaches is read off the variants it finds: T2 with a variant
-that has a branch, a loop, an early return, a goto or a switch; T3 with the
+`needs`).  What Oculus reaches is read off the variants it finds: T1 as soon as it
+finds one, T2 with the variants that have a branch and a loop (and one of early return,
+goto, switch where only those exist); T3 with the
 correlated conditions and a helper or a wrapper as well; T4 with the variant across
 files.  `tools/gen_rule_depth.aiml` computes it from `tests/catalog` and writes the
 table [rule_depth.md](rule_depth.md) and `src/report/depth_data.aiml`, from which the

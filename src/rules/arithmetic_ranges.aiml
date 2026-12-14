@@ -46,3 +46,4 @@
             - call: [mark_findings, unit, "unchecked_divisor", 445, "this divisor is a parameter that is never checked for zero", out]
             # what the path engine finds, where the marks have nothing
             - call: [path_findings_new, unit, 445, 7, 8, out]
+            - call: [path_findings_new, unit, 445, 14, 14, out]

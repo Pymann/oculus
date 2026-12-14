@@ -146,6 +146,9 @@
             - call: [tables.keep.push, 0]
             - call: [tables.ensure.push, 0]
             - call: [tables.fixed.push, 0]
+            - call: [tables.ret.push, 0]
+            - call: [tables.first.push, 0]
+            - call: [tables.num.push, 0]
             - set: [idx, { "+": [idx, 1] }]
       - set: [idx, 0]
       - while:
@@ -197,6 +200,9 @@
             - set: [engine.callee_release, tables.release]
             - set: [engine.callee_keep, tables.keep]
             - set: [engine.callee_ensure, tables.ensure]
+            - set: [engine.callee_ret, tables.ret]
+            - set: [engine.callee_first, tables.first]
+            - set: [engine.callee_num, tables.num]
             - decl: [fix, i32, 0]
             - while:
                 condition: { lt: [fix, input.fn_uid.len] }
@@ -225,6 +231,9 @@
                         - idx: [tables.release, fid, engine.sum_release]
                         - idx: [tables.keep, fid, engine.sum_keep]
                         - idx: [tables.ensure, fid, engine.sum_ensure]
+                        - idx: [tables.ret, fid, engine.sum_ret]
+                        - idx: [tables.first, fid, engine.sum_first]
+                        - idx: [tables.num, fid, engine.sum_num]
             - set: [round, { "+": [round, 1] }]
       # the summaries other units read, before the callers of this unit weigh in
       - set: [fill, 0]
@@ -242,6 +251,9 @@
                   - call: [input.sum_release.push, { at: [tables.release, own] }]
                   - call: [input.sum_keep.push, { at: [tables.keep, own] }]
                   - call: [input.sum_ensure.push, { at: [tables.ensure, own] }]
+                  - call: [input.sum_ret.push, { at: [tables.ret, own] }]
+                  - call: [input.sum_first.push, { at: [tables.first, own] }]
+                  - call: [input.sum_num.push, { at: [tables.num, own] }]
             - set: [fill, { "+": [fill, 1] }]
       # A function of the project whose result most of its callers use without a
       # test (4 calls or more, fewer than half tested) returns null only in cases
@@ -261,6 +273,9 @@
       - set: [engine.callee_release, tables.release]
       - set: [engine.callee_keep, tables.keep]
       - set: [engine.callee_ensure, tables.ensure]
+      - set: [engine.callee_ret, tables.ret]
+      - set: [engine.callee_first, tables.first]
+      - set: [engine.callee_num, tables.num]
       - decl: [idx, i32, 0]
       - while:
           condition: { lt: [idx, input.fn_uid.len] }

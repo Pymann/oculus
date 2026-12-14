@@ -26,6 +26,7 @@
           body:
             - call: [mark_findings, unit, "free_unallocated", 173, "this pointer does not come from an allocation function and must not be freed", out]
             - call: [path_findings_new, unit, 173, 12, 13, out]
+            - call: [path_findings_new, unit, 173, 15, 15, out]
 
 - class:
     name: FileDereferenceRule

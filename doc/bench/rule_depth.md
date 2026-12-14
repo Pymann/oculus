@@ -7,14 +7,14 @@ of one function; T3 data flow along the paths and through calls; T4 across trans
 units.  "not measured": the examples have no variant for the last step, so the depth
 is the one the rule is written for, not one a test shows.
 
-431 rules with examples; 357 reach the depth they need.
+431 rules with examples; 358 reach the depth they need.
 
 | depth | rules that need it | rules that reach it |
 |---|---:|---:|
-| T0 | 161 | 180 |
-| T1 | 125 | 142 |
-| T2 | 7 | 44 |
-| T3 | 93 | 23 |
+| T0 | 161 | 161 |
+| T1 | 125 | 180 |
+| T2 | 7 | 24 |
+| T3 | 93 | 24 |
 | T4 | 45 | 42 |
 
 | rule | needs | reached | | variants not found yet |
@@ -64,7 +64,7 @@ is the one the rule is written for, not one a test shows.
 | OC-0057 | T1 | T1 | measured |  |
 | OC-0058 | T3 | T3 | measured | bad_data_local.c, bad.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0059 | T0 | T0 | measured |  |
-| OC-0060 | T3 | T2 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_data_alias.c, bad_data_elem.c |
+| OC-0060 | T3 | T3 | measured | bad_call_fptr.c, bad_call_wrap.c, bad_data_alias.c, bad_data_elem.c |
 | OC-0061 | T0 | T0 | measured |  |
 | OC-0062 | T1 | T1 | measured |  |
 | OC-0063 | T1 | T1 | measured |  |
@@ -87,7 +87,7 @@ is the one the rule is written for, not one a test shows.
 | OC-0085 | T1 | T1 | measured |  |
 | OC-0086 | T1 | T1 | measured |  |
 | OC-0090 | T0 | T0 | measured |  |
-| OC-0091 | T3 | T2 | measured | bad_call_helper.c, bad_call_xfile.c, bad_data_elem.c |
+| OC-0091 | T3 | T3 | measured | bad_data_elem.c |
 | OC-0092 | T0 | T0 | measured |  |
 | OC-0093 | T1 | T1 | measured |  |
 | OC-0094 | T1 | T1 | measured |  |
@@ -127,7 +127,7 @@ is the one the rule is written for, not one a test shows.
 | OC-0132 | T3 | T1 | measured | bad_call_helper.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_elem.c, bad_data_global.c, bad_flow_branch.c, bad_flow_loop.c, bad_form_macro.c, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0133 | T1 | T1 | measured |  |
 | OC-0134 | T1 | T1 | measured |  |
-| OC-0135 | T3 | T2 | measured | bad_call_helper.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_data_tls.c, bad_flow_loop.c, bad_flow_switch.c, bad_data_ref.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0135 | T3 | T1 | measured | bad_call_helper.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_data_tls.c, bad_flow_loop.c, bad_flow_switch.c, bad_data_ref.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0136 | T0 | T0 | measured |  |
 | OC-0137 | T1 | T1 | measured |  |
 | OC-0138 | T3 | T2 | measured | bad_call_direct2.c, bad_call_helper.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_form_union.c |
@@ -160,11 +160,11 @@ is the one the rule is written for, not one a test shows.
 | OC-0170 | T0 | T0 | measured |  |
 | OC-0171 | T0 | T0 | measured |  |
 | OC-0172 | T3 | T3 | measured |  |
-| OC-0173 | T3 | T3 | measured | bad_call_xfile.c, bad_data_elem.c, bad_data_field.c, bad_data_new.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
-| OC-0174 | T3 | T0 | measured | bad_call_helper.c, bad_data_field.c, bad_data_global.c, bad_data_param.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_goto.c, bad_flow_loop.c, bad_flow_switch.c, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0173 | T3 | T3 | measured | bad_call_xfile.c, bad_data_elem.c, bad_data_field.c, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0174 | T3 | T1 | measured | bad_call_helper.c, bad_data_field.c, bad_data_global.c, bad_data_param.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_goto.c, bad_flow_loop.c, bad_flow_switch.c, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0175 | T3 | T2 | measured | bad_call_fptr.c, bad_call_helper.c, bad_data_alias.c, bad_data_field.c, bad_data_global.c, bad_form_method.cpp |
 | OC-0176 | T1 | T1 | measured |  |
-| OC-0177 | T3 | T2 | measured | bad_call_fptr.c, bad_call_helper.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_flow_line.c, bad_flow_loop.c, bad_flow_switch.c, bad_form_lambda.cpp, bad_form_method.cpp |
+| OC-0177 | T3 | T1 | measured | bad_call_fptr.c, bad_call_helper.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_flow_line.c, bad_flow_loop.c, bad_flow_switch.c, bad_form_lambda.cpp, bad_form_method.cpp |
 | OC-0178 | T0 | T0 | measured |  |
 | OC-0179 | T0 | T0 | measured |  |
 | OC-0180 | T4 | T4 | not measured |  |
@@ -190,30 +190,30 @@ is the one the rule is written for, not one a test shows.
 | OC-0200 | T3 | T1 | measured | bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_array.c, bad_data_field.c, bad_data_global.c, bad_flow_branch.c, bad_flow_loop.c |
 | OC-0201 | T1 | T1 | measured |  |
 | OC-0202 | T1 | T1 | measured |  |
-| OC-0203 | T3 | T0 | measured | bad_call_helper.c, bad_call_wrap.c, bad_data_field.c, bad_data_param.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_loop.c, bad_form_method.cpp, bad_form_tmpl.cpp |
-| OC-0204 | T3 | T0 | measured | bad_call_helper.c, bad_call_wrap.c, bad_data_alias.c, bad_data_param.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_loop.c |
+| OC-0203 | T3 | T1 | measured | bad_call_helper.c, bad_call_wrap.c, bad_data_field.c, bad_data_param.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_loop.c, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0204 | T3 | T1 | measured | bad_call_helper.c, bad_call_wrap.c, bad_data_alias.c, bad_data_param.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_loop.c |
 | OC-0205 | T1 | T1 | measured |  |
-| OC-0206 | T3 | T2 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_data_global.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_switch.c, bad_form_lambda.cpp |
+| OC-0206 | T3 | T1 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_data_global.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_switch.c, bad_form_lambda.cpp |
 | OC-0207 | T0 | T0 | measured |  |
 | OC-0208 | T1 | T1 | measured |  |
 | OC-0209 | T1 | T1 | measured |  |
 | OC-0210 | T0 | T0 | measured |  |
 | OC-0211 | T1 | T1 | measured |  |
-| OC-0212 | T3 | T0 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c |
+| OC-0212 | T3 | T1 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c |
 | OC-0213 | T3 | T3 | measured | bad_form_macro.c, bad_form_mask.c, bad_form_tmpl.cpp |
 | OC-0214 | T3 | T2 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_xfile.c, bad_call_xfile_impl.c |
 | OC-0215 | T3 | T3 | measured | bad_call_fptr.c, bad_form_method.cpp |
 | OC-0216 | T3 | T3 | not measured |  |
-| OC-0217 | T3 | T2 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_flow_loop.c, bad_flow_switch.c |
+| OC-0217 | T3 | T1 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_flow_loop.c, bad_flow_switch.c |
 | OC-0218 | T1 | T1 | measured |  |
 | OC-0219 | T1 | T1 | measured |  |
-| OC-0220 | T3 | T0 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_flow_failed.c, bad_flow_loop.c, bad_flow_switch.c |
-| OC-0221 | T3 | T2 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_field.c, bad_data_param.c, bad_flow_branch.c, bad_flow_goto.c, bad_flow_loop.c |
-| OC-0222 | T3 | T2 | measured | bad_call_fptr.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_flow_corr.c, bad_flow_early.c, bad_flow_goto.c, bad_flow_line.c, bad_flow_loop.c |
+| OC-0220 | T3 | T1 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_flow_failed.c, bad_flow_loop.c, bad_flow_switch.c |
+| OC-0221 | T3 | T1 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_field.c, bad_data_param.c, bad_flow_branch.c, bad_flow_goto.c, bad_flow_loop.c |
+| OC-0222 | T3 | T1 | measured | bad_call_fptr.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_flow_corr.c, bad_flow_early.c, bad_flow_goto.c, bad_flow_line.c, bad_flow_loop.c |
 | OC-0223 | T3 | T3 | measured | bad_data_elem.c, bad_flow_early.c |
-| OC-0224 | T3 | T0 | measured | bad_call_fptr.c, bad_call_wrap.c, bad_call_xfile.c, bad_data_alias.c, bad_data_field.c, bad_flow_branch.c, bad_flow_corr.c, bad_flow_goto.c, bad_flow_loop.c, bad_flow_switch.c |
+| OC-0224 | T3 | T1 | measured | bad_call_fptr.c, bad_call_wrap.c, bad_call_xfile.c, bad_data_alias.c, bad_data_field.c, bad_flow_branch.c, bad_flow_corr.c, bad_flow_goto.c, bad_flow_loop.c, bad_flow_switch.c |
 | OC-0225 | T3 | T2 | measured | bad_call_helper.c, bad_call_xfile.c, bad_data_alias.c, bad_form_macro.c |
-| OC-0226 | T3 | T0 | measured | bad_call_fptr.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_goto.c, bad_flow_line.c, bad_flow_loop.c, bad_flow_switch.c, bad_form_macro.c |
+| OC-0226 | T3 | T1 | measured | bad_call_fptr.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_goto.c, bad_flow_line.c, bad_flow_loop.c, bad_flow_switch.c, bad_form_macro.c |
 | OC-0227 | T0 | T0 | measured |  |
 | OC-0228 | T1 | T1 | measured |  |
 | OC-0229 | T0 | T0 | measured |  |
@@ -319,7 +319,7 @@ is the one the rule is written for, not one a test shows.
 | OC-0332 | T1 | T1 | measured |  |
 | OC-0333 | T0 | T0 | measured |  |
 | OC-0334 | T1 | T1 | measured |  |
-| OC-0335 | T3 | T2 | measured | bad_call_helper.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_data_global.c, bad_data_local.c, bad_flow_branch.c, bad_flow_loop.c, bad_flow_switch.c, bad_data_temp.cpp, bad_data_view.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0335 | T3 | T1 | measured | bad_call_helper.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_data_global.c, bad_data_local.c, bad_flow_branch.c, bad_flow_loop.c, bad_flow_switch.c, bad_data_temp.cpp, bad_data_view.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0336 | T1 | T1 | measured |  |
 | OC-0337 | T1 | T1 | measured |  |
 | OC-0338 | T1 | T1 | measured |  |
@@ -363,7 +363,7 @@ is the one the rule is written for, not one a test shows.
 | OC-0376 | T3 | T3 | not measured | bad_call_fptr.cpp, bad_form_functor.cpp, bad_form_hash.cpp, bad_form_set.cpp, bad_form_tmpl.cpp |
 | OC-0377 | T1 | T1 | measured |  |
 | OC-0378 | T1 | T1 | measured |  |
-| OC-0379 | T3 | T3 | not measured | bad_data_elem.cpp, bad_flow_branch.cpp, bad_flow_loop.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0379 | T3 | T1 | measured | bad_data_elem.cpp, bad_flow_branch.cpp, bad_flow_loop.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0380 | T0 | T0 | measured |  |
 | OC-0381 | T0 | T0 | measured |  |
 | OC-0382 | T2 | T2 | not measured |  |
@@ -376,11 +376,11 @@ is the one the rule is written for, not one a test shows.
 | OC-0400 | T3 | T1 | measured | bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_data_bytes.c, bad_data_elem.c, bad_data_field.c, bad_data_global.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_loop.c, bad_flow_switch.c |
 | OC-0401 | T3 | T1 | measured | bad_call_helper.c, bad_call_xfile.c, bad_data_alias.c, bad_flow_branch.c, bad_flow_loop.c, bad_flow_switch.c, bad_data_owned.cpp, bad_form_tmpl.cpp |
 | OC-0402 | T1 | T1 | measured |  |
-| OC-0403 | T3 | T0 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_wrap.c, bad_data_elem.c, bad_data_field.c, bad_data_local.c, bad_flow_branch.c, bad_flow_line.c, bad_flow_line2.c, bad_form_macro.c |
-| OC-0404 | T3 | T0 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_flow_branch2.c, bad_flow_goto.c, bad_flow_line.c, bad_flow_loop.c, bad_flow_switch.c |
+| OC-0403 | T3 | T1 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_wrap.c, bad_data_elem.c, bad_data_field.c, bad_data_local.c, bad_flow_branch.c, bad_flow_line.c, bad_flow_line2.c, bad_form_macro.c |
+| OC-0404 | T3 | T1 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_flow_branch2.c, bad_flow_goto.c, bad_flow_line.c, bad_flow_loop.c, bad_flow_switch.c |
 | OC-0405 | T3 | T2 | measured | bad_call_fptr.c, bad_call_helper.c, bad_data_alias.c, bad_data_elem.c, bad_data_param.c, bad_flow_branch2.c, bad_flow_line.c |
 | OC-0406 | T0 | T0 | measured |  |
-| OC-0407 | T3 | T0 | measured | bad_call_helper.c, bad_call_xfile.c, bad_data_alias.c, bad_data_global.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_loop.c |
+| OC-0407 | T3 | T1 | measured | bad_call_helper.c, bad_call_xfile.c, bad_data_alias.c, bad_data_global.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_loop.c |
 | OC-0408 | T4 | T2 | measured | bad_call_fptr.c, bad_call_wrap.c, bad_data_elem.c, bad_data_param.c |
 | OC-0409 | T0 | T0 | measured |  |
 | OC-0410 | T4 | T4 | not measured |  |
@@ -389,12 +389,12 @@ is the one the rule is written for, not one a test shows.
 | OC-0413 | T4 | T4 | not measured | bad_call_direct.c, bad_call_fptr.c, bad_data_alias.c, bad_data_elem.c, bad_data_param.c, bad_flow_early.c |
 | OC-0414 | T1 | T1 | measured |  |
 | OC-0415 | T0 | T0 | measured |  |
-| OC-0416 | T3 | T2 | measured | bad_call_helper.c, bad_data_alias.c, bad_data_elem.c, bad_flow_branch.c, bad.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0416 | T3 | T1 | measured | bad_call_helper.c, bad_data_alias.c, bad_data_elem.c, bad_flow_branch.c, bad.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0417 | T0 | T0 | measured |  |
 | OC-0418 | T4 | T4 | measured | bad_data_alias.c, bad_form_macro.c |
 | OC-0419 | T3 | T3 | not measured |  |
 | OC-0420 | T4 | T4 | not measured |  |
-| OC-0421 | T3 | T3 | measured | bad_call_fptr.c, bad_flow_loop.c, bad_form_noerrno.c |
+| OC-0421 | T3 | T1 | measured | bad_call_fptr.c, bad_flow_loop.c, bad_form_noerrno.c |
 | OC-0422 | T3 | T3 | measured | bad_form_lambda.cpp |
 | OC-0423 | T1 | T1 | measured |  |
 | OC-0424 | T1 | T1 | measured |  |
@@ -403,39 +403,39 @@ is the one the rule is written for, not one a test shows.
 | OC-0427 | T3 | T2 | measured | bad_call_direct.c, bad_call_helper.c, bad_call_xfile.c, bad_data_alias.c, bad_data_param.c, bad.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0428 | T1 | T1 | measured |  |
 | OC-0429 | T3 | T3 | measured | bad_form_tmpl.cpp |
-| OC-0430 | T3 | T2 | measured | bad_call_helper.c, bad_call_xfile.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_data_global.c, bad_flow_branch.c |
-| OC-0431 | T3 | T0 | measured | bad_call_helper.c, bad_call_xfile.c, bad_data_argv.c, bad_data_env.c, bad_data_global.c, bad_data_local.c, bad_flow_branch.c, bad_flow_loop.c |
+| OC-0430 | T3 | T1 | measured | bad_call_helper.c, bad_call_xfile.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_data_global.c, bad_flow_branch.c |
+| OC-0431 | T3 | T1 | measured | bad_call_helper.c, bad_call_xfile.c, bad_data_argv.c, bad_data_env.c, bad_data_global.c, bad_data_local.c, bad_flow_branch.c, bad_flow_loop.c |
 | OC-0432 | T3 | T2 | measured | bad_call_helper.c, bad_call_wrap.c, bad_data_field.c, bad_data_local.c, bad_form_ptr.c, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
-| OC-0433 | T3 | T0 | measured | bad_call_xfile.c, bad_data_alias.c, bad_data_field.c, bad_flow_corr.c, bad_flow_goto.c, bad_flow_loop.c, bad_data_local.cpp, bad_form_lambda.cpp, bad_form_method.cpp |
+| OC-0433 | T3 | T1 | measured | bad_call_xfile.c, bad_data_alias.c, bad_data_field.c, bad_flow_corr.c, bad_flow_goto.c, bad_flow_loop.c, bad_data_local.cpp, bad_form_lambda.cpp, bad_form_method.cpp |
 | OC-0434 | T1 | T1 | measured |  |
-| OC-0435 | T3 | T0 | measured | bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_flow_loop.c, bad_flow_switch.c, bad_form_method.cpp |
-| OC-0436 | T3 | T2 | measured | bad_call_helper.c, bad_call_xfile.c, bad_data_alias.c, bad_data_field.c, bad_flow_loop.c, bad_flow_switch.c, bad_data_local.cpp, bad_form_lambda.cpp, bad_form_method.cpp |
+| OC-0435 | T3 | T1 | measured | bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_flow_loop.c, bad_flow_switch.c, bad_form_method.cpp |
+| OC-0436 | T3 | T1 | measured | bad_call_helper.c, bad_call_xfile.c, bad_data_alias.c, bad_data_field.c, bad_flow_loop.c, bad_flow_switch.c, bad_data_local.cpp, bad_form_lambda.cpp, bad_form_method.cpp |
 | OC-0437 | T1 | T1 | measured |  |
-| OC-0438 | T3 | T0 | measured | bad_flow_branch.c, bad_flow_early.c, bad_flow_loop.c |
+| OC-0438 | T3 | T1 | measured | bad_flow_branch.c, bad_flow_early.c, bad_flow_loop.c |
 | OC-0439 | T3 | T1 | measured | bad_call_helper.c, bad_call_xfile.c, bad_flow_branch.c, bad_flow_loop.c, bad.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0440 | T1 | T1 | measured |  |
 | OC-0441 | T1 | T1 | measured |  |
-| OC-0442 | T3 | T2 | measured | bad_call_helper.c, bad_call_wrap.c, bad_flow_branch.c, bad_flow_early.c, bad_form_sub.c, bad_form_lambda.cpp |
+| OC-0442 | T3 | T1 | measured | bad_call_helper.c, bad_call_wrap.c, bad_flow_branch.c, bad_flow_early.c, bad_form_sub.c, bad_form_lambda.cpp |
 | OC-0443 | T3 | T1 | measured | bad_call_helper.c, bad_data_elem.c, bad_data_global.c, bad_flow_branch.c, bad_flow_loop.c, bad_flow_switch.c, bad.cpp, bad_form_lambda.cpp, bad_form_tmpl.cpp |
 | OC-0444 | T3 | T1 | measured | bad_call_helper.c, bad_data_elem.c, bad_data_field.c, bad_data_global.c, bad_flow_branch.c, bad_flow_loop.c, bad_form_compound.c, bad_form_lambda.cpp, bad_form_tmpl.cpp |
-| OC-0445 | T3 | T2 | measured | bad_call_helper.c, bad_call_wrap.c, bad_data_elem.c, bad.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0445 | T3 | T3 | measured | bad_call_wrap.c, bad_data_elem.c, bad.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0446 | T1 | T1 | measured |  |
 | OC-0447 | T3 | T3 | measured | bad_data_global.c |
 | OC-0448 | T1 | T1 | measured |  |
 | OC-0449 | T3 | T1 | measured | bad_call_helper.c, bad_data_alias.c, bad_data_elem.c, bad_data_param.c, bad_flow_branch.c, bad_flow_loop.c, bad_form_lambda.cpp, bad_form_tmpl.cpp |
-| OC-0450 | T3 | T0 | measured | bad_call_helper.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_field.c, bad_data_global.c, bad_flow_branch.c, bad_flow_corr.c, bad_flow_loop.c, bad_flow_switch.c |
-| OC-0451 | T3 | T0 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_xfile.c, bad_data_elem.c, bad_flow_branch.c, bad_flow_loop.c, bad_data_global.cpp, bad_data_local.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0450 | T3 | T1 | measured | bad_call_helper.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_field.c, bad_data_global.c, bad_flow_branch.c, bad_flow_corr.c, bad_flow_loop.c, bad_flow_switch.c |
+| OC-0451 | T3 | T1 | measured | bad_call_fptr.c, bad_call_helper.c, bad_call_xfile.c, bad_data_elem.c, bad_flow_branch.c, bad_flow_loop.c, bad_data_global.cpp, bad_data_local.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0452 | T3 | T3 | measured | bad_data_alias.c, bad_data_field.c, bad_data_param.c, bad_flow_early.c, bad_form_method.cpp |
 | OC-0453 | T0 | T0 | measured |  |
-| OC-0454 | T3 | T0 | measured | bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_data_field.c, bad_flow_branch.c, bad_flow_goto.c, bad_flow_line.c, bad_flow_loop.c, bad_flow_switch.c, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0454 | T3 | T1 | measured | bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_data_field.c, bad_flow_branch.c, bad_flow_goto.c, bad_flow_line.c, bad_flow_loop.c, bad_flow_switch.c, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0455 | T0 | T0 | measured |  |
-| OC-0456 | T3 | T0 | measured | bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_endnull.c, bad_data_field.c, bad_data_fullsize.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_loop.c, bad.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
-| OC-0457 | T3 | T2 | measured | bad_call_fptr.c, bad_call_wrap.c, bad_call_xfile.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_form_compound.c, bad_data_std_array.cpp, bad_form_tmpl.cpp |
-| OC-0458 | T3 | T2 | measured | bad_call_direct2.c, bad_call_helper.c, bad_call_xfile.c, bad_data_alias.c, bad_data_field.c, bad_flow_loop.c, bad_data_local.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0456 | T3 | T1 | measured | bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_endnull.c, bad_data_field.c, bad_data_fullsize.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_loop.c, bad.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0457 | T3 | T1 | measured | bad_call_fptr.c, bad_call_wrap.c, bad_call_xfile.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_form_compound.c, bad_data_std_array.cpp, bad_form_tmpl.cpp |
+| OC-0458 | T3 | T1 | measured | bad_call_direct2.c, bad_call_helper.c, bad_call_xfile.c, bad_data_alias.c, bad_data_field.c, bad_flow_loop.c, bad_data_local.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0459 | T2 | T2 | not measured |  |
-| OC-0460 | T3 | T2 | measured | bad_call_fptr.c, bad_call_wrap.c, bad_data_local.c, bad_flow_branch.c, bad_flow_late.c, bad_flow_switch.c |
+| OC-0460 | T3 | T1 | measured | bad_call_fptr.c, bad_call_wrap.c, bad_data_local.c, bad_flow_branch.c, bad_flow_late.c, bad_flow_switch.c |
 | OC-0461 | T3 | T2 | measured | bad_call_helper.c, bad_call_xfile.c, bad_data_field.c, bad_data_global.c, bad_data_param.c, bad_flow_corr.c, bad_flow_switch.c, bad_form_macro.c, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
-| OC-0462 | T3 | T2 | measured | bad_call_helper.c, bad_call_recv.c, bad_call_recvfrom.c, bad_call_sendto.c, bad_call_write.c, bad_data_elem.c, bad_data_field.c, bad_flow_loop.c, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0462 | T3 | T1 | measured | bad_call_helper.c, bad_call_recv.c, bad_call_recvfrom.c, bad_call_sendto.c, bad_call_write.c, bad_data_elem.c, bad_data_field.c, bad_flow_loop.c, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0463 | T0 | T0 | measured |  |
 | OC-0464 | T0 | T0 | measured |  |
 | OC-0465 | T4 | T2 | measured | bad_call_helper.c, bad_call_xfile.c, bad_form_method.cpp, bad_form_raii.cpp |
@@ -445,8 +445,8 @@ is the one the rule is written for, not one a test shows.
 | OC-0469 | T4 | T4 | not measured |  |
 | OC-0470 | T4 | T4 | not measured |  |
 | OC-0471 | T2 | T2 | not measured |  |
-| OC-0472 | T3 | T2 | measured | bad_call_helper.c, bad_call_xfile.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_data_global.c, bad_flow_loop.c, bad_form_method.cpp, bad_form_tmpl.cpp |
-| OC-0473 | T3 | T2 | measured | bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_field.c, bad_data_global.c, bad_data_memcpy.c, bad_flow_early.c, bad_flow_loop.c, bad.cpp, bad_form_method.cpp |
-| OC-0474 | T3 | T0 | measured | bad_call_helper.c, bad_call_printf.c, bad_call_strncpy.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_field.c, bad_data_memcpy.c, bad_flow_branch.c, bad_flow_loop.c, bad.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0472 | T3 | T1 | measured | bad_call_helper.c, bad_call_xfile.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_data_global.c, bad_flow_loop.c, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0473 | T3 | T1 | measured | bad_call_helper.c, bad_call_wrap.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_field.c, bad_data_global.c, bad_data_memcpy.c, bad_flow_early.c, bad_flow_loop.c, bad.cpp, bad_form_method.cpp |
+| OC-0474 | T3 | T1 | measured | bad_call_helper.c, bad_call_printf.c, bad_call_strncpy.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_field.c, bad_data_memcpy.c, bad_flow_branch.c, bad_flow_loop.c, bad.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0475 | T1 | T1 | measured |  |
 | OC-0476 | T1 | T1 | measured |  |

@@ -7,9 +7,9 @@
 #   aiml tools/gen_rule_depth.aiml -- ../coding-rules/catalog/catalog.json \
 #       src/report/depth_data.aiml doc/bench/rule_depth.md
 #
-# The depth reached, from the bad variants (bad_<axis>_<variant>): a rule starts at
-# T1 (T0 when it needs no types).  T2 when a variant with a branch, a loop, an early
-# return, a goto or a switch is found; T3 when the correlated conditions and a helper
+# The depth reached, from the bad variants (bad_<axis>_<variant>): a rule that finds a
+# variant starts at T1 (T0 when it needs no more).  T2 when a variant with a branch, a loop, an early
+# return, a goto or a switch is found, and those with a branch and with a loop are; T3 when the correlated conditions and a helper
 # or a wrapper are found as well; T4 when the variant across files is found too.  A
 # step whose variants the examples do not have counts as taken, and the rule as
 # "not measured" when that holds for its last step.
@@ -114,6 +114,7 @@
             - decl: [found, map<string:i32>]
             - decl: [gaps, list<string>]
             - decl: [cases, i32, 0]
+            - decl: [hits, i32, 0]
             - decl: [langs, list<string>, ["c", "cpp"]]
             - decl: [lix, i32, 0]
             - while:
@@ -145,14 +146,14 @@
                         - decl: [variant, string, { call: [regex.replace, "^bad_?", file, ""] }]
                         - set: [variant, { call: [regex.replace, "\\.[a-z]+$", variant, ""] }]
                         - call: [present.set, variant, 1]
-                        - if: { condition: { eq: [{ call: [lost.has, file] }, false] }, then: [{ call: [found.set, variant, 1] }] }
+                        - if: { condition: { eq: [{ call: [lost.has, file] }, false] }, then: [{ call: [found.set, variant, 1] }, { set: [hits, { "+": [hits, 1] }] }] }
             - if:
                 condition: { "&&": [{ gt: [cases, 0] }, { gt: [rule.depth.len, 0] }, rule.implemented] }
                 then:
                   - decl: [digits, string, { call: [rule.depth.replace, "T", ""] }]
                   - decl: [needed, i32, { call: [digits.parse_i32] }]
                   - decl: [level, i32, 0]
-                  - if: { condition: { "&&": [{ gt: [needed, 0] }, { "||": [{ call: [rule.needs.contains, "sem"] }, { eq: [needed, 1] }] }] }, then: [{ set: [level, 1] }] }
+                  - if: { condition: { "&&": [{ gt: [needed, 0] }, { gt: [hits, 0] }] }, then: [{ set: [level, 1] }] }
                   - decl: [measured, bool, true]
                   - decl: [open, bool, true]
                   - decl: [flows, string, "flow_branch flow_loop flow_early flow_goto flow_switch"]
@@ -161,8 +162,12 @@
                       condition: { "&&": [{ gte: [needed, 2] }, has_flow] }
                       then:
                         - decl: [asked, bool, { call: [any_of, present, flows] }]
+                        - decl: [passed, bool, { "||": [{ eq: [asked, false] }, { call: [any_of, found, flows] }] }]
+                        # a branch and a loop are the least: both count where the examples have them
+                        - if: { condition: { "&&": [{ call: [present.has, "flow_branch"] }, { eq: [{ call: [found.has, "flow_branch"] }, false] }] }, then: [{ set: [passed, false] }] }
+                        - if: { condition: { "&&": [{ call: [present.has, "flow_loop"] }, { eq: [{ call: [found.has, "flow_loop"] }, false] }] }, then: [{ set: [passed, false] }] }
                         - if:
-                            condition: { "&&": [asked, { eq: [{ call: [any_of, found, flows] }, false] }] }
+                            condition: { eq: [passed, false] }
                             then: [{ set: [open, false] }]
                             else:
                               - set: [level, 2]

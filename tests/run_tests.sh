@@ -347,7 +347,7 @@ expect testgen 0 - sh -c "bash tests/testgen/run_testgen.sh \"$OCULUS\" >/dev/nu
 # `oculus flow-stats`: the control flow graphs of both frontends and reaching
 # definitions on them (src/flow); two reads may see no value in reads.c.
 for fe in inproc json; do
-    expect "flow-stats/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe flow-stats tests/e2e/flow/reads.c | grep -q 'functions 4 blocks 21 events 22 definitions 5 rounds 9 unset-reads 2 '"
+    expect "flow-stats/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe flow-stats tests/e2e/flow/reads.c | grep -q 'functions 4 blocks 21 events 23 definitions 5 rounds 9 unset-reads 2 '"
 done
 expect flow-stats-usage 2 - "$OCULUS" flow-stats
 
@@ -388,6 +388,12 @@ for fe in inproc json; do
     expect "paths-arrow/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_arrow.c 2>/dev/null | grep -E 'OC-(0422|0447|0172|0173)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '15:5:OC-0447 24:27:OC-0422 '"
     # attributes: a null argument for a nonnull parameter, returns_nonnull needs no test, malloc gives memory that may be null and has to be released
     expect "paths-attrs/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_attrs.c 2>/dev/null | grep -E 'OC-(0422|0447|0172|0173)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '20:14:OC-0422 32:5:OC-0422 43:12:OC-0172 '"
+    # memory from a new expression given to free; delete, a deleting helper and nothrow new are fine
+    expect "paths-new/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c++17 tests/e2e/flow/paths_new.cpp 2>/dev/null | grep -E 'OC-(0173|0422|0447|0172)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '17:15:OC-0173 25:15:OC-0173 '"
+    # the address of a local without a value goes to a helper that reads through it first
+    expect "paths-address/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_address.c 2>/dev/null | grep -E 'OC-0060' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '19:20:OC-0060 25:17:OC-0060 '"
+    # results of helpers as divisor and shift amount: zero on some path, the width on every path
+    expect "paths-results/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_results.c 2>/dev/null | grep -E 'OC-(0445|0091)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '24:20:OC-0445 29:18:OC-0091 35:18:OC-0091 '"
     # library_model of oculus.json: the project's allocator, its free and a function that writes through its argument
     expect "paths-model/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --config tests/e2e/model/oculus.json tests/e2e/model/alloc.c 2>/dev/null | grep -E 'OC-(0422|0447|0172|0173)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '11:5:OC-0422 22:12:OC-0447 32:12:OC-0172 44:14:OC-0422 '"
     expect "paths-model-none/$fe" 1 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/model/alloc.c 2>/dev/null | grep -E 'OC-(0422|0447|0172|0173)'"
@@ -395,6 +401,7 @@ for fe in inproc json; do
     xunit="$(mktemp -d)"
     printf '[\n{"directory":"%s","file":"use.c","arguments":["clang","-std=c11","-c","use.c"]},\n{"directory":"%s","file":"store.c","arguments":["clang","-std=c11","-c","store.c"]}\n]\n' "$PWD/tests/e2e/xunit" "$PWD/tests/e2e/xunit" > "$xunit/compile_commands.json"
     expect "paths-xunit/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe -p $xunit 2>/dev/null | grep -E 'use.c:.*OC-(0422|0447|0172)' | sed 's/.*use.c://' | cut -d: -f1-3 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '11:5:OC-0422 22:13:OC-0447 '"
+    expect "paths-xunit-number/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe -p $xunit 2>/dev/null | grep -E 'use.c:.*OC-0091' | sed 's/.*use.c://' | cut -d: -f1-3 | tr -d ' ' | tr '\\n' ' ' | grep -qx '45:18:OC-0091 '"
     expect "paths-xunit-alone/$fe" 1 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/xunit/use.c 2>/dev/null | grep -E 'OC-(0422|0447|0172)'"
     rm -rf "$xunit"
 done

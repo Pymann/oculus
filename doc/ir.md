@@ -387,6 +387,21 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   calls in the unit assign and fewer than half of them test, is taken as never null
   there, because it returns null only in cases its callers rule out.  Library functions
   keep the fact whatever their callers do.
+- A summary also says what the function returns as a number: the same number on every
+  path, or zero on some path.  A divisor or a shift amount that is the call itself
+  (`total / count(text)`, `1U << width()`; `Z` and `S` lines with variable -1 and the
+  callee) is judged by that, and an integer variable assigned from a function that
+  always returns one number has that number.  The cross-unit pass carries it with the
+  other summaries; the result of a library function is not judged this way.
+- The result of a new expression that allocates and cannot be null (class 9 of a `D`
+  line) is not null and is memory for `delete`: given to a library function that
+  frees, it is a finding of OC-0173.  Leaks of such memory are not reported; smart
+  pointers hold no raw pointer the engine follows.
+- A summary says per parameter whether the first access through it is a read (the
+  exporter marks a dereference that only stores as an `M` line).  The address of a
+  local that has no value yet, given to a function that reads through that argument
+  first (`N` line), is a finding of OC-0060; taking the address alone does not give
+  the variable a value.
 - Every hit carries where the state it reports was set (`hit_since` of the engine,
   `PathInput.hit_from_line`, `hit_from_col`): the assignment of the null or the zero,
   the test that found the pointer null or left the value in, the release, the call

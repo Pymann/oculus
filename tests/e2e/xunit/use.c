@@ -37,3 +37,10 @@ void never_null(void)
     int *slot = slot_first();
     *slot = 2;
 }
+
+unsigned xunit_word_bits(void);
+
+/* the amount is the width the other file returns */
+unsigned xunit_top_bit(void) {
+    return 1U << xunit_word_bits();
+}

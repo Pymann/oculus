@@ -34,6 +34,9 @@
       - [sum_release, list<i32>]
       - [sum_keep, list<i32>]
       - [sum_ensure, list<i32>]
+      - [sum_first, list<i32>]
+      - [sum_ret, list<i32>]
+      - [sum_num, list<i32>]
       # the hits: index of the function in fn_*, line, column, reason
       - [hit_fn, list<i32>]
       - [hit_line, list<i32>]
@@ -61,5 +64,10 @@
       - [release, list<i32>]
       - [keep, list<i32>]
       - [ensure, list<i32>]
+      # bit N: the first access through argument N is a read
+      - [first, list<i32>]
+      # what the function returns: 1 the number `num` on every path, 2 zero on some path
+      - [ret, list<i32>]
+      - [num, list<i32>]
       # 1 for a declaration the project's own model describes
       - [fixed, list<i32>]
