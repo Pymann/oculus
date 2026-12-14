@@ -345,7 +345,7 @@ expect testgen 0 - sh -c "bash tests/testgen/run_testgen.sh \"$OCULUS\" >/dev/nu
 # `oculus flow-stats`: the control flow graphs of both frontends and reaching
 # definitions on them (src/flow); two reads may see no value in reads.c.
 for fe in inproc json; do
-    expect "flow-stats/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe flow-stats tests/e2e/flow/reads.c | grep -q 'functions 4 blocks 21 events 18 definitions 5 rounds 9 unset-reads 2 '"
+    expect "flow-stats/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe flow-stats tests/e2e/flow/reads.c | grep -q 'functions 4 blocks 21 events 22 definitions 5 rounds 9 unset-reads 2 '"
 done
 expect flow-stats-usage 2 - "$OCULUS" flow-stats
 # The path engine behind OC-0422 (src/flow/path_engine.aiml): tests that agree
@@ -363,6 +363,8 @@ for fe in inproc json; do
     expect "paths-divide/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_divide.c 2>/dev/null | grep -E 'OC-0445' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '10:20:OC-0445 18:20:OC-0445 28:18:OC-0445 37:20:OC-0445 '"
     # shift amounts: the width on a path, a test that allows the width, a loop that runs one too far
     expect "paths-shift/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_shift.c 2>/dev/null | grep -E 'OC-0091' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '12:21:OC-0091 20:18:OC-0091 28:23:OC-0091 '"
+    # reads of a local that a path reaches unset: a loop that may not run, a flag that does not cover the case
+    expect "paths-unset/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_unset.c 2>/dev/null | grep -E 'OC-0060' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '12:12:OC-0060 27:16:OC-0060 '"
 done
 
 # Without its JSON worker oculus must fail the unit, not report it clean.

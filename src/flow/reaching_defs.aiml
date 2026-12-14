@@ -98,6 +98,8 @@
             - decl: [kind, i32, { at: [cfg.ev_kind, idx] }]
             - decl: [var, i32, { at: [cfg.ev_var, idx] }]
             - decl: [known, bool, { "&&": [{ gte: [var, 0] }, { lt: [var, vars] }] }]
+            # a declaration without an initialiser defines nothing
+            - if: { condition: { "&&": [{ eq: [kind, 0] }, { eq: [{ at: [cfg.ev_one, idx] }, 6] }] }, then: [{ set: [kind, -1] }] }
             - if:
                 condition: { "&&": [known, { eq: [kind, 0] }] }
                 then:
