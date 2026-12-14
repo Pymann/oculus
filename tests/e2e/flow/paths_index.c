@@ -59,3 +59,21 @@ int compared(int wanted, int count)
     }
     return found;
 }
+
+int two_sided(int index)
+{
+    int values[4] = { 1, 2, 3, 4 };
+    if ((index < 0) || (index > 4)) {
+        return 0;
+    }
+    return values[index];
+}
+
+int two_sided_ok(int index)
+{
+    int values[4] = { 1, 2, 3, 4 };
+    if ((index < 0) || (index > 3)) {
+        return 0;
+    }
+    return values[index];
+}

@@ -428,6 +428,8 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   outside the array on a path, when that number comes from a definition (an index
   known only from `i == j` is left out), and, as "may", an index behind a test whose
   upper bound lets the size through (`i <= size`).
+  A lower bound and an upper one together make a range (`lo < i < hi`, kind 11), so
+  `if (i < 0 || i > 4) return;` leaves 0 to 4.
 - Terminators (OC-0474): a local char array is a variable of the engine too.  Its
   initialiser gives the first null when the rest is padding (`D`, class 1, -1 for
   none); `Y` lines are stores into it (a null or not at a known index, or what a

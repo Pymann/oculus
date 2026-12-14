@@ -122,7 +122,7 @@ is the one the rule is written for, not one a test shows.
 | OC-0125 | T0 | T0 | measured |  |
 | OC-0126 | T1 | T1 | measured |  |
 | OC-0127 | T0 | T0 | measured |  |
-| OC-0130 | T3 | T2 | measured | bad_call_helper.c, bad_data_alias.c, bad_data_param.c, bad_flow_early.c, bad_form_tmpl.cpp |
+| OC-0130 | T3 | T2 | measured | bad_call_helper.c, bad_data_alias.c, bad_data_param.c, bad_form_tmpl.cpp |
 | OC-0131 | T3 | T1 | measured | bad_call_helper.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_elem.c, bad_data_field.c, bad_flow_branch.c, bad_flow_loop.c, bad_form_macro.c, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0132 | T3 | T1 | measured | bad_call_helper.c, bad_call_xfile.c, bad_call_xfile_impl.c, bad_data_alias.c, bad_data_elem.c, bad_data_global.c, bad_flow_branch.c, bad_flow_loop.c, bad_form_macro.c, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0133 | T1 | T1 | measured |  |
