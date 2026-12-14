@@ -397,6 +397,7 @@ for fe in inproc json; do
     xunit="$(mktemp -d)"
     printf '[\n{"directory":"%s","file":"use.c","arguments":["clang","-std=c11","-c","use.c"]},\n{"directory":"%s","file":"store.c","arguments":["clang","-std=c11","-c","store.c"]}\n]\n' "$PWD/tests/e2e/xunit" "$PWD/tests/e2e/xunit" > "$xunit/compile_commands.json"
     expect "paths-xunit/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe -p $xunit 2>/dev/null | grep -E 'use.c:.*OC-(0422|0447|0172)' | sed 's/.*use.c://' | cut -d: -f1-3 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '11:5:OC-0422 22:13:OC-0447 '"
+    expect "paths-xunit-number/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe -p $xunit 2>/dev/null | grep -E 'use.c:.*OC-0091' | sed 's/.*use.c://' | cut -d: -f1-3 | tr -d ' ' | tr '\\n' ' ' | grep -qx '45:18:OC-0091 '"
     expect "paths-xunit-alone/$fe" 1 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/xunit/use.c 2>/dev/null | grep -E 'OC-(0422|0447|0172)'"
     rm -rf "$xunit"
 done

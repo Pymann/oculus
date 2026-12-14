@@ -22,3 +22,8 @@ int *slot_first(void)
 {
     return &slots[0];
 }
+
+/* the width of a word, always the same number */
+unsigned xunit_word_bits(void) {
+    return 32U;
+}

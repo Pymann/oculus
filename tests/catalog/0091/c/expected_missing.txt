@@ -1,2 +1,1 @@
-bad_call_xfile.c:7:28
 bad_data_elem.c:10:43

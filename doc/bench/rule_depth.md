@@ -87,7 +87,7 @@ is the one the rule is written for, not one a test shows.
 | OC-0085 | T1 | T1 | measured |  |
 | OC-0086 | T1 | T1 | measured |  |
 | OC-0090 | T0 | T0 | measured |  |
-| OC-0091 | T3 | T3 | measured | bad_call_xfile.c, bad_data_elem.c |
+| OC-0091 | T3 | T3 | measured | bad_data_elem.c |
 | OC-0092 | T0 | T0 | measured |  |
 | OC-0093 | T1 | T1 | measured |  |
 | OC-0094 | T1 | T1 | measured |  |

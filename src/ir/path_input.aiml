@@ -34,6 +34,8 @@
       - [sum_release, list<i32>]
       - [sum_keep, list<i32>]
       - [sum_ensure, list<i32>]
+      - [sum_ret, list<i32>]
+      - [sum_num, list<i32>]
       # the hits: index of the function in fn_*, line, column, reason
       - [hit_fn, list<i32>]
       - [hit_line, list<i32>]

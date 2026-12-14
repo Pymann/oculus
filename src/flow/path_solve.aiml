@@ -248,6 +248,8 @@
                   - call: [input.sum_release.push, { at: [tables.release, own] }]
                   - call: [input.sum_keep.push, { at: [tables.keep, own] }]
                   - call: [input.sum_ensure.push, { at: [tables.ensure, own] }]
+                  - call: [input.sum_ret.push, { at: [tables.ret, own] }]
+                  - call: [input.sum_num.push, { at: [tables.num, own] }]
             - set: [fill, { "+": [fill, 1] }]
       # A function of the project whose result most of its callers use without a
       # test (4 calls or more, fewer than half tested) returns null only in cases
