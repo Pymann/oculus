@@ -171,7 +171,15 @@ public:
     explicit Station(int base) : base(base) {}
     int base;
     std::unique_ptr<gen::Source> source;
+    // an empty vector of unique_ptr gets one element; the fake already owned
+    // by `source` not again (it would be deleted twice)
+    std::vector<std::unique_ptr<gen::Level>> levels;
+    std::vector<std::unique_ptr<gen::Source>> spares;
 };
+
+int station_levels(Station &station) {
+    return station.levels.size() == 1 && station.spares.empty() ? 1 : 0;
+}
 
 int station_reading(Station &station) {
     if (!station.source) {

@@ -370,7 +370,13 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   class with a constructor without arguments, a
   fixture `oc_fixfake_<class>()` holding a new object of its fake subclass
   (`ctx.gen` set up after construction, `Station::source` in the sample).
-  Members of the class's own type or of a related class stay null. The same
+  An empty `std::vector` of `std::unique_ptr` or of pointers to such a class
+  gets one element the same way (`CallExpr::args` holds one expression, so a
+  builtin that wants one argument gets past its check); here a related class
+  is allowed (the children of a tree node), only never the object itself.
+  Other members of the class's own type or of a related class stay null, and an
+  object already given to one `unique_ptr` member is not given to a second one
+  (it would be deleted twice). The same
   fake fixtures are what a stub returning a pointer to an abstract class of the
   project returns. A fake of a class in a namespace is declared in that
   namespace, where the types its methods name without qualification are found.
