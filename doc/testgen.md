@@ -49,11 +49,19 @@ Build and run (any C99 compiler on a POSIX host; coverage with clang):
 ```
 clang -std=c99 -fprofile-instr-generate -fcoverage-mapping \
       -I<include dirs of the unit> -o sensor_test sensor_harness.c oc_testrt.c
+export LLVM_PROFILE_FILE=sensor-%m.profraw         # %m: every cell merges into one file
 ./sensor_test --suite sensor.yaml --record          # fill the tensors (recorded oracle)
 ./sensor_test --suite sensor.yaml --result res.json # check: exit 0 pass, 1 failures, 2 error
 llvm-profdata merge -o sensor.profdata *.profraw
 llvm-cov report ./sensor_test -instr-profile=sensor.profdata sensor.c
 ```
+
+Each cell runs in a forked process that writes its coverage when it ends.
+Give `LLVM_PROFILE_FILE` a `%m`: the cells then merge their counters into one
+file under a lock. With `%p` alone a forked process keeps its parent's file
+name, so the cells append to one file; it grows by the whole profile per cell
+(gigabytes for a large unit), and cells that end at the same time (a function
+that starts worker threads or processes) leave it unreadable.
 
 A C++ unit: the runtime stays C, the harness is C++:
 

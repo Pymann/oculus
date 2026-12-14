@@ -69,7 +69,7 @@ build() { # build OUT_DIR SOURCE_DIR
 build "$WORK/one" "$SAMPLE" || { fail "build"; exit 1; }
 
 cd "$WORK/one" || exit 1
-export LLVM_PROFILE_FILE="$WORK/prof/run-%p.profraw"
+export LLVM_PROFILE_FILE="$WORK/prof/run-%m.profraw"
 ./sensor_test --suite sensor.yaml --record --quiet || fail "record: exit $?"
 cp sensor.yaml recorded.yaml
 ./sensor_test --suite sensor.yaml --record --quiet || fail "record again: exit $?"
