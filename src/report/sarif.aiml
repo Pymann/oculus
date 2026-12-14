@@ -85,6 +85,18 @@
             - if: { condition: { gt: [hit.fingerprint.len, 0] }, then: [{ set: [extra, ", \"partialFingerprints\": { \"oculus/v1\": \"${hit.fingerprint}\" }"] }] }
             - if: { condition: { gt: [hit.baseline_state.len, 0] }, then: [{ set: [extra, "${extra}, \"baselineState\": \"${hit.baseline_state}\""] }] }
             - if: { condition: { gt: [hit.justification.len, 0] }, then: [{ set: [extra, "${extra}, \"suppressions\": [ { \"kind\": \"inSource\", \"justification\": ${{ call: [json_text, hit.justification] }} } ]"] }] }
+            - if: { condition: { gt: [hit.certainty.len, 0] }, then: [{ set: [extra, "${extra}, \"properties\": { \"certainty\": \"${hit.certainty}\" }"] }] }
+            # a finding of the path engine: the place the state comes from, then the
+            # finding, as a code flow (3.36) and a related location (3.27.22)
+            - if:
+                condition: { "&&": [{ gt: [hit.origin_line, 0] }, { gt: [hit.origin_note.len, 0] }] }
+                then:
+                  - decl: [from_col, i32, hit.origin_column]
+                  - if: { condition: { lt: [from_col, 1] }, then: [{ set: [from_col, 1] }] }
+                  - decl: [note, string, { call: [json_text, hit.origin_note] }]
+                  - decl: [source, string, "{ \"physicalLocation\": { \"artifactLocation\": { \"uri\": ${uri} }, \"region\": { \"startLine\": ${hit.origin_line}, \"startColumn\": ${from_col} } }, \"message\": { \"text\": ${note} } }"]
+                  - decl: [sink, string, "{ \"physicalLocation\": { \"artifactLocation\": { \"uri\": ${uri} }, \"region\": { \"startLine\": ${line}, \"startColumn\": ${column} } }, \"message\": { \"text\": ${message} } }"]
+                  - set: [extra, "${extra}, \"relatedLocations\": [ { \"id\": 1, \"physicalLocation\": { \"artifactLocation\": { \"uri\": ${uri} }, \"region\": { \"startLine\": ${hit.origin_line}, \"startColumn\": ${from_col} } }, \"message\": { \"text\": ${note} } } ], \"codeFlows\": [ { \"threadFlows\": [ { \"locations\": [ { \"location\": ${source} }, { \"location\": ${sink} } ] } ] } ]"]
             - call: [results.push, "      { \"ruleId\": \"${rid}\", \"ruleIndex\": ${slot}, \"level\": \"${level}\", \"message\": { \"text\": ${message} }, \"locations\": [ { \"physicalLocation\": { \"artifactLocation\": { \"uri\": ${uri} }, \"region\": { \"startLine\": ${line}, \"startColumn\": ${column} } } } ]${extra} }"]
             - set: [idx, { "+": [idx, 1] }]
       - decl: [rule_text, string, { call: [rules.join, ",\n"] }]

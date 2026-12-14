@@ -47,6 +47,19 @@
             - set: [opts.rules, project.rules]
             - set: [opts.custom_naming, project.custom_rules.naming]
             - call: [custom_naming_problems, project.custom_rules, problems]
+            - decl: [mix, i32, 0]
+            - while:
+                condition: { lt: [mix, project.library_model.len] }
+                body:
+                  - decl: [described, ref<LibraryEntry>, { at: [project.library_model, mix] }]
+                  - set: [mix, { "+": [mix, 1] }]
+                  - decl: [bits, i32, { call: [library_entry_bits, described] }]
+                  - if:
+                      condition: { lt: [bits, 0] }
+                      then: [{ call: [problems.push, "library_model: entry ${mix} ('${described.name}') needs a name, and its arguments count from 0 to 7"] }]
+                      else:
+                        - call: [opts.model_names.push, described.name]
+                        - call: [opts.model_bits.push, bits]
             - if: { condition: { call: [cli.given.contains, "format"] }, then: [{ set: [opts.format, cli.format] }] }
             - if: { condition: { call: [cli.given.contains, "threshold"] }, then: [{ set: [opts.threshold, cli.threshold] }] }
             - if: { condition: { call: [cli.given.contains, "jobs"] }, then: [{ set: [opts.jobs, cli.jobs] }] }

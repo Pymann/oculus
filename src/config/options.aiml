@@ -7,6 +7,7 @@
 - import: "src/rules/naming_model.aiml"
 - import: "src/format/format_style.aiml"
 - import: "src/testgen/testgen_settings.aiml"
+- import: "src/flow/library_entry.aiml"
 
 # Read by sys.arg_dump: `--single-rule 7` sets single_rule, `-p dir` sets build_dir,
 # `-I dir` and `-D name` (repeatable) and `--std c11` the fallback flags.
@@ -110,10 +111,16 @@
       - [formatter, FormatStyle]
       # `oculus testgen` (src/testgen/testgen_settings.aiml, doc/testgen.md)
       - [testgen, TestgenSettings]
+      # what the path engine is told about functions of the project, in the form
+      # of the catalogue's library model (src/flow/library_entry.aiml)
+      - [library_model, list<LibraryEntry>]
 
 - model:
     name: ScanOptions
     fields:
+      # `library_model` of oculus.json: the names and their entries as bits
+      - [model_names, list<string>]
+      - [model_bits, list<i32>]
       - [build_dir, string, ""]
       - [paths, list<string>]
       - [format, string, "text"]

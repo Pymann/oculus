@@ -85,6 +85,11 @@ to be defined; do not treat anything below as a spec.
   coding-rules (`catalog/lib/*.json`). `src/flow/library_data.aiml` is generated from it
   with `aiml tools/gen_library_model.aiml -- src/flow/library_data.aiml MODEL.json...`
   and checked in; do not edit it by hand.
+- Depth per rule: `src/report/depth_data.aiml` and `doc/bench/rule_depth.md` are generated
+  from the catalogue (`depth`: what a complete check needs) and `tests/catalog` (what the
+  found variants show) with `aiml tools/gen_rule_depth.aiml -- CATALOG.json
+  src/report/depth_data.aiml doc/bench/rule_depth.md`; run it after the lists of known
+  gaps changed.  The compliance overview states it per rule.
 - Real projects: `tools/run_real_projects.sh` (yyjson, fmt, sqlite, imgui at pinned
   commits; `ZEPHYR=1` adds a Zephyr native_sim sample). In CI only on manual dispatch
   with `real_projects`. No third-party code in this repository.

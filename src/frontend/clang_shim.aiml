@@ -189,6 +189,7 @@
       - is_weak
       - outside_use
       - tentative
+      - flow_attrs
 
 - enum:
     name: ClangNodeText

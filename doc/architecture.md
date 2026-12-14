@@ -98,7 +98,9 @@ flowchart TD
 6. **Phase 2.** Merges the facts of all TUs and produces the cross-TU findings
    (e.g. one definition per external object).
 7. **Report.** Text format, one finding per line:
-   `file:line:col: RULE-ID: message`. JSON and CSV carry the same fields plus
+   `file:line:col: RULE-ID: message`; a finding of the path engine ends in
+   `(line:col: note)`, the place the reported state comes from (doc/ir.md
+   section 6). JSON and CSV carry the same fields plus
    severity; SARIF 2.1.0 (`--format sarif`, `src/report/sarif.aiml`) has one run
    with the rules that have findings and one result per finding (info -> note,
    warn -> warning, error -> error). The report goes to stdout or, with
@@ -190,6 +192,10 @@ flowchart TD
    did not run). The HTML report shows the overview as a part with tiles and a
    table, the JSON report has it under `compliance`, stderr gets one line of
    counts. Units that could not be checked mark the overview incomplete.
+   Per OC rule that ran the overview also states how deep it checks against what a
+   complete check needs (`depth`, for example `OC-0060: T2 of T3`) and the variants
+   of the catalogue it does not find yet (`limits`); doc/bench/README.md, "Depth per
+   rule".
 
 ## 4. Rules and metrics
 
@@ -312,6 +318,12 @@ function. Text, JSON, CSV or HTML (not SARIF); files outside the database are no
     alone: pointer-and-count wrappers for OC-0255, customisation points such as
     `format_as` for OC-0294) and `handlers_persist` (OC-0470: the platform keeps
     signal handlers installed, as glibc's `signal` does).
+
+    **Library model** of the project: `library_model` says what the path engine
+    cannot see of the project's own functions (its allocator, its release
+    function), in the form of the catalogue's library model (doc/ir.md section
+    7.2): `{ "library_model": [ { "name": "app_alloc", "null_on_failure": true,
+    "returns_resource": "memory" }, { "name": "app_free", "releases": [0] } ] }`.
 
     **Custom rules** (section 5) are written under `custom_rules`. `enabled`
     (default true; `--no-custom-rules` and `--custom-rules` override it) switches

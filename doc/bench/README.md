@@ -7,8 +7,20 @@ findings are right). Three sources, all repeatable:
 | source | tool | result |
 |---|---|---|
 | catalogue variants | `CATALOG_STATS=FILE tests/run_catalog.sh`, then `tools/recall_table.sh FILE` | [catalog_recall.md](catalog_recall.md) |
+| depth per rule | `aiml tools/gen_rule_depth.aiml -- CATALOG.json src/report/depth_data.aiml doc/bench/rule_depth.md` | [rule_depth.md](rule_depth.md) |
 | NIST Juliet C/C++ 1.3 | `tools/run_juliet.sh WORK_DIR [MAX_CASES_PER_CWE]` | [juliet.md](juliet.md) |
 | clang-tidy and the Clang Static Analyzer | `tools/run_recall.sh WORK_DIR` | [tidy_comparison.md](tidy_comparison.md) |
+
+## Depth per rule
+
+The catalogue says per rule what a complete check needs (`depth`, T0 to T4, from its
+`needs`).  What Oculus reaches is read off the variants it finds: T2 with a variant
+that has a branch, a loop, an early return, a goto or a switch; T3 with the
+correlated conditions and a helper or a wrapper as well; T4 with the variant across
+files.  `tools/gen_rule_depth.aiml` computes it from `tests/catalog` and writes the
+table [rule_depth.md](rule_depth.md) and `src/report/depth_data.aiml`, from which the
+compliance overview states per rule "T2 of T3" and the variants not found yet.  A
+rule whose examples have no variant for its last step is marked "not measured".
 
 ## Catalogue variants
 

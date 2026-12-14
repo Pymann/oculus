@@ -387,6 +387,22 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   calls in the unit assign and fewer than half of them test, is taken as never null
   there, because it returns null only in cases its callers rule out.  Library functions
   keep the fact whatever their callers do.
+- Every hit carries where the state it reports was set (`hit_since` of the engine,
+  `PathInput.hit_from_line`, `hit_from_col`): the assignment of the null or the zero,
+  the test that found the pointer null or left the value in, the release, the call
+  that obtained the memory, the declaration without a value.  The engine keeps one
+  slot per variable for it in each state, outside of what states are compared by, so
+  it costs no states; a copy takes the origin of its source.  For a test the place is
+  that of the condition (`T` and `W` lines end in its line and column).  The finding
+  has it as `origin_line`, `origin_column` and `origin_note`: the text report and the
+  HTML report show it behind the message as `(line:col: note)`, JSON as fields, SARIF
+  as a related location and a code flow of two steps (origin, finding).  The steps
+  between the two, and an origin inside a callee, are not listed yet.
+- Every finding of the engine says how sure it is (`Finding.certainty`, in JSON and as
+  a SARIF property): `must` when the reported state holds on a path the engine
+  followed (a null that was assigned or found by a test, a release, a zero), `may` when
+  it is one of the cases a value leaves open (a result that is null on failure, a test
+  whose range includes the value).  Both count at the severity of the rule.
 - A unit with compile errors gets no graphs.
 - `exception` edges from calls that may throw (by `ExceptSpec` and the library model)
   to the handlers, for chapter 17. `noreturn` edges for `abort`, `exit` and functions
@@ -434,6 +450,36 @@ of the catalogue repository has one flat entry per function: `name`, `headers`,
 (`library_table`, checked in), so Oculus needs no file at run time:
 
     aiml tools/gen_library_model.aiml -- src/flow/library_data.aiml ../coding-rules/catalog/lib/c_library.json
+
+Two more sources say the same things about a function (2026-12-14):
+
+- **Attributes.**  The frontend exports them as `IrDecl.flow_attrs`: a pointer
+  parameter declared `nonnull` is an argument the function dereferences, so a null
+  argument is a finding of OC-0422; `returns_nonnull` takes "null on failure" away;
+  `malloc` on a function the model does not name makes its result memory the caller
+  releases that is null on failure (for a function of the project its callers weigh
+  in, as for a summary).  Methods and operators are left out.  `noreturn` ends the
+  path in the graph itself; `format` and `nodiscard` are read by their own rules, not
+  by the engine.
+- **The project.**  `library_model` in `oculus.json` is a list of entries in the form
+  of the catalogue (`src/flow/library_entry.aiml`), for the project's own allocator,
+  its release function, its wrappers:
+
+      { "library_model": [
+          { "name": "app_alloc", "null_on_failure": true, "returns_resource": "memory" },
+          { "name": "app_free", "releases": [0] } ] }
+
+  An entry counts for every function with that name (plain functions, not methods)
+  and before everything else: the built-in model, the attributes, the engine's own
+  summary of the function and the summaries of other units.
+
+What the engine does not take from a summary (2026-12-14): a function that returns
+null only on paths that go through a parameter no other path goes through
+(`*status = 1; return NULL;`) says by that parameter whether the result is null, so
+its result alone is not "null in some cases"; and the untested result of a function
+of the project that is still held at a return is no leak finding, because whether it
+is null may hang on a status.  A pointer into the block (`&p->field`, `&p[i]`) that
+goes somewhere counts as the block going there.
 
 The fuller entry below is the target; fields are added to the files as rules need them.
 

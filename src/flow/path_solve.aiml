@@ -42,6 +42,32 @@
       - call: [input.state.push, unit.info.decls.len]
       - decl: [used, list<i32>]
       - decl: [idx, i32, 0]
+      # the functions the project's own model names (library_model of oculus.json)
+      - decl: [extra, map<string:i32>]
+      - while:
+          condition: { lt: [idx, input.extra_name.len] }
+          body:
+            - call: [extra.set, { at: [input.extra_name, idx] }, { at: [input.extra_bits, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - set: [idx, 0]
+      - while:
+          condition: { "&&": [{ gt: [input.extra_name.len, 0] }, { lt: [idx, unit.info.decls.len] }] }
+          body:
+            - decl: [rec, ref<IrDecl>, { at: [unit.info.decls, idx] }]
+            - if:
+                condition: { "&&": [{ eq: [{ call: [regex.search, "^Function$", rec.kind] }, 0] }, { call: [extra.has, rec.name] }] }
+                then:
+                  - decl: [bits, i32, { call: [extra.get, rec.name, 0] }]
+                  - decl: [fact, i32, 2]
+                  - if: { condition: { gte: [bits, 1073741824] }, then: [{ set: [fact, 3] }] }
+                  - if: { condition: { eq: [{ band: [{ shr: [bits, 24] }, 1] }, 1] }, then: [{ set: [fact, { bor: [fact, 4] }] }] }
+                  - if: { condition: { eq: [{ band: [{ shr: [bits, 25] }, 1] }, 1] }, then: [{ set: [fact, { bor: [fact, 8] }] }] }
+                  - call: [input.fixed_uid.push, idx]
+                  - call: [input.fixed_fact.push, fact]
+                  - call: [input.fixed_deref.push, { band: [bits, 255] }]
+                  - call: [input.fixed_release.push, { band: [{ shr: [bits, 8] }, 65535] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - set: [idx, 0]
       - while:
           condition: { lt: [idx, unit.info.decls.len] }
           body:
@@ -119,6 +145,7 @@
             - call: [tables.release.push, 0]
             - call: [tables.keep.push, 0]
             - call: [tables.ensure.push, 0]
+            - call: [tables.fixed.push, 0]
             - set: [idx, { "+": [idx, 1] }]
       - set: [idx, 0]
       - while:
@@ -128,6 +155,16 @@
             - idx: [tables.facts, uid, { at: [input.ref_fact, idx] }]
             - idx: [tables.deref, uid, { at: [input.ref_deref, idx] }]
             - idx: [tables.release, uid, { at: [input.ref_release, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, input.fixed_uid.len] }
+          body:
+            - decl: [uid, i32, { at: [input.fixed_uid, idx] }]
+            - idx: [tables.facts, uid, { at: [input.fixed_fact, idx] }]
+            - idx: [tables.deref, uid, { at: [input.fixed_deref, idx] }]
+            - idx: [tables.release, uid, { at: [input.fixed_release, idx] }]
+            - idx: [tables.fixed, uid, 1]
             - set: [idx, { "+": [idx, 1] }]
 
 # Runs the engine on every function of the input: two rounds of summaries, so
@@ -177,7 +214,7 @@
                         - idx: [tested, callee, { "+": [{ at: [tested, callee] }, { at: [engine.site_tested, sid] }] }]
                         - set: [sid, { "+": [sid, 1] }]
                   - if:
-                      condition: { eq: [engine.gave_up, false] }
+                      condition: { "&&": [{ eq: [engine.gave_up, false] }, { eq: [{ at: [tables.fixed, fid] }, 0] }] }
                       then:
                         - decl: [fact, i32, { bor: [engine.sum_facts, 34] }]
                         - if: { condition: { eq: [engine.sum_returns, false] }, then: [{ set: [fact, { bor: [fact, 16] }] }] }
@@ -216,7 +253,7 @@
           body:
             - decl: [fact, i32, { at: [tables.facts, fill] }]
             - if:
-                condition: { "&&": [{ eq: [{ band: [fact, 33] }, 33] }, { gte: [{ at: [taken, fill] }, 4] }, { lt: [{ "*": [{ at: [tested, fill] }, 2] }, { at: [taken, fill] }] }] }
+                condition: { "&&": [{ "||": [{ eq: [{ band: [fact, 33] }, 33] }, { eq: [{ band: [fact, 129] }, 129] }] }, { gte: [{ at: [taken, fill] }, 4] }, { lt: [{ "*": [{ at: [tested, fill] }, 2] }, { at: [taken, fill] }] }] }
                 then: [{ idx: [tables.facts, fill, { "-": [fact, 1] }] }]
             - set: [fill, { "+": [fill, 1] }]
       - set: [engine.callee_facts, tables.facts]
@@ -241,7 +278,20 @@
                       body:
                         - decl: [event, i32, { at: [engine.hit_event, hid] }]
                         - decl: [reason, i32, { at: [engine.hit_reason, hid] }]
+                        - decl: [since, i32, { at: [engine.hit_since, hid] }]
                         - set: [hid, { "+": [hid, 1] }]
+                        - decl: [from_line, i32, 0]
+                        - decl: [from_col, i32, 0]
+                        - if:
+                            condition: { "&&": [{ gt: [since, 0] }, { lte: [since, cfg.ev_line.len] }] }
+                            then:
+                              - set: [from_line, { at: [cfg.ev_line, { "-": [since, 1] }] }]
+                              - set: [from_col, { at: [cfg.ev_col, { "-": [since, 1] }] }]
+                        - if:
+                            condition: { "&&": [{ lt: [since, 0] }, { lte: [{ "-": [0, since] }, cfg.cond_line.len] }] }
+                            then:
+                              - set: [from_line, { at: [cfg.cond_line, { "-": [{ "-": [0, since] }, 1] }] }]
+                              - set: [from_col, { at: [cfg.cond_col, { "-": [{ "-": [0, since] }, 1] }] }]
                         - decl: [line, i32, { at: [cfg.ev_line, event] }]
                         - decl: [column, i32, { at: [cfg.ev_col, event] }]
                         # a released pointer is reported where it is named
@@ -257,4 +307,6 @@
                               - call: [input.hit_line.push, line]
                               - call: [input.hit_col.push, column]
                               - call: [input.hit_reason.push, reason]
+                              - call: [input.hit_from_line.push, from_line]
+                              - call: [input.hit_from_col.push, from_col]
       - free: [engine]

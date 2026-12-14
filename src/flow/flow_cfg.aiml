@@ -69,6 +69,9 @@
       - [cond_false, list<i32>]
       - [cond_ref, list<i32>]
       - [cond_value, list<i32>]
+      # where the condition or the switch is written (0 unknown)
+      - [cond_line, list<i32>]
+      - [cond_col, list<i32>]
       - [key_purity, list<i32>]
       - [keyvar_key, list<i32>]
       - [keyvar_var, list<i32>]
@@ -139,6 +142,8 @@
             - call: [cfg.cond_false.push, -1]
             - call: [cfg.cond_ref.push, 0]
             - call: [cfg.cond_value.push, 0]
+            - call: [cfg.cond_line.push, 0]
+            - call: [cfg.cond_col.push, 0]
             - call: [cfg.switch_var.push, -1]
             - call: [cfg.switch_other.push, -1]
             - set: [bix, { "+": [bix, 1] }]
@@ -225,6 +230,8 @@
     body:
       - idx: [cfg.switch_var, bid, { call: [cfg_field, parts, 1, -1] }]
       - idx: [cfg.switch_other, bid, { call: [cfg_field, parts, 3, -1] }]
+      - idx: [cfg.cond_line, bid, { call: [cfg_field, parts, 4, 0] }]
+      - idx: [cfg.cond_col, bid, { call: [cfg_field, parts, 5, 0] }]
       - decl: [listed, string, { at: [parts, 2] }]
       - if: { condition: { eq: [listed.len, 0] }, then: [{ return: null }] }
       - decl: [cases, list<string>, { call: [listed.split, ","] }]
@@ -290,6 +297,8 @@
                         - idx: [cfg.cond_form, current, { call: [cfg_field, parts, 3, 0] }]
                         - idx: [cfg.cond_ref, current, { call: [cfg_field, parts, 4, 0] }]
                         - idx: [cfg.cond_value, current, { call: [cfg_field, parts, 5, 0] }]
+                        - idx: [cfg.cond_line, current, { call: [cfg_field, parts, 6, 0] }]
+                        - idx: [cfg.cond_col, current, { call: [cfg_field, parts, 7, 0] }]
                   - if: { condition: { "&&": [{ eq: [tag, 5] }, { gte: [current, 0] }, { gte: [parts.len, 4] }] }, then: [{ call: [cfg_switch, cfg, parts, current] }] }
                   - if:
                       condition: { "&&": [{ eq: [tag, 6] }, { gte: [parts.len, 6] }] }

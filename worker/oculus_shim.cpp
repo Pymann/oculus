@@ -316,6 +316,7 @@ OC_EXPORT int32_t oc_decl_num(void *unit, int32_t index, int32_t field) {
     case ClangDeclNum_is_weak: return flag(decl->is_weak);
     case ClangDeclNum_outside_use: return flag(decl->outside_use);
     case ClangDeclNum_tentative: return flag(decl->tentative);
+    case ClangDeclNum_flow_attrs: return decl->flow_attrs;
     default: return -1;
     }
 }

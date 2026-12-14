@@ -30,3 +30,8 @@
       # the OC rules that ran for it, and those that did not
       - [checked_by, list<string>]
       - [unchecked, list<string>]
+      # per OC rule that ran: how deep it checks against what a complete check
+      # needs ("OC-0060: T2 of T3", src/report/depth_data.aiml), and the variants
+      # of the catalogue it does not find yet ("OC-0060: bad_call_helper.c, ...")
+      - [depth, list<string>]
+      - [limits, list<string>]

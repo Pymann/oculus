@@ -60,7 +60,8 @@
 //                                (project 0), a call to a function of a system
 //                                header (0) or to any other function (1);
 //                                callee: the called declaration, -1 if none
-//   T;true;false;form;ref;value  the block ends in a branch on a condition: the
+//   T;true;false;form;ref;value;line;col
+//                                the block ends in a branch on a condition (written at line, col): the
 //                                successor when it holds and when it does not
 //                                (-1: dead).  form 1: variable `ref` is not
 //                                zero; 2: it equals `value`; 3: it is less than
@@ -70,7 +71,8 @@
 //   G;group;form;ref;value;not   a member of a group: a condition of form 1 to 5
 //                                (as in T), negated when `not` is 1.  Members
 //                                nothing can be said about are left out.
-//   W;var;block:value,...;other  the block ends in a switch on the variable: the
+//   W;var;block:value,...;other;line;col
+//                                the block ends in a switch on the variable (written at line, col): the
 //                                successor of each case constant, and the one
 //                                for every other value (-1: none)
 //
@@ -687,6 +689,24 @@ private:
         }
     }
 
+    // Whether the address of the object `inner` names, or of a part of it, is taken.
+    bool address_taken(const DynTypedNode &inner) const {
+        DynTypedNode below = inner;
+        for (int guard = 0; guard < 16; ++guard) {
+            auto parents = context_.getParents(below);
+            if (parents.empty()) return false;
+            const Stmt *user = parents[0].get<Stmt>();
+            if (user == nullptr) return false;
+            if (const auto *unary = dyn_cast<UnaryOperator>(user)) return unary->getOpcode() == UO_AddrOf;
+            const auto *member = dyn_cast<MemberExpr>(user);
+            const auto *element = dyn_cast<ArraySubscriptExpr>(user);
+            if (!isa<ParenExpr>(user) && (member == nullptr || member->isArrow()) &&
+                (element == nullptr || element->getBase()->IgnoreParens() != below.get<Stmt>())) return false;
+            below = parents[0];
+        }
+        return false;
+    }
+
     // Whether the value read by `ref` goes where the events do not follow it:
     // anything but a dereference, a test, a comparison, a call argument, a copy
     // into another named variable, a return value or delete.
@@ -715,8 +735,9 @@ private:
                 return true;
             }
             if (const auto *unary = dyn_cast<UnaryOperator>(user)) return unary->getOpcode() != UO_LNot && unary->getOpcode() != UO_Deref;
-            if (const auto *element = dyn_cast<ArraySubscriptExpr>(user)) return element->getBase() != below.get<Stmt>();
-            if (const auto *member = dyn_cast<MemberExpr>(user)) return !member->isArrow();
+            // `&p->field`, `&p[i]`: a pointer into what `p` points to goes on
+            if (const auto *element = dyn_cast<ArraySubscriptExpr>(user)) return element->getBase() != below.get<Stmt>() || address_taken(up);
+            if (const auto *member = dyn_cast<MemberExpr>(user)) return !member->isArrow() || address_taken(up);
             if (const auto *choice = dyn_cast<ConditionalOperator>(user)) return choice->getCond() != below.get<Stmt>();
             if (isa<CallExpr>(user) && !isa<CXXOperatorCallExpr>(user)) return false;
             if (isa<IfStmt>(user) || isa<WhileStmt>(user) || isa<ForStmt>(user) || isa<DoStmt>(user) || isa<ReturnStmt>(user) ||
@@ -746,7 +767,7 @@ private:
                     cases += (cases.empty() ? "" : ",") + std::to_string(to->getBlockID()) + ":" + std::to_string(number);
                 }
             }
-            text += "W;" + std::to_string(index_of(var)) + ";" + cases + ";" + std::to_string(other) + "\n";
+            text += "W;" + std::to_string(index_of(var)) + ";" + cases + ";" + std::to_string(other) + ";" + place(choice->getCond()->getBeginLoc()) + "\n";
             return;
         }
         if (block->succ_size() != 2 || !block->getTerminator().isStmtBranch()) return;
@@ -765,7 +786,7 @@ private:
         if (flip) std::swap(holds, fails);
         text += "T;" + std::to_string(holds != nullptr ? static_cast<int>(holds->getBlockID()) : -1) + ";" +
                 std::to_string(fails != nullptr ? static_cast<int>(fails->getBlockID()) : -1) + ";" + std::to_string(form) + ";" +
-                std::to_string(ref) + ";" + std::to_string(value) + "\n";
+                std::to_string(ref) + ";" + std::to_string(value) + ";" + place(condition->getBeginLoc()) + "\n";
     }
 
     // The condition as one of the forms of a T line; `flip` when it is the
