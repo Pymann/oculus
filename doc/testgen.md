@@ -262,6 +262,13 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   that member with (`sym->type_name == "map"`, the prefix of
   `type_name.rfind("dyn_array<", 0)`); after the call, or in a returned
   record, it is a text output.
+  Two additions apply to every text axis. A local copy of a parameter or member
+  (`std::string base = sym->type_name;`) passes on what it is compared with:
+  `base == "list"` adds `"list"` to `sym.type_name`. A literal that ends in
+  `<` or `:` is a template prefix and comes a second time as a whole type,
+  completed with the word literal that the function compares with the most
+  variables (`"dyn_array<string>"`; `int` when there is no such word), so a
+  test such as `rfind("dyn_array<", 0) == 0 && back() == '>'` holds as well.
   A returned `std::string` is the text output `returns`, a returned vector
   `returns.size()`.
 - **Holders**: `std::unique_ptr<T>` and `std::shared_ptr<T>` get a pointer leaf

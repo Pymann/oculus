@@ -183,7 +183,8 @@ int station_reading(Station &station) {
 #include <string>
 
 // a std::string member is a text leaf with the texts the function compares
-// it with ("map", the prefix "dyn_array<"); returned, an output text
+// it with ("map", the prefix "dyn_array<" also as a whole type, and "list",
+// compared with a local copy of it); returned, an output text
 struct Symbol {
     bool is_const;
     std::string type_name;
@@ -193,8 +194,12 @@ int classify(const Symbol *sym) {
     if (sym == nullptr) {
         return -1;
     }
-    if (sym->type_name.rfind("dyn_array<", 0) == 0) {
+    if (sym->type_name.rfind("dyn_array<", 0) == 0 && sym->type_name.back() == '>') {
         return 1;
+    }
+    std::string base = sym->type_name;
+    if (base == "list") {
+        return 3;
     }
     return sym->type_name == "map" ? 2 : 0;
 }

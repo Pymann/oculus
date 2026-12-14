@@ -436,6 +436,14 @@
                   - decl: [literal, string, { at: [compared_with, lix] }]
                   - set: [lix, { "+": [lix, 1] }]
                   - if: { condition: { eq: [{ call: [name_listed, all, literal] }, false] }, then: [{ call: [all.push, literal] }] }
+                  # a template prefix ("list<", "map<string:") also as a whole type
+                  - if:
+                      condition: { "||": [{ call: [literal.ends_with, "<\""] }, { call: [literal.ends_with, ":\""] }] }
+                      then:
+                        - decl: [head, string, { call: [literal.substr, 0, { "-": [literal.len, 1] }] }]
+                        - decl: [inner, string, { call: [<.fscope.inner_word] }]
+                        - decl: [whole, string, "${head}${inner}>\""]
+                        - if: { condition: { eq: [{ call: [name_listed, all, whole] }, false] }, then: [{ call: [all.push, whole] }] }
             - set: [axis.texts, all]
             - return: axis
 

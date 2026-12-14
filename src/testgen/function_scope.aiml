@@ -37,6 +37,8 @@
       - [compare_scope, i32, -2, { access: public }]
       - [compare_map, map<string:string>, null, { access: public }]
       - [literal_map, map<string:string>, null, { access: public }]
+      # the word the literals of the scope name most often (inner_word)
+      - [literal_inner, string, "int", { access: public }]
       - [next_sibling, map<string:i32>, null, { access: public }]
     methods:
       # Declaration `target` is tested as a pointer somewhere in the function: a
@@ -131,7 +133,85 @@
                         - decl: [callee, ref<IrDecl>, { at: [<.info.decls, one.ref_uid] }]
                         - if: { condition: { eq: [{ call: [regex.search, "^str(n)?(case)?cmp$", callee.name] }, 0] }, then: [{ set: [fits, true] }] }
                   - if: { condition: fits, then: [{ call: [<.call_literals, at_idx, found_map] }] }
+            - call: [<.alias_literals, found_map]
             - set: [<.literal_map, found_map]
+            - set: [<.literal_inner, { call: [common_word, found_map] }]
+
+      # A local variable that copies a declaration (`std::string name =
+      # sym->type_name;`) shares that declaration's literals: what is compared with
+      # the copy is what the original is meant to hold.
+      - def:
+          name: alias_literals
+          args: [[found_map, map<string:string>]]
+          return: void
+          body:
+            - decl: [lines, map<string:i32>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.scope.len] }
+                body:
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, { at: [<.scope, idx] }] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^DeclRefExpr$", one.kind] }, 0] }, { call: [info_has_decl, <.info, one.ref_uid] }] }
+                      then:
+                        - decl: [var, ref<IrDecl>, { at: [<.info.decls, one.ref_uid] }]
+                        - decl: [where, string, "${var.pos.expansion.file_uid}:${var.pos.expansion.line}"]
+                        - decl: [seen, i32, { call: [lines.get, where, -1] }]
+                        - if:
+                            condition: { "&&": [var.is_local, { eq: [var.is_param, false] }] }
+                            then:
+                              - if: { condition: { eq: [seen, -1] }, then: [{ call: [lines.set, where, var.uid] }] }
+                              - if: { condition: { "&&": [{ gte: [seen, 0] }, { neq: [seen, var.uid] }] }, then: [{ call: [lines.set, where, -2] }] }
+            - set: [idx, 0]
+            - while:
+                condition: { lt: [idx, <.scope.len] }
+                body:
+                  - decl: [at_idx, i32, { at: [<.scope, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, at_idx] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^DeclStmt$", one.kind] }, 0] }, { eq: [one.child_count, 1] }] }
+                      then:
+                        - decl: [local, i32, { call: [lines.get, "${one.pos.expansion.file_uid}:${one.pos.expansion.line}", -1] }]
+                        - decl: [kids, list<i32>, { call: [<.children_of, at_idx] }]
+                        - if:
+                            condition: { "&&": [{ gte: [local, 0] }, { eq: [kids.len, 1] }] }
+                            then:
+                              - decl: [origin, i32, { call: [<.copy_source, { at: [kids, 0] }] }]
+                              - if: { condition: { "&&": [{ gte: [origin, 0] }, { neq: [origin, local] }] }, then: [{ call: [merge_literals, found_map, "${local}", "${origin}"] }] }
+
+      # The declaration an initializer copies: a name or a member under
+      # parentheses, casts, copies and temporaries, else -1.
+      - def:
+          name: copy_source
+          args: [[uid, i32]]
+          return: i32
+          body:
+            - decl: [cur, i32, uid]
+            - decl: [depth, i32, 0]
+            - while:
+                condition: { "&&": [{ gte: [cur, 0] }, { lt: [depth, 8] }] }
+                body:
+                  - set: [depth, { "+": [depth, 1] }]
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, cur] }]
+                  - if: { condition: { eq: [{ call: [regex.search, "^(DeclRefExpr|MemberExpr)$", one.kind] }, 0] }, then: [{ return: one.ref_uid }] }
+                  - decl: [wrapper, bool, { eq: [{ call: [regex.search, "^(ParenExpr|ImplicitCastExpr|CStyleCastExpr|CXXFunctionalCastExpr|CXXStaticCastExpr|ConstantExpr|CXXConstructExpr|MaterializeTemporaryExpr|CXXBindTemporaryExpr|ExprWithCleanups)$", one.kind] }, 0] }]
+                  - decl: [kids, list<i32>, { call: [<.children_of, cur] }]
+                  - if: { condition: { "||": [{ eq: [wrapper, false] }, { neq: [kids.len, 1] }] }, then: [{ return: -1 }] }
+                  - set: [cur, { at: [kids, 0] }]
+            - return: -1
+
+      # The word the scope's literals name most often (a type such as "string"
+      # compared with several variables), "int" when there is none: the argument
+      # that completes a template prefix such as "list<".
+      - def:
+          name: inner_word
+          args: []
+          return: string
+          body:
+            - if: { condition: { neq: [<.literal_scope, <.scope_of] }, then: [{ call: [<.index_literals] }] }
+            - return: <.literal_inner
 
       # The literals among the operands of call `call_uid`, added to the entry
       # of each declaration the call uses.
@@ -645,3 +725,62 @@
             - decl: [kids, list<i32>, { call: [<.children_of, uid] }]
             - if: { condition: { neq: [kids.len, 1] }, then: [{ return: false }] }
             - return: { eq: [{ call: [<.names_decl, { at: [kids, 0] }] }, par_uid] }
+
+# Adds the literals of entry `from_key` to entry `to_key` (each once).
+- def:
+    name: merge_literals
+    args: [[found_map, map<string:string>], [from_key, string], [to_key, string]]
+    return: void
+    body:
+      - decl: [extra, string, { call: [found_map.get, from_key, ""] }]
+      - if: { condition: { eq: [extra.len, 0] }, then: [{ return: null }] }
+      - decl: [have, string, { call: [found_map.get, to_key, ""] }]
+      - decl: [adds, list<string>, { call: [extra.split, "\n"] }]
+      - decl: [aix, i32, 0]
+      - while:
+          condition: { lt: [aix, adds.len] }
+          body:
+            - decl: [lit, string, { at: [adds, aix] }]
+            - set: [aix, { "+": [aix, 1] }]
+            - decl: [listed, list<string>, { call: [have.split, "\n"] }]
+            - if:
+                condition: { eq: [{ call: [listed.contains, lit] }, false] }
+                then:
+                  - if: { condition: { eq: [have.len, 0] }, then: [{ set: [have, lit] }], else: [{ set: [have, "${have}\n${lit}"] }] }
+      - call: [found_map.set, to_key, have]
+
+# The word literal ("string") found in the most entries of `found_map`, without
+# its quotes; "int" when no literal is a plain word.
+- def:
+    name: common_word
+    args: [[found_map, map<string:string>]]
+    return: string
+    body:
+      - decl: [tally, map<string:i32>]
+      - decl: [best, string, "int"]
+      - decl: [best_count, i32, 0]
+      - decl: [keys, list<string>, { call: [found_map.keys] }]
+      - decl: [kix, i32, 0]
+      - while:
+          condition: { lt: [kix, keys.len] }
+          body:
+            - decl: [joined, string, { call: [found_map.get, { at: [keys, kix] }, ""] }]
+            - set: [kix, { "+": [kix, 1] }]
+            - decl: [parts, list<string>, { call: [joined.split, "\n"] }]
+            - decl: [pix, i32, 0]
+            - while:
+                condition: { lt: [pix, parts.len] }
+                body:
+                  - decl: [lit, string, { at: [parts, pix] }]
+                  - set: [pix, { "+": [pix, 1] }]
+                  - if:
+                      condition: { eq: [{ call: [regex.search, "^\"[A-Za-z_][A-Za-z0-9_]*\"$", lit] }, 0] }
+                      then:
+                        - decl: [count, i32, { "+": [{ call: [tally.get, lit, 0] }, 1] }]
+                        - call: [tally.set, lit, count]
+                        - if:
+                            condition: { gt: [count, best_count] }
+                            then:
+                              - set: [best_count, count]
+                              - set: [best, { call: [lit.substr, 1, { "-": [lit.len, 2] }] }]
+      - return: best
