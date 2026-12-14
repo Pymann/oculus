@@ -28,7 +28,8 @@
 # released pointer that is dereferenced or passed to a call (reason 4) or
 # released again (reason 5); hit_origin is the event of the first release.  And
 # a return while a variable still holds what a call obtained (reason 6;
-# hit_origin the event of that call).
+# hit_origin the event of that call).  hit_since says for every hit where the
+# state behind it was set: the assignment, the test, the release, the call.
 #
 # The caller says what it knows of the callees, by declaration uid: callee_facts
 # bit 0 the result may be null, bit 1 a library function (it does not test its
@@ -77,10 +78,18 @@
       - [hit_event, list<i32>, null, { access: public }]
       - [hit_reason, list<i32>, null, { access: public }]
       - [hit_origin, list<i32>, null, { access: public }]
+      # where the state behind the hit comes from: an event plus 1, a test as
+      # -(block + 1), 0 unknown
+      - [hit_since, list<i32>, null, { access: public }]
       # true when the function was too large to finish; no hits then
       - [gave_up, bool, false, { access: public }]
       - [vars, i32, 0]
       - [width, i32, 0]
+      # width plus one slot per variable that is not compared: where its state was
+      # set (as hit_since)
+      - [span, i32, 0]
+      # what the engine is at: an event plus 1, a test as -(block + 1)
+      - [now, i32, 0]
       - [pool, list<i32>, null]
       - [slots, list<i32>, null]
       - [counts, list<i32>, null]
@@ -95,6 +104,7 @@
           body:
             - idx: [<.cur, { "*": [var, 2] }, kind]
             - idx: [<.cur, { "+": [{ "*": [var, 2] }, 1] }, payload]
+            - idx: [<.cur, { "+": [<.width, var] }, <.now]
 
       # Every variable that holds the result of the call `origin` gets the value.
       - def:
@@ -249,7 +259,7 @@
           body:
             - if:
                 condition: { "&&": [report, { eq: [{ at: [<.cur, { "*": [var, 2] }] }, 8] }] }
-                then: [{ call: [<.note_hit, event, 4, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }] }]
+                then: [{ call: [<.note_hit, event, 4, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }, var] }]
 
       # The pointer `var` is released at `event`.
       - def:
@@ -259,7 +269,7 @@
           body:
             - if:
                 condition: { "&&": [report, { eq: [{ at: [<.cur, { "*": [var, 2] }] }, 8] }] }
-                then: [{ call: [<.note_hit, event, 5, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }] }]
+                then: [{ call: [<.note_hit, event, 5, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }, var] }]
             - call: [<.release_same, var, event]
             - call: [<.let_go, var]
             - call: [<.mark, var, 2]
@@ -273,8 +283,8 @@
           body:
             - if: { condition: { "||": [{ eq: [report, false] }, { neq: [{ at: [<.cur, { "*": [var, 2] }] }, 2] }] }, then: [{ return: null }] }
             - decl: [origin, i32, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }]
-            - if: { condition: { eq: [origin, 1] }, then: [{ call: [<.note_hit, event, 12, -1] }] }
-            - if: { condition: { eq: [origin, 2] }, then: [{ call: [<.note_hit, event, 13, -1] }] }
+            - if: { condition: { eq: [origin, 1] }, then: [{ call: [<.note_hit, event, 12, -1, var] }] }
+            - if: { condition: { eq: [origin, 2] }, then: [{ call: [<.note_hit, event, 13, -1, var] }] }
 
       # The variable changed: what was known of expressions that read it is gone.
       - def:
@@ -306,7 +316,7 @@
 
       - def:
           name: note_hit
-          args: [[event, i32], [reason, i32], [origin, i32]]
+          args: [[event, i32], [reason, i32], [origin, i32], [var, i32]]
           return: void
           body:
             - decl: [idx, i32, 0]
@@ -318,6 +328,9 @@
             - call: [<.hit_event.push, event]
             - call: [<.hit_reason.push, reason]
             - call: [<.hit_origin.push, origin]
+            - decl: [since, i32, { "+": [origin, 1] }]
+            - if: { condition: { "&&": [{ lt: [origin, 0] }, { gte: [var, 0] }, { lt: [var, <.vars] }] }, then: [{ set: [since, { at: [<.cur, { "+": [<.width, var] }] }] }] }
+            - call: [<.hit_since.push, since]
 
       # The pointer `var` is dereferenced at `event`.
       - def:
@@ -338,7 +351,7 @@
                 then:
                   - decl: [origin, i32, -1]
                   - if: { condition: { eq: [reason, 3] }, then: [{ set: [origin, payload] }] }
-                  - call: [<.note_hit, event, reason, origin]
+                  - call: [<.note_hit, event, reason, origin, var]
             # past the dereference the pointer is not null on this path
             - if:
                 condition: { eq: [kind, 3] }
@@ -356,6 +369,7 @@
             - decl: [var, i32, { at: [cfg.ev_var, eix] }]
             - decl: [one, i32, { at: [cfg.ev_one, eix] }]
             - decl: [two, i32, { at: [cfg.ev_two, eix] }]
+            - set: [<.now, { "+": [eix, 1] }]
             - if:
                 condition: { eq: [kind, 5] }
                 then:
@@ -400,7 +414,7 @@
                         - decl: [held, i32, { at: [<.cur, { call: [<.held_at, each] }] }]
                         - if:
                             condition: { "&&": [report, { gt: [held, 0] }, { eq: [{ at: [<.escaped, each] }, 0] }, { neq: [{ at: [cfg.var_param, each] }, 2] }] }
-                            then: [{ call: [<.note_hit, eix, 6, { "-": [held, 1] }] }]
+                            then: [{ call: [<.note_hit, eix, 6, { "-": [held, 1] }, each] }]
                         - set: [each, { "+": [each, 1] }]
                   - return: null
             - if: { condition: { "||": [{ lt: [var, 0] }, { gte: [var, <.vars] }] }, then: [{ return: null }] }
@@ -416,7 +430,7 @@
                   - if: { condition: { "&&": [{ eq: [state, 1] }, { eq: [number, 0] }] }, then: [{ set: [why, 7] }] }
                   - if: { condition: { "&&": [{ eq: [state, 5] }, { eq: [number, 1] }] }, then: [{ set: [why, 8] }] }
                   - if: { condition: { "&&": [{ eq: [state, 6] }, { eq: [number, -1] }] }, then: [{ set: [why, 8] }] }
-                  - if: { condition: { "&&": [report, { gt: [why, 0] }] }, then: [{ call: [<.note_hit, eix, why, -1] }] }
+                  - if: { condition: { "&&": [report, { gt: [why, 0] }] }, then: [{ call: [<.note_hit, eix, why, -1, var] }] }
                   # past the division the divisor is not zero on this path
                   - if: { condition: { gt: [why, 0] }, then: [{ call: [<.put, var, 2, 0] }] }
                   - return: null
@@ -427,7 +441,7 @@
                   - if:
                       condition: { eq: [{ at: [<.cur, { "*": [var, 2] }] }, 10] }
                       then:
-                        - if: { condition: { "&&": [report, { eq: [{ at: [<.escaped, var] }, 0] }] }, then: [{ call: [<.note_hit, eix, 11, -1] }] }
+                        - if: { condition: { "&&": [report, { eq: [{ at: [<.escaped, var] }, 0] }] }, then: [{ call: [<.note_hit, eix, 11, -1, var] }] }
                         - call: [<.put, var, 0, 0]
                   - return: null
             - if:
@@ -441,7 +455,7 @@
                   - decl: [why, i32, 0]
                   - if: { condition: { "&&": [{ eq: [state, 1] }, { "||": [{ lt: [number, 0] }, { gte: [number, one] }] }] }, then: [{ set: [why, 9] }] }
                   - if: { condition: { "&&": [{ eq: [state, 5] }, { gt: [number, one] }] }, then: [{ set: [why, 10] }] }
-                  - if: { condition: { "&&": [report, { gt: [why, 0] }, { gt: [one, 0] }] }, then: [{ call: [<.note_hit, eix, why, -1] }] }
+                  - if: { condition: { "&&": [report, { gt: [why, 0] }, { gt: [one, 0] }] }, then: [{ call: [<.note_hit, eix, why, -1, var] }] }
                   - return: null
             - if:
                 condition: { eq: [kind, 0] }
@@ -509,6 +523,10 @@
                         - set: [value, 3]
                         - set: [payload, eix]
                   - call: [<.put, var, value, payload]
+                  # a copy: the state comes from where the source got it
+                  - if:
+                      condition: { "&&": [{ eq: [one, 3] }, { gte: [two, 0] }, { lt: [two, <.vars] }, { neq: [two, var] }, { neq: [value, 0] }] }
+                      then: [{ idx: [<.cur, { "+": [<.width, var] }, { at: [<.cur, { "+": [<.width, two] }] }] }]
                   - call: [<.mark, var, 4]
                   - call: [<.forget_keys, cfg, var]
                   # a copy shares the symbol of what it was copied from
@@ -904,7 +922,7 @@
                   - idx: [<.counts, bid, { "+": [count, 1] }]
                   - decl: [pos, i32, 0]
                   - while:
-                      condition: { lt: [pos, <.width] }
+                      condition: { lt: [pos, <.span] }
                       body:
                         - call: [<.pool.push, { at: [<.cur, pos] }]
                         - set: [pos, { "+": [pos, 1] }]
@@ -946,7 +964,7 @@
             - decl: [start, i32, { at: [<.slots, { "+": [{ "*": [bid, 8] }, idx] }] }]
             - decl: [pos, i32, 0]
             - while:
-                condition: { lt: [pos, <.width] }
+                condition: { lt: [pos, <.span] }
                 body:
                   - idx: [<.cur, pos, { at: [<.pool, { "+": [start, pos] }] }]
                   - set: [pos, { "+": [pos, 1] }]
@@ -998,6 +1016,7 @@
             - set: [<.hit_event, []]
             - set: [<.hit_reason, []]
             - set: [<.hit_origin, []]
+            - set: [<.hit_since, []]
             - set: [<.gave_up, false]
             - set: [<.sum_returns, false]
             - set: [<.sum_facts, 0]
@@ -1018,9 +1037,11 @@
             - set: [<.escaped, []]
             - set: [<.vars, cfg.var_decl.len]
             - set: [<.width, { "+": [{ "*": [<.vars, 5] }, cfg.key_purity.len] }]
+            - set: [<.span, { "+": [<.width, <.vars] }]
+            - set: [<.now, 0]
             - decl: [idx, i32, 0]
             - while:
-                condition: { lt: [idx, <.width] }
+                condition: { lt: [idx, <.span] }
                 body:
                   - call: [<.cur.push, 0]
                   - call: [<.base.push, 0]
@@ -1101,7 +1122,7 @@
                         - set: [sid, { "+": [sid, 1] }]
                         - decl: [pos, i32, 0]
                         - while:
-                            condition: { lt: [pos, <.width] }
+                            condition: { lt: [pos, <.span] }
                             body:
                               - idx: [<.base, pos, { at: [<.cur, pos] }]
                               - set: [pos, { "+": [pos, 1] }]
@@ -1115,11 +1136,12 @@
                               - set: [edge, { at: [cfg.succ_next, edge] }]
                               - set: [pos, 0]
                               - while:
-                                  condition: { lt: [pos, <.width] }
+                                  condition: { lt: [pos, <.span] }
                                   body:
                                     - idx: [<.cur, pos, { at: [<.base, pos] }]
                                     - set: [pos, { "+": [pos, 1] }]
                               - decl: [open, bool, true]
+                              - set: [<.now, { "-": [-1, bid] }]
                               - decl: [on_true, i32, { at: [cfg.cond_true, bid] }]
                               - decl: [on_false, i32, { at: [cfg.cond_false, bid] }]
                               - if:

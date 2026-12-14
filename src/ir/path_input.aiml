@@ -39,6 +39,9 @@
       - [hit_line, list<i32>]
       - [hit_col, list<i32>]
       - [hit_reason, list<i32>]
+      # where the state behind the hit was set, in the same file (0, 0 unknown)
+      - [hit_from_line, list<i32>]
+      - [hit_from_col, list<i32>]
 
 # The tables of the engine, one entry per declaration (path_engine.aiml: callee_*).
 - model:

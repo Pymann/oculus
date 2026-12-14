@@ -20,6 +20,11 @@
       - [baseline_state, string, ""]
       # a suppressed finding: the justification of its oculus-ignore comment
       - [justification, string, ""]
+      # a finding of the path engine: where the reported state was set, and what
+      # happened there (0 and "" for other findings)
+      - [origin_line, i32, 0]
+      - [origin_column, i32, 0]
+      - [origin_note, string, ""]
 
 # `fixed`: the findings of the baseline that are gone (baseline_state "absent").
 - model:
@@ -74,7 +79,8 @@
                 body:
                   - decl: [hit, Finding, { at: [findings, idx] }]
                   - decl: [rid, string, { call: [format_rule_id, hit.rule_id] }]
-                  - call: [out.push, "${hit.file_name}:${hit.line}:${hit.column}: ${rid}: ${hit.message}\n"]
+                  - decl: [shown, string, { call: [finding_text, hit] }]
+                  - call: [out.push, "${hit.file_name}:${hit.line}:${hit.column}: ${rid}: ${shown}\n"]
                   - set: [idx, { "+": [idx, 1] }]
             - return: { call: [out.join, ""] }
 
@@ -149,6 +155,9 @@
             - set: [row.fingerprint, hit.fingerprint]
             - set: [row.baseline_state, hit.baseline_state]
             - set: [row.justification, hit.justification]
+            - set: [row.origin_line, hit.origin_line]
+            - set: [row.origin_column, hit.origin_column]
+            - set: [row.origin_note, hit.origin_note]
             - call: [rows.push, row]
             - set: [idx, { "+": [idx, 1] }]
       - return: rows

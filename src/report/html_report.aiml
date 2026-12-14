@@ -524,16 +524,17 @@
                   - decl: [cat, string, ""]
                   - if: { condition: { gt: [key_parts.len, 1] }, then: [{ set: [cat, { at: [key_parts, 0] }] }] }
                   - call: [rule_rows.push, "[\"${rid}\",${{ call: [page_json, rkey] }},${{ call: [page_json, cat] }}]"]
+            - decl: [shown, string, { call: [finding_text, hit] }]
             - if:
-                condition: { eq: [{ call: [message_slot.has, hit.message] }, 0] }
+                condition: { eq: [{ call: [message_slot.has, shown] }, 0] }
                 then:
-                  - call: [message_slot.set, hit.message, messages.len]
-                  - call: [messages.push, { call: [page_json, hit.message] }]
+                  - call: [message_slot.set, shown, messages.len]
+                  - call: [messages.push, { call: [page_json, shown] }]
             - decl: [spot, i32, -1]
             - if: { condition: { lt: [idx, spots.len] }, then: [{ set: [spot, { at: [spots, idx] }] }] }
             - decl: [fid, i32, { call: [file_slot.get, hit.file_name, 0] }]
             - decl: [rule_index, i32, { call: [rule_slot.get, rid, 0] }]
-            - decl: [mid, i32, { call: [message_slot.get, hit.message, 0] }]
+            - decl: [mid, i32, { call: [message_slot.get, shown, 0] }]
             - decl: [sev, string, { call: [page_json, hit.severity] }]
             - decl: [state, string, { call: [page_json, hit.baseline_state] }]
             - call: [rows.push, "[${fid},${hit.line},${hit.column},${rule_index},${sev},${mid},${state},${spot}]"]

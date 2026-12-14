@@ -241,7 +241,20 @@
                       body:
                         - decl: [event, i32, { at: [engine.hit_event, hid] }]
                         - decl: [reason, i32, { at: [engine.hit_reason, hid] }]
+                        - decl: [since, i32, { at: [engine.hit_since, hid] }]
                         - set: [hid, { "+": [hid, 1] }]
+                        - decl: [from_line, i32, 0]
+                        - decl: [from_col, i32, 0]
+                        - if:
+                            condition: { "&&": [{ gt: [since, 0] }, { lte: [since, cfg.ev_line.len] }] }
+                            then:
+                              - set: [from_line, { at: [cfg.ev_line, { "-": [since, 1] }] }]
+                              - set: [from_col, { at: [cfg.ev_col, { "-": [since, 1] }] }]
+                        - if:
+                            condition: { "&&": [{ lt: [since, 0] }, { lte: [{ "-": [0, since] }, cfg.cond_line.len] }] }
+                            then:
+                              - set: [from_line, { at: [cfg.cond_line, { "-": [{ "-": [0, since] }, 1] }] }]
+                              - set: [from_col, { at: [cfg.cond_col, { "-": [{ "-": [0, since] }, 1] }] }]
                         - decl: [line, i32, { at: [cfg.ev_line, event] }]
                         - decl: [column, i32, { at: [cfg.ev_col, event] }]
                         # a released pointer is reported where it is named
@@ -257,4 +270,6 @@
                               - call: [input.hit_line.push, line]
                               - call: [input.hit_col.push, column]
                               - call: [input.hit_reason.push, reason]
+                              - call: [input.hit_from_line.push, from_line]
+                              - call: [input.hit_from_col.push, from_col]
       - free: [engine]

@@ -38,6 +38,22 @@
       - [fix_line, i32, 0]
       - [fix_column, i32, 0]
       - [fix_text, string, ""]
+      # a finding of the path engine: where the state it reports was set (the
+      # assignment, the test, the release, the call), in the finding's file, and
+      # what happened there; 0 and "" when the rule does not say
+      - [origin_line, i32, 0]
+      - [origin_column, i32, 0]
+      - [origin_note, string, ""]
+
+# The message as the text report and the HTML report show it: with the origin
+# behind it, `message (line:col: note)`.
+- def:
+    name: finding_text
+    args: [[hit, ref<Finding>]]
+    return: string
+    body:
+      - if: { condition: { "||": [{ lt: [hit.origin_line, 1] }, { eq: [hit.origin_note.len, 0] }] }, then: [{ return: hit.message }] }
+      - return: "${hit.message} (${hit.origin_line}:${hit.origin_column}: ${hit.origin_note})"
 
 # The displayed form of a rule id: 7 -> "OC-0007".  The id itself is the number.
 - def:

@@ -98,7 +98,9 @@ flowchart TD
 6. **Phase 2.** Merges the facts of all TUs and produces the cross-TU findings
    (e.g. one definition per external object).
 7. **Report.** Text format, one finding per line:
-   `file:line:col: RULE-ID: message`. JSON and CSV carry the same fields plus
+   `file:line:col: RULE-ID: message`; a finding of the path engine ends in
+   `(line:col: note)`, the place the reported state comes from (doc/ir.md
+   section 6). JSON and CSV carry the same fields plus
    severity; SARIF 2.1.0 (`--format sarif`, `src/report/sarif.aiml`) has one run
    with the rules that have findings and one result per finding (info -> note,
    warn -> warning, error -> error). The report goes to stdout or, with

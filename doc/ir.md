@@ -387,6 +387,17 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   calls in the unit assign and fewer than half of them test, is taken as never null
   there, because it returns null only in cases its callers rule out.  Library functions
   keep the fact whatever their callers do.
+- Every hit carries where the state it reports was set (`hit_since` of the engine,
+  `PathInput.hit_from_line`, `hit_from_col`): the assignment of the null or the zero,
+  the test that found the pointer null or left the value in, the release, the call
+  that obtained the memory, the declaration without a value.  The engine keeps one
+  slot per variable for it in each state, outside of what states are compared by, so
+  it costs no states; a copy takes the origin of its source.  For a test the place is
+  that of the condition (`T` and `W` lines end in its line and column).  The finding
+  has it as `origin_line`, `origin_column` and `origin_note`: the text report and the
+  HTML report show it behind the message as `(line:col: note)`, JSON as fields, SARIF
+  as a related location and a code flow of two steps (origin, finding).  The steps
+  between the two, and an origin inside a callee, are not listed yet.
 - A unit with compile errors gets no graphs.
 - `exception` edges from calls that may throw (by `ExceptSpec` and the library model)
   to the handlers, for chapter 17. `noreturn` edges for `abort`, `exit` and functions

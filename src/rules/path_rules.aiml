@@ -21,6 +21,31 @@
       - if: { condition: { "||": [{ lt: [reason, 0] }, { gte: [reason, texts.len] }] }, then: [{ return: "" }] }
       - return: { at: [texts, reason] }
 
+# What happened where the state behind a hit was set, by reason; "" for another reason.
+- def:
+    name: path_origin_note
+    args: [[reason, i32]]
+    return: string
+    body:
+      - decl: [texts, list<string>, ["", "set to null here", "found null by this test", "this value is null in some cases", "released here", "released here", "obtained here", "set to zero here", "this test leaves zero in", "the amount is set here", "this test allows the width", "declared here without a value", "set to the address of an object here", "moved here"]]
+      - if: { condition: { "||": [{ lt: [reason, 0] }, { gte: [reason, texts.len] }] }, then: [{ return: "" }] }
+      - return: { at: [texts, reason] }
+
+# Enters the origin of hit `hid` of `paths` into `hit`.
+- def:
+    name: path_origin
+    args: [[paths, ref<PathInput>], [hid, i32], [hit, ref<Finding>]]
+    return: void
+    body:
+      - if: { condition: { gte: [hid, paths.hit_from_line.len] }, then: [{ return: null }] }
+      - decl: [line, i32, { at: [paths.hit_from_line, hid] }]
+      - decl: [column, i32, { at: [paths.hit_from_col, hid] }]
+      # the place of the finding itself says nothing more
+      - if: { condition: { "||": [{ lt: [line, 1] }, { "&&": [{ eq: [line, hit.line] }, { eq: [column, hit.column] }] }] }, then: [{ return: null }] }
+      - set: [hit.origin_line, line]
+      - set: [hit.origin_column, column]
+      - set: [hit.origin_note, { call: [path_origin_note, { at: [paths.hit_reason, hid] }] }]
+
 # The rule a reason of the engine belongs to (0: none).
 - def:
     name: path_rule
@@ -63,13 +88,16 @@
             - set: [where.line, { at: [unit.info.paths.hit_line, hid] }]
             - set: [where.column, { at: [unit.info.paths.hit_col, hid] }]
             - decl: [reason, i32, { at: [unit.info.paths.hit_reason, hid] }]
+            - decl: [own, i32, hid]
             - set: [hid, { "+": [hid, 1] }]
             - decl: [key, string, "${where.file_uid}:${where.line}:${where.column}"]
             - if:
                 condition: { "&&": [{ gte: [reason, first] }, { lte: [reason, last] }, { eq: [{ call: [seen.has, key] }, false] }] }
                 then:
                   - call: [seen.set, key, 1]
-                  - call: [out.push, { call: [pos_finding, unit, where, rule_id, { call: [path_message, reason] }] }]
+                  - decl: [hit, Finding, { call: [pos_finding, unit, where, rule_id, { call: [path_message, reason] }] }]
+                  - call: [path_origin, unit.info.paths, own, hit]
+                  - call: [out.push, hit]
 
 - class:
     name: NullDereferenceRule

@@ -27,6 +27,7 @@
             - set: [hit.column, { at: [paths.hit_col, hid] }]
             - set: [hit.rule_id, { call: [path_rule, reason] }]
             - set: [hit.message, { call: [path_message, reason] }]
+            - call: [path_origin, paths, hid, hit]
             - set: [hid, { "+": [hid, 1] }]
             - decl: [key, string, "${hit.file_name}:${hit.line}:${hit.column}:${hit.rule_id}"]
             - if:

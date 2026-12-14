@@ -362,6 +362,10 @@ rm -rf "$libgen"
 for fe in inproc json; do
     expect "paths-null/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 422 tests/e2e/flow/paths_null.c 2>/dev/null | cut -d: -f2,3 | tr '\\n' ' ' | grep -qx '13:16 27:16 38:16 48:5 '"
     expect "paths-clean/$fe" 0 - "$OCULUS" --frontend "$fe" --single-rule 422 tests/e2e/flow/paths_clean.c
+    # where the reported state comes from: behind the message, in JSON, and as a SARIF code flow
+    expect "paths-origin/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 422 tests/e2e/flow/paths_null.c 2>/dev/null | sed -n 's/.*(\\(.*\\))\$/\\1/p' | tr '\\n' '|' | grep -qx '8:16: set to null here|22:9: found null by this test|36:16: set to null here|46:10: this value is null in some cases|'"
+    expect "paths-origin-sarif/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 447 --format sarif tests/e2e/flow/paths_memory.c 2>/dev/null | grep -c '\"codeFlows\".*\"startLine\": 10, \"startColumn\": 14 .*\"released here\".*\"startLine\": 13, \"startColumn\": 17' | grep -qx 1"
+    expect "paths-origin-json/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --single-rule 447 --format json tests/e2e/flow/paths_memory.c 2>/dev/null | grep -c '\"origin_note\": \"released here\"' | grep -qx 3"
     # released memory that is read (OC-0447) and a return that still holds memory or a stream (OC-0172)
     expect "paths-memory/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_memory.c 2>/dev/null | grep -E 'OC-(0447|0172|0422)' | cut -d: -f2-4 | tr -d ' ' | tr '\\n' ' ' | grep -qx '13:17:OC-0447 23:12:OC-0447 31:16:OC-0447 47:12:OC-0172 57:1:OC-0172 '"
     # function summaries: helpers that return null, read through or release their argument or hand out memory;
