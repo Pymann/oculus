@@ -42,3 +42,28 @@ int pool_check(int code)
     }
     return code;
 }
+
+reader *reader_new(const char *text, size_t len)
+{
+    reader *r = (reader *)malloc(sizeof(reader));
+    if (r == NULL) {
+        return NULL;
+    }
+    r->text = text;
+    r->len = len;
+    r->at = 0;
+    return r;
+}
+
+void reader_free(reader *r)
+{
+    free(r);
+}
+
+int reader_next(reader *r)
+{
+    if (r == NULL || r->text == NULL || r->at >= r->len) {
+        return -1;
+    }
+    return (unsigned char)r->text[r->at++];
+}

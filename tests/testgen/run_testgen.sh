@@ -242,12 +242,14 @@ SAMPLE_BUILD="$HERE/sample_build"
 "$OCULUS" testgen --std c99 -I "$SAMPLE_BUILD" -o "$WORK/pool" "$SAMPLE_BUILD/pool.c" 2>/dev/null || fail "pool: generate: exit $?"
 grep -q 'oc_p0 = pool_new(8);' "$WORK/pool/pool_harness.c" || fail "pool: the pool is not made by pool_new"
 grep -q '        pool_free(oc_p0);' "$WORK/pool/pool_harness.c" || fail "pool: the pool is not released by pool_free"
+grep -q 'oc_p0 = reader_new((char \*)"oc", (sizeof("oc") - 1));' "$WORK/pool/pool_harness.c" || fail "pool: the reader's factory does not get a text and its length"
 build_pool() { # build_pool OUT_DIR SOURCE_DIR
     "$CC" -std=c99 -Wall -Wextra -Werror -I"$1" -I"$2" "${cover[@]}" \
         "$1/pool_harness.c" "$1/oc_testrt.c" -o "$1/pool_test"
 }
 build_pool "$WORK/pool" "$SAMPLE_BUILD" || fail "pool: build"
 (cd "$WORK/pool" && ./pool_test --suite pool.yaml --record --quiet) || fail "pool: record: exit $?"
+sed -n '/^  reader_next:/,/^  [A-Za-z]/p' "$WORK/pool/pool.yaml" | grep -q '111' || fail "pool: reader_next never reads the o of the text"
 (cd "$WORK/pool" && ./pool_test --suite pool.yaml --result result.json --quiet) || fail "pool: check: exit $?"
 grep -q '"crashed": [1-9]' "$WORK/pool/result.json" && fail "pool: crashed cells"
 grep -q '"exited": [1-9]' "$WORK/pool/result.json" || fail "pool: no exited cells counted"

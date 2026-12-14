@@ -11,6 +11,13 @@ typedef struct pool {
     size_t used;
 } pool;
 
+/* A reader over a text and its length: its factory gets a sample text. */
+typedef struct reader {
+    const char *text;
+    size_t len;
+    size_t at;
+} reader;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -21,6 +28,10 @@ void pool_free(pool *p);
 int pool_add(pool *p, int value);
 /* Ends the process with exit code 3 for a negative code. */
 int pool_check(int code);
+reader *reader_new(const char *text, size_t len);
+void reader_free(reader *r);
+/* The next character, -1 at the end. */
+int reader_next(reader *r);
 
 #ifdef __cplusplus
 }

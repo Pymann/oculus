@@ -107,15 +107,20 @@
                 - return: out
 
           # The arguments of a factory call: 8 for an integer (a small capacity,
-          # not 0), 1.0 for a floating value, "oc" for a text, a null pointer for
-          # any other pointer, the first enumerator's value for an enum.  Contains
-          # "?" when one cannot be given (a struct by value).
+          # not 0), 1.0 for a floating value, "oc" for a text (the first of
+          # testgen.texts when there are any, and its length for a length right
+          # after it), a null pointer for any other pointer, the first
+          # enumerator's value for an enum.  Contains "?" when one cannot be
+          # given (a struct by value).
           - def:
               name: factory_arguments
               args: [[func_uid, i32]]
               return: string
               body:
                 - decl: [args, list<string>]
+                - decl: [text, string, "\"oc\""]
+                - if: { condition: { gt: [<.settings.texts.len, 0] }, then: [{ set: [text, { call: [c_text_literal, { at: [<.settings.texts, 0] }] }] }] }
+                - decl: [after_text, bool, false]
                 - decl: [idx, i32, 0]
                 - while:
                     condition: { lt: [idx, <.info.decls.len] }
@@ -132,6 +137,9 @@
                                 then:
                                   - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
                                   - if: { condition: canon.is_integer, then: [{ set: [given, "8"] }] }
+                                  - if:
+                                      condition: { "&&": [canon.is_integer, after_text, { gte: [{ call: [regex.search, "(len|length|size)$", { call: [par.name.lower] }] }, 0] }] }
+                                      then: [{ set: [given, "(sizeof(${text}) - 1)"] }]
                                   - if: { condition: canon.is_bool, then: [{ set: [given, "1"] }] }
                                   - if: { condition: canon.is_enum, then: [{ set: [given, "(${canon.name})0"] }] }
                                   - if: { condition: { gte: [{ call: [regex.search, "^(float|double|long double)$", canon.name] }, 0] }, then: [{ set: [given, "1.0"] }] }
@@ -139,7 +147,8 @@
                                       condition: canon.is_pointer
                                       then:
                                         - set: [given, "0"]
-                                        - if: { condition: { gte: [{ call: [regex.search, "^(const )?char \\*$", canon.name] }, 0] }, then: [{ set: [given, "(char *)\"oc\""] }] }
+                                        - if: { condition: { gte: [{ call: [regex.search, "^(const )?char \\*$", canon.name] }, 0] }, then: [{ set: [given, "(char *)${text}"] }] }
+                            - set: [after_text, { call: [given.starts_with, "(char *)"] }]
                             - call: [args.push, given]
                 - return: { call: [args.join, ", "] }
 
