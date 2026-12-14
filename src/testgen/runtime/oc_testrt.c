@@ -1392,8 +1392,8 @@ static void oc_catch_crashes(void)
     }
 }
 
-/* After this many cells of one function timed out, its other cells are not
- * run (each would cost the 5 s alarm): they count as timed out.
+/* After this many of the last 16 cells of one function timed out, its other
+ * cells are not run (each would cost the 5 s alarm): they count as timed out.
  * `--hang-limit N` sets it, 0 runs every cell. */
 static int oc_hang_limit = 8;
 
@@ -2600,8 +2600,10 @@ int main(int argc, char **argv)
         for (cell = 0; cell < run->cells.count; cell++) {
             oc_arg args[OC_MAX_ARGS];
             if (use_fork && oc_hang_limit > 0 && hangs >= oc_hang_limit) {
-                /* a function that keeps hanging: its other cells count as
-                 * timed out without costing 5 s each */
+                /* a function that keeps hanging (the limit reached among its
+                 * last 16 cells): its other cells count as timed out without
+                 * costing 5 s each; a slow function that times out now and
+                 * then on a busy machine keeps running */
                 memset(&run->seen[cell], 0, sizeof(run->seen[cell]));
                 run->seen[cell].crashed = SIGALRM;
                 run->hang_skipped++;
@@ -2609,8 +2611,12 @@ int main(int argc, char **argv)
             }
             oc_arguments(run, run->cells.index + cell * run->rank, args);
             oc_run_cell(run->fn, args, use_fork, &run->seen[cell]);
+            /* `hangs` counts the timeouts among the last 16 cells run */
             if (run->seen[cell].crashed == SIGALRM) {
                 hangs++;
+            }
+            if (cell >= 16 && run->seen[cell - 16].crashed == SIGALRM) {
+                hangs--;
             }
         }
         if (!record || oc_specified(spec)) {

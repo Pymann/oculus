@@ -562,9 +562,10 @@ Tensors in `expect`:
 
 A cell is passed, failed (any tensor or property differs), crashed (a signal
 in the forked child), timeout (the 5 s alarm), exited or unchecked (no tensor
-entry). After 8 cells of one function timed out, its other cells are not run
-and count as timed out, so a function that hangs for most inputs costs 40 s,
-not 5 s per cell (`--hang-limit N` sets the number, 0 runs every cell). A cell whose function calls `exit()` is no crash: `--record` writes its
+entry). After 8 of the last 16 cells of one function timed out, its other
+cells are not run and count as timed out, so a function that hangs for many inputs does not cost 5 s per cell,
+while a slow one that times out now and then on a busy machine keeps running
+(`--hang-limit N` sets the number, 0 runs every cell). A cell whose function calls `exit()` is no crash: `--record` writes its
 exit code into the sparse tensor `exits` (`- { at: [3], value: 1 }`) and the
 check passes the cell when the code is the same, fails it for another code
 (`exit(4), expected exit(3)`), for an exit where a return was recorded and for
