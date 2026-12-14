@@ -311,7 +311,7 @@
               body:
                 - if: { condition: { eq: [opts.single_rule, 0] }, then: [{ return: { gt: [<.registry.project_rules.len, 0] } }] }
                 # a rule of the path engine: its cross-unit pass needs the facts too
-                - decl: [engine_rules, list<i32>, [422, 447, 172, 445, 91, 60, 173, 214]]
+                - decl: [engine_rules, list<i32>, [422, 447, 172, 445, 91, 60, 173, 214, 335, 444, 130]]
                 - if: { condition: { call: [engine_rules.contains, opts.single_rule] }, then: [{ return: true }] }
                 - decl: [rix, i32, 0]
                 - while:

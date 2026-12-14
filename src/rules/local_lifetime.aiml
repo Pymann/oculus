@@ -1,11 +1,13 @@
 # OC-0135, OC-0138, OC-0335 (catalogue in Pymann/coding-rules). They read marks that the
-# frontend sets (doc/ir.md): escaping_address, overlapping_copy, dead_object_access.
+# frontend sets (doc/ir.md): escaping_address, overlapping_copy, dead_object_access;
+# OC-0335 also the path engine's hits of reason 17 (src/flow/path_engine.aiml).
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
 - import: "src/rules/rule.aiml"
 - import: "src/rules/rule_kit.aiml"
 - import: "src/rules/lexical_comments.aiml"
+- import: "src/rules/path_rules.aiml"
 
 - class:
     name: EscapingAddressRule
@@ -57,3 +59,4 @@
           return: void
           body:
             - call: [mark_findings, unit, "dead_object_access", 335, "this pointer still points to a local of a block that has ended; the object no longer exists", out]
+            - call: [path_findings_new, unit, 335, 17, 17, out]

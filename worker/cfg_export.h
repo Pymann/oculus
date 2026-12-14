@@ -3,7 +3,9 @@
 // analyses themselves run on the AIML side (src/flow).  Included by unit_tables.h;
 // one text per function definition, one line per record, fields separated by ';':
 //
-//   C;blocks;entry;exit          the graph: number of blocks and the two end blocks
+//   C;blocks;entry;exit;scoped   the graph: number of blocks and the two end blocks;
+//                                scoped: the blocks that hold only the ends of
+//                                lifetimes (the builder adds them for L lines)
 //   V;index;decl;kind;type;pos   a local variable or parameter the events name:
 //                                its index in this function (0, 1, ...), its
 //                                declaration (uid in the unit's table), p
@@ -35,7 +37,9 @@
 //                                address of a named object or a string literal,
 //                                8: the pointer moved (++, --, +=, -=)
 //                                9: the result of a new expression that
-//                                allocates and does not return null
+//                                allocates and does not return null,
+//                                10: the address of the local object `arg`
+//                                (a key of the L lines) of this function
 //   U;var;line;col               its value is read
 //   A;var;line;col               it escapes: its address is taken, it is bound
 //                                to a reference or captured by reference
@@ -60,6 +64,15 @@
 //   M;var;line;col;line;col      as R, where the dereference is the left side of a
 //                                plain assignment: the object is written, not read
 //   N;var;line;col;callee;index  the address of the variable is an argument of a call
+//   K;var;line;col;form;other    a signed operation of int width with the variable
+//                                as an operand: form 1 +, 2 -, 3 *, 4 unary -
+//                                (also +=, -=, *=); plus 8 when the variable is
+//                                the right operand, plus 16 when `other` is a
+//                                variable, else it is the constant other operand
+//   I;var;line;col;size          the variable indexes an array of `size` elements
+//   L;-1;line;col;key            the lifetime of the local object `key` ends here
+//                                (its block is left); only objects whose address
+//                                the function takes have a key (0, 1, ...)
 //   Z;-1;line;col;callee         the right operand of an integer division or
 //                                remainder is the result of a call of `callee`
 //   S;-1;line;col;width;callee   the same for the right operand of a shift
@@ -142,8 +155,13 @@ public:
         if (context_.getDiagnostics().hasUncompilableErrorOccurred()) return "";
         SourceLocation where = sm_.getSpellingLoc(fn->getLocation());
         if (where.isInvalid() || sm_.isInSystemHeader(where) || sm_.isInSystemHeader(sm_.getExpansionLoc(fn->getLocation()))) return "";
+        // the ends of lifetimes only where a pointer variable takes the address of
+        // a local object: elsewhere the graph stays as it was
+        lifetimes_.clear();
+        find_lifetimes(fn->getBody());
         CFG::BuildOptions options;
         options.setAllAlwaysAdd();
+        options.AddLifetime = !lifetimes_.empty();
         std::unique_ptr<CFG> cfg = CFG::buildCFG(fn, fn->getBody(), &context_, options);
         if (cfg == nullptr) return "";
         reads_.clear();
@@ -171,8 +189,14 @@ public:
         split_conditionals(fn->getBody());
         decl_uid_ = [&decl_uid](const NamedDecl *named) { return decl_uid(named); };
         std::string blocks;
+        int scoped = 0;
         for (const CFGBlock *block : *cfg) {
             if (block == nullptr) continue;
+            bool ends_only = !block->empty();
+            for (const CFGElement &element : *block) {
+                if (!element.getAs<CFGLifetimeEnds>()) ends_only = false;
+            }
+            if (ends_only) scoped++;
             blocks += "B;" + std::to_string(block->getBlockID()) + ";";
             bool first = true;
             for (const CFGBlock::AdjacentBlock &next : block->succs()) {
@@ -185,6 +209,10 @@ public:
             blocks += "\n";
             const Stmt *last = nullptr;
             for (const CFGElement &element : *block) {
+                if (std::optional<CFGLifetimeEnds> end = element.getAs<CFGLifetimeEnds>()) {
+                    lifetime_end(*end, blocks);
+                    continue;
+                }
                 std::optional<CFGStmt> item = element.getAs<CFGStmt>();
                 if (!item) continue;
                 events(item->getStmt(), blocks);
@@ -203,7 +231,7 @@ public:
             branch(block, blocks);
         }
         std::string text = "C;" + std::to_string(cfg->getNumBlockIDs()) + ";" + std::to_string(cfg->getEntry().getBlockID()) + ";" +
-                           std::to_string(cfg->getExit().getBlockID()) + "\n";
+                           std::to_string(cfg->getExit().getBlockID()) + ";" + std::to_string(scoped) + "\n";
         for (const Slot *slot : order_) {
             QualType type = slot->type;
             const auto *param = dyn_cast<ParmVarDecl>(slot->var);
@@ -506,7 +534,12 @@ private:
     // an array variable or array member of a variable, "text".  Nothing an
     // allocation function returned.
     static bool fixed_object(const Expr *plain) {
-        if (isa<StringLiteral>(plain)) return true;
+        return isa<StringLiteral>(plain) || named_object(plain) != nullptr;
+    }
+
+    // The variable whose address `plain` is: `&var`, `&var.field`, an array
+    // variable or array member of a variable; nullptr for anything else.
+    static const VarDecl *named_object(const Expr *plain) {
         const Expr *object = nullptr;
         if (const auto *unary = dyn_cast<UnaryOperator>(plain)) {
             if (unary->getOpcode() == UO_AddrOf) object = unary->getSubExpr()->IgnoreParens();
@@ -515,16 +548,67 @@ private:
         }
         while (object != nullptr) {
             if (const auto *member = dyn_cast<MemberExpr>(object)) {
-                if (member->isArrow() || !isa<FieldDecl>(member->getMemberDecl())) return false;
+                if (member->isArrow() || !isa<FieldDecl>(member->getMemberDecl())) return nullptr;
                 object = member->getBase()->IgnoreParens();
             } else if (const auto *ref = dyn_cast<DeclRefExpr>(object)) {
                 const auto *var = dyn_cast<VarDecl>(ref->getDecl());
-                return var != nullptr && !var->getType()->isReferenceType();
+                return var != nullptr && !var->getType()->isReferenceType() ? var : nullptr;
             } else {
-                return false;
+                return nullptr;
             }
         }
-        return false;
+        return nullptr;
+    }
+
+    // The key of an automatic object of a block whose address `plain` is, -1 for
+    // anything else.
+    int local_key(const Expr *plain) const {
+        const VarDecl *var = named_object(plain);
+        auto found = var != nullptr ? lifetimes_.find(var) : lifetimes_.end();
+        return found != lifetimes_.end() ? found->second : -1;
+    }
+
+    // The automatic objects (not parameters) whose address a pointer variable
+    // takes get a key: `p = &var`, `p = &var.field`, `p = array` and the same in
+    // an initialiser.
+    void find_lifetimes(const Stmt *body) {
+        std::vector<const Stmt *> work{body};
+        while (!work.empty()) {
+            const Stmt *stmt = work.back();
+            work.pop_back();
+            if (stmt == nullptr) continue;
+            if (const auto *store = dyn_cast<BinaryOperator>(stmt); store != nullptr && store->getOpcode() == BO_Assign) key_local(store->getRHS());
+            if (const auto *decls = dyn_cast<DeclStmt>(stmt)) {
+                for (const Decl *one : decls->decls()) {
+                    const auto *local = dyn_cast<VarDecl>(one);
+                    if (local != nullptr && local->getType()->isAnyPointerType()) key_local(local->getInit());
+                }
+            }
+            for (const Stmt *child : stmt->children()) work.push_back(child);
+        }
+    }
+
+    // A key for the automatic object whose address `value` is.
+    void key_local(const Expr *value) {
+        if (value == nullptr || !value->getType()->isAnyPointerType()) return;
+        const VarDecl *var = named_object(value->IgnoreParenCasts());
+        if (var == nullptr || !var->hasLocalStorage() || isa<ParmVarDecl>(var) || lifetimes_.count(var) != 0) return;
+        int key = static_cast<int>(lifetimes_.size());
+        lifetimes_[var] = key;
+    }
+
+    // An L line where the lifetime of a keyed object ends.
+    void lifetime_end(const CFGLifetimeEnds &end, std::string &text) const {
+        auto found = lifetimes_.find(end.getVarDecl());
+        if (found == lifetimes_.end()) return;
+        const Stmt *trigger = end.getTriggerStmt();
+        SourceLocation loc = end.getVarDecl()->getLocation();
+        if (const auto *block = dyn_cast_or_null<CompoundStmt>(trigger)) {
+            loc = block->getRBracLoc();
+        } else if (trigger != nullptr) {
+            loc = trigger->getBeginLoc();
+        }
+        text += "L;-1;" + place(loc) + ";" + std::to_string(found->second) + ";0\n";
     }
 
     // A pointer expression that is null in some cases by itself: a dynamic_cast
@@ -548,6 +632,59 @@ private:
         return decl_uid_(callee);
     }
 
+    // An integer constant of the range of a 32-bit int (constant() keeps a margin).
+    bool int_constant(const Expr *expr, long long &value) const {
+        if (expr == nullptr || expr->isValueDependent() || expr->getType().isNull()) return false;
+        const Expr *plain = expr->IgnoreParenCasts();
+        if (!plain->getType()->isIntegralOrEnumerationType()) return false;
+        Expr::EvalResult result;
+        if (!plain->EvaluateAsInt(result, context_, Expr::SE_NoSideEffects) || !result.Val.isInt()) return false;
+        llvm::APSInt number = result.Val.getInt();
+        if (!number.isRepresentableByInt64()) return false;
+        value = number.getExtValue();
+        return value >= -2147483648LL && value <= 2147483647LL;
+    }
+
+    // A K line: a signed operation of int width (+, -, *, their compound
+    // assignments, unary -) with a tracked variable as an operand and a constant
+    // or another tracked variable as the other.
+    void arithmetic(const Stmt *stmt, std::string &text) {
+        const auto *expr = dyn_cast<Expr>(stmt);
+        if (expr == nullptr || expr->isValueDependent() || expr->isTypeDependent()) return;
+        QualType type = expr->getType();
+        const Expr *left = nullptr;
+        const Expr *right = nullptr;
+        int form = 0;
+        if (const auto *binary = dyn_cast<BinaryOperator>(expr)) {
+            BinaryOperatorKind code = binary->getOpcode();
+            if (code == BO_Add || code == BO_AddAssign) form = 1;
+            if (code == BO_Sub || code == BO_SubAssign) form = 2;
+            if (code == BO_Mul || code == BO_MulAssign) form = 3;
+            if (const auto *compound = dyn_cast<CompoundAssignOperator>(binary)) type = compound->getComputationResultType();
+            left = binary->getLHS();
+            right = binary->getRHS();
+        } else if (const auto *unary = dyn_cast<UnaryOperator>(expr); unary != nullptr && unary->getOpcode() == UO_Minus) {
+            form = 4;
+            left = unary->getSubExpr();
+        }
+        if (form == 0 || type.isNull() || !type->isSignedIntegerType() || context_.getTypeSize(type) != 32) return;
+        if (!left->getType()->isIntegerType() || (right != nullptr && !right->getType()->isIntegerType())) return;
+        const Slot *one = tracked(left->IgnoreParenImpCasts());
+        const Slot *two = right != nullptr ? tracked(right->IgnoreParenImpCasts()) : nullptr;
+        long long number = 0;
+        std::string line;
+        if (one != nullptr && right == nullptr) {
+            line = std::to_string(index_of(one)) + ";" + place(expr->getBeginLoc()) + ";" + std::to_string(form) + ";0";
+        } else if (one != nullptr && two != nullptr) {
+            line = std::to_string(index_of(one)) + ";" + place(expr->getBeginLoc()) + ";" + std::to_string(form + 16) + ";" + std::to_string(index_of(two));
+        } else if (one != nullptr && int_constant(right, number)) {
+            line = std::to_string(index_of(one)) + ";" + place(expr->getBeginLoc()) + ";" + std::to_string(form) + ";" + std::to_string(number);
+        } else if (two != nullptr && right != nullptr && int_constant(left, number)) {
+            line = std::to_string(index_of(two)) + ";" + place(expr->getBeginLoc()) + ";" + std::to_string(form + 8) + ";" + std::to_string(number);
+        }
+        if (!line.empty()) text += "K;" + line + "\n";
+    }
+
     // A D event with the class of the assigned value (nullptr: any value).
     void define(std::string &text, const Slot *var, SourceLocation loc, const Expr *value) {
         event(text, 'D', var, loc, value_class(value));
@@ -562,7 +699,7 @@ private:
             more = ";0;0";
         } else if (sometimes_null(value->IgnoreParenImpCasts())) {
             more = ";5;0";
-        } else if (constant(value, number)) {
+        } else if (constant(value, number) || int_constant(value, number)) {
             more = ";1;" + std::to_string(number);
         } else if (const auto *fresh = dyn_cast<CXXNewExpr>(plain); fresh != nullptr && fresh->getNumPlacementArgs() == 0 && !fresh->shouldNullCheckAllocation()) {
             more = ";9;0";
@@ -570,6 +707,8 @@ private:
             more = ";2;" + std::to_string(callee_of(call));
         } else if (const Slot *from = tracked(plain)) {
             more = ";3;" + std::to_string(index_of(from));
+        } else if (int key = local_key(plain); key >= 0) {
+            more = ";10;" + std::to_string(key);
         } else if (fixed_object(plain)) {
             more = ";7;0";
         } else if (address(plain)) {
@@ -580,6 +719,7 @@ private:
 
     void events(const Stmt *stmt, std::string &text) {
         if (stmt == nullptr) return;
+        arithmetic(stmt, text);
         plain_events(stmt, text);
         if (errno_of_) {
             int what = errno_of_(stmt);
@@ -669,6 +809,7 @@ private:
         }
         if (const auto *element = dyn_cast<ArraySubscriptExpr>(stmt)) {
             if (const Slot *var = pointer_read(element->getBase())) event(text, stored_to(element) ? 'M' : 'R', var, element->getBeginLoc(), ";" + place(element->getBase()->IgnoreParenImpCasts()->getBeginLoc()));
+            bounded_index(element, text);
             return;
         }
         if (const auto *call = dyn_cast<CallExpr>(stmt)) {
@@ -730,6 +871,39 @@ private:
 
     // Whether `access` is the left side of a plain assignment: the object is
     // written, not read.
+    // An I line: a tracked variable indexes an array of known size.  Left out:
+    // `&array[index]` (one past the end is an address), the last member of a
+    // record (a flexible array in the old style).
+    void bounded_index(const ArraySubscriptExpr *element, std::string &text) {
+        const Expr *base = element->getBase()->IgnoreParenImpCasts();
+        const ConstantArrayType *array = context_.getAsConstantArrayType(base->getType());
+        if (array == nullptr || base->getType()->isDependentType()) return;
+        uint64_t size = array->getSize().getZExtValue();
+        if (size == 0 || size > 2000000000ULL) return;
+        if (const auto *member = dyn_cast<MemberExpr>(base)) {
+            const auto *field = dyn_cast<FieldDecl>(member->getMemberDecl());
+            if (field == nullptr) return;
+            const RecordDecl *record = field->getParent();
+            const FieldDecl *last = nullptr;
+            for (const FieldDecl *each : record->fields()) last = each;
+            if (last == field) return;
+        }
+        const Expr *index = element->getIdx()->IgnoreParenImpCasts();
+        if (!index->getType()->isIntegerType()) return;
+        const Slot *var = tracked(index);
+        if (var == nullptr) return;
+        DynTypedNode below = DynTypedNode::create<Stmt>(*element);
+        for (int guard = 0; guard < 8; ++guard) {
+            auto parents = context_.getParents(below);
+            if (parents.empty()) break;
+            const Stmt *user = parents[0].get<Stmt>();
+            if (const auto *unary = dyn_cast_or_null<UnaryOperator>(user); unary != nullptr && unary->getOpcode() == UO_AddrOf) return;
+            if (user == nullptr || !isa<ParenExpr>(user)) break;
+            below = parents[0];
+        }
+        event(text, 'I', var, index->getBeginLoc(), ";" + std::to_string(size));
+    }
+
     bool stored_to(const Expr *access) const {
         DynTypedNode below = DynTypedNode::create<Stmt>(*access);
         for (int guard = 0; guard < 8; ++guard) {
@@ -848,6 +1022,11 @@ private:
     // negation of that form.  form stays 0 when nothing can be said.
     void atom(const Expr *condition, bool &flip, int &form, int &ref, long long &value) {
         const Expr *plain = condition->IgnoreParenImpCasts();
+        // `static_cast<bool>(x)`, `(bool)x`: as x (the C++ expansion of assert)
+        if (const auto *cast = dyn_cast<ExplicitCastExpr>(plain); cast != nullptr && cast->getType()->isBooleanType()) {
+            atom(cast->getSubExpr(), flip, form, ref, value);
+            return;
+        }
         if (const auto *unary = dyn_cast<UnaryOperator>(plain); unary != nullptr && unary->getOpcode() == UO_LNot) {
             flip = !flip;
             atom(unary->getSubExpr(), flip, form, ref, value);
@@ -1015,6 +1194,8 @@ private:
     bool resetting_ = false;
     std::set<std::pair<const VarDecl *, const FieldDecl *>> used_;
     std::map<const Slot *, int> vars_;
+    // the automatic objects whose address the function takes, by key
+    std::map<const VarDecl *, int> lifetimes_;
     std::vector<const Slot *> order_;
     std::map<std::string, int> keys_;
     int groups_ = 0;

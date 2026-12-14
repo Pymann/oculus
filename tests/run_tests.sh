@@ -347,7 +347,7 @@ expect testgen 0 - sh -c "bash tests/testgen/run_testgen.sh \"$OCULUS\" >/dev/nu
 # `oculus flow-stats`: the control flow graphs of both frontends and reaching
 # definitions on them (src/flow); two reads may see no value in reads.c.
 for fe in inproc json; do
-    expect "flow-stats/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe flow-stats tests/e2e/flow/reads.c | grep -q 'functions 4 blocks 21 events 24 definitions 5 rounds 9 unset-reads 2 '"
+    expect "flow-stats/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe flow-stats tests/e2e/flow/reads.c | grep -q 'functions 4 blocks 21 events 25 definitions 5 rounds 9 unset-reads 2 '"
 done
 expect flow-stats-usage 2 - "$OCULUS" flow-stats
 
@@ -390,6 +390,14 @@ for fe in inproc json; do
     expect "paths-attrs/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_attrs.c 2>/dev/null | grep -E 'OC-(0422|0447|0172|0173)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '20:14:OC-0422 32:5:OC-0422 43:12:OC-0172 '"
     # errno not reset before a call that sets it: inside a helper the caller tests after, on one branch only; correlated conditions are fine
     expect "paths-errno/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_errno.c 2>/dev/null | grep -E 'OC-0214' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '52:13:OC-0214 6:12:OC-0214 '"
+    # a pointer to a local object of a block that has ended: branch, copy, nested block, the next round of a loop
+    expect "paths-lifetime/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_lifetime.c 2>/dev/null | grep -E 'OC-0335' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '11:12:OC-0335 23:12:OC-0335 35:19:OC-0335 59:18:OC-0335 '"
+    # signed int operations that overflow on one path: branch, compound, product, negation, constant first; wide types and other paths are fine
+    expect "paths-overflow/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_overflow.c 2>/dev/null | grep -E 'OC-0444' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '12:12:OC-0444 18:5:OC-0444 30:12:OC-0444 39:12:OC-0444 45:12:OC-0444 '"
+    # an index outside an array of known size on a path or past a test; one past the end as an address, guarded and compared indexes are fine
+    expect "paths-index/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_index.c 2>/dev/null | grep -E 'OC-0130' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '12:19:OC-0130 20:25:OC-0130 32:19:OC-0130 '"
+    # a C++ assert ends the paths on which its condition fails
+    expect "paths-assert/$fe" 1 - sh -c "\"$OCULUS\" --frontend $fe --std c++17 tests/e2e/flow/paths_assert.cpp 2>/dev/null | grep -E 'OC-(0091|0445)'"
     # memory from a new expression given to free; delete, a deleting helper and nothrow new are fine
     expect "paths-new/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c++17 tests/e2e/flow/paths_new.cpp 2>/dev/null | grep -E 'OC-(0173|0422|0447|0172)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '17:15:OC-0173 25:15:OC-0173 '"
     # the address of a local without a value goes to a helper that reads through it first
