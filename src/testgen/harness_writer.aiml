@@ -522,7 +522,7 @@
             - call: [fills.push, "        while (*oc_end != '\\0' && *oc_end != ' ') {"]
             - call: [fills.push, "            oc_end++;"]
             - call: [fills.push, "        }"]
-            - call: [fills.push, "        ${local}.emplace_back(oc_w, (size_t)(oc_end - oc_w));"]
+            - call: [fills.push, "        ${local}.emplace_back(std::string(oc_w, (size_t)(oc_end - oc_w)));"]
             - call: [fills.push, "        oc_w = *oc_end != '\\0' ? oc_end + 1 : oc_end;"]
             - call: [fills.push, "    }"]
             - return: local

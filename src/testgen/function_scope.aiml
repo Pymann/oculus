@@ -231,17 +231,10 @@
                   - set: [kix, { "+": [kix, 1] }]
                   - decl: [named, i32, { call: [<.names_decl, plain] }]
                   - if: { condition: { gte: [named, 0] }, then: [{ call: [used.push, named] }] }
-                  # a method called on a declaration: `table.find("speed")`
-                  - decl: [node, ref<IrNode>, { at: [<.info.nodes, plain] }]
-                  - if:
-                      condition: { eq: [{ call: [regex.search, "^MemberExpr$", node.kind] }, 0] }
-                      then:
-                        - decl: [below, list<i32>, { call: [<.children_of, plain] }]
-                        - if:
-                            condition: { eq: [below.len, 1] }
-                            then:
-                              - decl: [base, i32, { call: [<.names_decl, { at: [below, 0] }] }]
-                              - if: { condition: { gte: [base, 0] }, then: [{ call: [used.push, base] }] }
+                  # a method called on a declaration: `table.find("speed")`, and the
+                  # result of one compared: `file.string() == "README.md"`
+                  - decl: [base, i32, { call: [<.receiver_decl, plain] }]
+                  - if: { condition: { gte: [base, 0] }, then: [{ call: [used.push, base] }] }
                   - decl: [arg, ref<IrNode>, { at: [<.info.nodes, { call: [<.single_below, plain] }] }]
                   - if:
                       condition: { "&&": [{ eq: [{ call: [regex.search, "^StringLiteral$", arg.kind] }, 0] }, { gt: [arg.spelling.len, 0] }] }
@@ -267,6 +260,27 @@
                             then:
                               - if: { condition: { eq: [have.len, 0] }, then: [{ set: [have, lit] }], else: [{ set: [have, "${have}\n${lit}"] }] }
                   - call: [found_map.set, key, have]
+
+      # The declaration whose method or member node `uid` is (`file` of
+      # `file.string()` or of `file.size`), under temporaries; -1 none.
+      - def:
+          name: receiver_decl
+          args: [[uid, i32]]
+          return: i32
+          body:
+            - decl: [cur, i32, uid]
+            - decl: [depth, i32, 0]
+            - while:
+                condition: { "&&": [{ gte: [cur, 0] }, { lt: [depth, 6] }] }
+                body:
+                  - set: [depth, { "+": [depth, 1] }]
+                  - decl: [node, ref<IrNode>, { at: [<.info.nodes, cur] }]
+                  - decl: [below, list<i32>, { call: [<.children_of, cur] }]
+                  - if: { condition: { eq: [below.len, 0] }, then: [{ return: -1 }] }
+                  - if: { condition: { eq: [{ call: [regex.search, "^MemberExpr$", node.kind] }, 0] }, then: [{ return: { call: [<.names_decl, { at: [below, 0] }] } }] }
+                  - if: { condition: { neq: [{ call: [regex.search, "^(CXXMemberCallExpr|MaterializeTemporaryExpr|CXXBindTemporaryExpr|ExprWithCleanups|ImplicitCastExpr|ParenExpr)$", node.kind] }, 0] }, then: [{ return: -1 }] }
+                  - set: [cur, { at: [below, 0] }]
+            - return: -1
 
       # Where the nodes of each function lie, once per unit.
       - def:

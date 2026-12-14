@@ -257,9 +257,10 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   project header. More instantiations are listed in `testgen.instantiate`
   (section 7): the generator then parses `OUT_DIR/<stem>_instances.cpp`, which
   includes the unit and adds them.
-- **Standard library types**: `std::string` and `std::string_view` (by value
-  or reference) get a `strings` axis without null, plus the literals the
-  parameter is compared with by `==` or `!=`; through a reference to non-const
+- **Standard library types**: `std::string`, `std::string_view` and
+  `std::filesystem::path` (by value or reference) get a `strings` axis without
+  null, plus the literals the parameter is compared with by `==` or `!=`, also
+  through a method's result (`file.string() == "README.md"`); through a reference to non-const
   the text is an output. A `std::vector` of integers gets a `buffers` axis
   without null; through a reference to non-const its `size()` is an output.
   A vector of strings gets a `strings` axis without null whose texts are split

@@ -204,7 +204,8 @@
                         - call: [out.push, pure.uid]
       - return: out
 
-# A standard library type the harness builds: 1 std::string, 2
+# A standard library type the harness builds: 1 std::string (or a
+# std::filesystem::path, made from a text the same way), 2
 # std::string_view, 3 std::vector, 4 std::unique_ptr, 5 std::shared_ptr, 6
 # std::optional, 7 std::map, else 0.  `name` is the canonical name.
 - def:
@@ -213,6 +214,8 @@
     return: i32
     body:
       - if: { condition: { eq: [{ call: [regex.search, "^std::(__cxx11::|__1::)?basic_string<char[,>]", name] }, 0] }, then: [{ return: 1 }] }
+      # a std::filesystem::path is made from and read as a text like a std::string
+      - if: { condition: { eq: [{ call: [regex.search, "^std::(__1::)?filesystem::(__cxx11::)?path$", name] }, 0] }, then: [{ return: 1 }] }
       - if: { condition: { eq: [{ call: [regex.search, "^std::(__1::)?basic_string_view<char[,>]", name] }, 0] }, then: [{ return: 2 }] }
       - if: { condition: { eq: [{ call: [regex.search, "^std::(__1::)?vector<", name] }, 0] }, then: [{ return: 3 }] }
       - if: { condition: { eq: [{ call: [regex.search, "^std::(__1::)?unique_ptr<", name] }, 0] }, then: [{ return: 4 }] }
