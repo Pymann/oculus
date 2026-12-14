@@ -49,6 +49,9 @@
 //                                end); `var` is the variable it returns, -1 for
 //                                anything else; then class and arg of the
 //                                returned value as in a D line
+//   Z;-1;line;col;callee         the right operand of an integer division or
+//                                remainder is the result of a call of `callee`
+//   S;-1;line;col;width;callee   the same for the right operand of a shift
 //   Z;var;line;col               the variable is the right operand of an integer
 //                                `/`, `%`, `/=` or `%=`
 //   S;var;line;col;width         the variable is the right operand of a shift
@@ -582,12 +585,16 @@ private:
             if ((opcode == BO_Div || opcode == BO_Rem || opcode == BO_DivAssign || opcode == BO_RemAssign) && binary->getRHS()->getType()->isIntegerType()) {
                 const Expr *divisor = binary->getRHS()->IgnoreParenImpCasts();
                 if (const Slot *var = tracked(divisor)) event(text, 'Z', var, divisor->getBeginLoc());
+                else if (const auto *call = dyn_cast<CallExpr>(divisor); call != nullptr && call->getDirectCallee() != nullptr)
+                    text += "Z;-1;" + place(divisor->getBeginLoc()) + ";" + std::to_string(callee_of(call)) + "\n";
             }
             if ((opcode == BO_Shl || opcode == BO_Shr || opcode == BO_ShlAssign || opcode == BO_ShrAssign) && binary->getLHS()->getType()->isIntegerType() && !binary->getLHS()->getType()->isDependentType()) {
                 const Expr *amount = binary->getRHS()->IgnoreParenImpCasts();
                 QualType shifted = binary->isCompoundAssignmentOp() ? cast<CompoundAssignOperator>(binary)->getComputationLHSType() : binary->getLHS()->getType();
                 if (const Slot *var = tracked(amount)) {
                     if (!shifted.isNull() && shifted->isIntegerType()) event(text, 'S', var, amount->getBeginLoc(), ";" + std::to_string(context_.getIntWidth(shifted)));
+                } else if (const auto *call = dyn_cast<CallExpr>(amount); call != nullptr && call->getDirectCallee() != nullptr && !shifted.isNull() && shifted->isIntegerType()) {
+                    text += "S;-1;" + place(amount->getBeginLoc()) + ";" + std::to_string(context_.getIntWidth(shifted)) + ";" + std::to_string(callee_of(call)) + "\n";
                 }
             }
             if (!binary->isAssignmentOp()) return;

@@ -11,13 +11,13 @@
 - import: "src/rules/rule_kit.aiml"
 - import: "src/flow/path_solve.aiml"
 
-# The messages of the engine's hits by reason (1 .. 13); "" for another reason.
+# The messages of the engine's hits by reason (1 .. 14); "" for another reason.
 - def:
     name: path_message
     args: [[reason, i32]]
     return: string
     body:
-      - decl: [texts, list<string>, ["", "this pointer may be null here: it was set to null on a path that reaches this point without a test", "this pointer may be null here: a test before found it null, and that path reaches this point", "this pointer may be null here: it holds a value that is null in some cases (a result that is null on failure, a failed cast), without a test on this path", "the memory behind this pointer was released on a path that reaches this access", "this pointer was already released on a path that reaches this point; it is released a second time", "the function leaves here while it still holds memory or a stream it obtained; release it or hand it to the caller", "this divisor is zero on a path that reaches this point", "this divisor may be zero here: the test before it leaves zero in", "this shift amount is negative or not less than the width of the shifted type on a path that reaches this point", "this shift amount may reach the width of the shifted type: the test before it allows that", "this local variable is read here, but a path reaches this point on which it was never set", "this pointer is freed here, but on a path that reaches this call it is the address of an object or a string literal, not memory from an allocation function", "this pointer is freed here after it was moved: it no longer points to the start of the allocated block"]]
+      - decl: [texts, list<string>, ["", "this pointer may be null here: it was set to null on a path that reaches this point without a test", "this pointer may be null here: a test before found it null, and that path reaches this point", "this pointer may be null here: it holds a value that is null in some cases (a result that is null on failure, a failed cast), without a test on this path", "the memory behind this pointer was released on a path that reaches this access", "this pointer was already released on a path that reaches this point; it is released a second time", "the function leaves here while it still holds memory or a stream it obtained; release it or hand it to the caller", "this divisor is zero on a path that reaches this point", "this divisor may be zero here: the test before it leaves zero in", "this shift amount is negative or not less than the width of the shifted type on a path that reaches this point", "this shift amount may reach the width of the shifted type: the test before it allows that", "this local variable is read here, but a path reaches this point on which it was never set", "this pointer is freed here, but on a path that reaches this call it is the address of an object or a string literal, not memory from an allocation function", "this pointer is freed here after it was moved: it no longer points to the start of the allocated block", "this divisor is the result of a call that returns zero in some cases, and nothing tests it"]]
       - if: { condition: { "||": [{ lt: [reason, 0] }, { gte: [reason, texts.len] }] }, then: [{ return: "" }] }
       - return: { at: [texts, reason] }
 
@@ -40,7 +40,7 @@
       # null in some cases (3), a test that leaves the value in (8, 10): may
       - decl: [reason, i32, { at: [paths.hit_reason, hid] }]
       - set: [hit.certainty, "must"]
-      - if: { condition: { "||": [{ eq: [reason, 3] }, { eq: [reason, 8] }, { eq: [reason, 10] }] }, then: [{ set: [hit.certainty, "may"] }] }
+      - if: { condition: { "||": [{ eq: [reason, 3] }, { eq: [reason, 8] }, { eq: [reason, 10] }, { eq: [reason, 14] }] }, then: [{ set: [hit.certainty, "may"] }] }
       - if: { condition: { gte: [hid, paths.hit_from_line.len] }, then: [{ return: null }] }
       - decl: [line, i32, { at: [paths.hit_from_line, hid] }]
       - decl: [column, i32, { at: [paths.hit_from_col, hid] }]
@@ -56,7 +56,7 @@
     args: [[reason, i32]]
     return: i32
     body:
-      - decl: [rules, list<i32>, [0, 422, 422, 422, 447, 447, 172, 445, 445, 91, 91, 60, 173, 173]]
+      - decl: [rules, list<i32>, [0, 422, 422, 422, 447, 447, 172, 445, 445, 91, 91, 60, 173, 173, 445]]
       - if: { condition: { "||": [{ lt: [reason, 0] }, { gte: [reason, rules.len] }] }, then: [{ return: 0 }] }
       - return: { at: [rules, reason] }
 

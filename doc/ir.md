@@ -387,6 +387,12 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   calls in the unit assign and fewer than half of them test, is taken as never null
   there, because it returns null only in cases its callers rule out.  Library functions
   keep the fact whatever their callers do.
+- A summary also says what the function returns as a number: the same number on every
+  path, or zero on some path.  A divisor or a shift amount that is the call itself
+  (`total / count(text)`, `1U << width()`; `Z` and `S` lines with variable -1 and the
+  callee) is judged by that, and an integer variable assigned from a function that
+  always returns one number has that number.  Within one unit so far; the result of a
+  library function is not judged this way.
 - Every hit carries where the state it reports was set (`hit_since` of the engine,
   `PathInput.hit_from_line`, `hit_from_col`): the assignment of the null or the zero,
   the test that found the pointer null or left the value in, the release, the call

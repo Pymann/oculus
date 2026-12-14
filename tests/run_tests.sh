@@ -388,6 +388,8 @@ for fe in inproc json; do
     expect "paths-arrow/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_arrow.c 2>/dev/null | grep -E 'OC-(0422|0447|0172|0173)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '15:5:OC-0447 24:27:OC-0422 '"
     # attributes: a null argument for a nonnull parameter, returns_nonnull needs no test, malloc gives memory that may be null and has to be released
     expect "paths-attrs/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_attrs.c 2>/dev/null | grep -E 'OC-(0422|0447|0172|0173)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '20:14:OC-0422 32:5:OC-0422 43:12:OC-0172 '"
+    # results of helpers as divisor and shift amount: zero on some path, the width on every path
+    expect "paths-results/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_results.c 2>/dev/null | grep -E 'OC-(0445|0091)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '24:20:OC-0445 29:18:OC-0091 35:18:OC-0091 '"
     # library_model of oculus.json: the project's allocator, its free and a function that writes through its argument
     expect "paths-model/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --config tests/e2e/model/oculus.json tests/e2e/model/alloc.c 2>/dev/null | grep -E 'OC-(0422|0447|0172|0173)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '11:5:OC-0422 22:12:OC-0447 32:12:OC-0172 44:14:OC-0422 '"
     expect "paths-model-none/$fe" 1 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/model/alloc.c 2>/dev/null | grep -E 'OC-(0422|0447|0172|0173)'"

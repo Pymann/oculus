@@ -7,14 +7,14 @@ of one function; T3 data flow along the paths and through calls; T4 across trans
 units.  "not measured": the examples have no variant for the last step, so the depth
 is the one the rule is written for, not one a test shows.
 
-431 rules with examples; 357 reach the depth they need.
+431 rules with examples; 359 reach the depth they need.
 
 | depth | rules that need it | rules that reach it |
 |---|---:|---:|
 | T0 | 161 | 180 |
 | T1 | 125 | 142 |
-| T2 | 7 | 44 |
-| T3 | 93 | 23 |
+| T2 | 7 | 42 |
+| T3 | 93 | 25 |
 | T4 | 45 | 42 |
 
 | rule | needs | reached | | variants not found yet |
@@ -87,7 +87,7 @@ is the one the rule is written for, not one a test shows.
 | OC-0085 | T1 | T1 | measured |  |
 | OC-0086 | T1 | T1 | measured |  |
 | OC-0090 | T0 | T0 | measured |  |
-| OC-0091 | T3 | T2 | measured | bad_call_helper.c, bad_call_xfile.c, bad_data_elem.c |
+| OC-0091 | T3 | T3 | measured | bad_call_xfile.c, bad_data_elem.c |
 | OC-0092 | T0 | T0 | measured |  |
 | OC-0093 | T1 | T1 | measured |  |
 | OC-0094 | T1 | T1 | measured |  |
@@ -418,7 +418,7 @@ is the one the rule is written for, not one a test shows.
 | OC-0442 | T3 | T2 | measured | bad_call_helper.c, bad_call_wrap.c, bad_flow_branch.c, bad_flow_early.c, bad_form_sub.c, bad_form_lambda.cpp |
 | OC-0443 | T3 | T1 | measured | bad_call_helper.c, bad_data_elem.c, bad_data_global.c, bad_flow_branch.c, bad_flow_loop.c, bad_flow_switch.c, bad.cpp, bad_form_lambda.cpp, bad_form_tmpl.cpp |
 | OC-0444 | T3 | T1 | measured | bad_call_helper.c, bad_data_elem.c, bad_data_field.c, bad_data_global.c, bad_flow_branch.c, bad_flow_loop.c, bad_form_compound.c, bad_form_lambda.cpp, bad_form_tmpl.cpp |
-| OC-0445 | T3 | T2 | measured | bad_call_helper.c, bad_call_wrap.c, bad_data_elem.c, bad.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0445 | T3 | T3 | measured | bad_call_wrap.c, bad_data_elem.c, bad.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0446 | T1 | T1 | measured |  |
 | OC-0447 | T3 | T3 | measured | bad_data_global.c |
 | OC-0448 | T1 | T1 | measured |  |

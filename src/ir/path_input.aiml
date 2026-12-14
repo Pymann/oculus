@@ -61,5 +61,8 @@
       - [release, list<i32>]
       - [keep, list<i32>]
       - [ensure, list<i32>]
+      # what the function returns: 1 the number `num` on every path, 2 zero on some path
+      - [ret, list<i32>]
+      - [num, list<i32>]
       # 1 for a declaration the project's own model describes
       - [fixed, list<i32>]

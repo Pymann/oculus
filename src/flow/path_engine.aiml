@@ -60,6 +60,17 @@
       - [callee_release, list<i32>, null, { access: public }]
       - [callee_keep, list<i32>, null, { access: public }]
       - [callee_ensure, list<i32>, null, { access: public }]
+      # what a callee returns: 1 the number callee_num on every path, 2 zero on
+      # some path, 0 nothing known
+      - [callee_ret, list<i32>, null, { access: public }]
+      - [callee_num, list<i32>, null, { access: public }]
+      # the same of this function, and how the returns were so far: their
+      # number, whether all gave one number, whether one gave zero
+      - [sum_ret, i32, 0, { access: public }]
+      - [sum_num, i32, 0, { access: public }]
+      - [ret_seen, i32, 0]
+      - [ret_same, bool, true]
+      - [ret_zero, bool, false]
       - [sum_returns, bool, false, { access: public }]
       - [sum_facts, i32, 0, { access: public }]
       # returns of the address of a named object or a string literal, and other returns
@@ -229,6 +240,21 @@
                   - if: { condition: { "||": [{ eq: [kind, 7] }, { "&&": [{ eq: [kind, 1] }, null_now] }] }, then: [{ set: [surely, true] }] }
                   - if: { condition: { eq: [kind, 3] }, then: [{ set: [maybe, true] }] }
                   - if: { condition: { gt: [{ at: [<.cur, { call: [<.held_at, back] }] }, 0] }, then: [{ set: [<.sum_facts, { bor: [<.sum_facts, 4] }] }] }
+            # the returned number, where this path gives one
+            - decl: [numbered, bool, { eq: [one, 1] }]
+            - decl: [number, i32, two]
+            - if:
+                condition: { "&&": [{ gte: [back, 0] }, { lt: [back, <.vars] }] }
+                then:
+                  - if:
+                      condition: { eq: [{ at: [<.cur, { "*": [back, 2] }] }, 1] }
+                      then:
+                        - set: [numbered, true]
+                        - set: [number, { at: [<.cur, { "+": [{ "*": [back, 2] }, 1] }] }]
+            - if: { condition: { "&&": [numbered, { eq: [number, 0] }] }, then: [{ set: [<.ret_zero, true] }] }
+            - if: { condition: { "||": [{ eq: [numbered, false] }, { "&&": [{ gt: [<.ret_seen, 0] }, { neq: [number, <.sum_num] }] }] }, then: [{ set: [<.ret_same, false] }] }
+            - if: { condition: numbered, then: [{ set: [<.sum_num, number] }] }
+            - set: [<.ret_seen, { "+": [<.ret_seen, 1] }]
             - if:
                 condition: { "||": [surely, maybe] }
                 then:
@@ -443,6 +469,24 @@
                             then: [{ call: [<.note_hit, eix, 6, { "-": [held, 1] }, each] }]
                         - set: [each, { "+": [each, 1] }]
                   - return: null
+            # a divisor or a shift amount that is the result of a call: what the
+            # callee returns (reason 7 and 9 as for a variable, 14 zero on some path)
+            - if:
+                condition: { "&&": [{ lt: [var, 0] }, { "||": [{ eq: [kind, 9] }, { eq: [kind, 10] }] }] }
+                then:
+                  - decl: [maker, i32, one]
+                  - if: { condition: { eq: [kind, 10] }, then: [{ set: [maker, two] }] }
+                  - if: { condition: { "||": [{ eq: [report, false] }, { lt: [maker, 0] }, { gte: [maker, <.callee_ret.len] }] }, then: [{ return: null }] }
+                  - decl: [gives, i32, { at: [<.callee_ret, maker] }]
+                  - decl: [given, i32, { at: [<.callee_num, maker] }]
+                  - if:
+                      condition: { eq: [kind, 9] }
+                      then:
+                        - if: { condition: { "&&": [{ eq: [gives, 1] }, { eq: [given, 0] }] }, then: [{ call: [<.note_hit, eix, 7, -1, -1] }] }
+                        - if: { condition: { eq: [gives, 2] }, then: [{ call: [<.note_hit, eix, 14, -1, -1] }] }
+                      else:
+                        - if: { condition: { "&&": [{ eq: [gives, 1] }, { gt: [one, 0] }, { "||": [{ lt: [given, 0] }, { gte: [given, one] }] }] }, then: [{ call: [<.note_hit, eix, 9, -1, -1] }] }
+                  - return: null
             - if: { condition: { "||": [{ lt: [var, 0] }, { gte: [var, <.vars] }] }, then: [{ return: null }] }
             - if: { condition: { eq: [kind, 7] }, then: [{ call: [<.let_go, var] }] }
             - if:
@@ -519,6 +563,14 @@
                       then:
                         - set: [value, { at: [<.cur, { "*": [two, 2] }] }]
                         - set: [payload, { at: [<.cur, { "+": [{ "*": [two, 2] }, 1] }] }]
+                  - if:
+                      condition: { "&&": [{ eq: [one, 2] }, { gte: [two, 0] }, { lt: [two, <.callee_ret.len] }, { eq: [{ at: [cfg.var_type, var] }, 2] }] }
+                      then:
+                        - if:
+                            condition: { eq: [{ at: [<.callee_ret, two] }, 1] }
+                            then:
+                              - set: [value, 1]
+                              - set: [payload, { at: [<.callee_num, two] }]
                   - if: { condition: { eq: [one, 4] }, then: [{ set: [value, 2] }] }
                   # not from an allocation: the address of an object (payload 1,
                   # also the result of a function that returns one), a moved pointer (2)
@@ -1053,6 +1105,11 @@
             - set: [<.sum_ensure, 255]
             - set: [<.sum_keep, 0]
             - set: [<.null_touch, 255]
+            - set: [<.sum_ret, 0]
+            - set: [<.sum_num, 0]
+            - set: [<.ret_seen, 0]
+            - set: [<.ret_same, true]
+            - set: [<.ret_zero, false]
             - set: [<.live_touch, 0]
             - set: [<.null_returns, 0]
             - set: [<.site_event, []]
@@ -1199,6 +1256,8 @@
                         - call: [<.through, cfg, bid, sid, true]
                         - set: [sid, { "+": [sid, 1] }]
                   - set: [bid, { "-": [bid, 1] }]
+            - if: { condition: <.ret_zero, then: [{ set: [<.sum_ret, 2] }] }
+            - if: { condition: { "&&": [{ gt: [<.ret_seen, 0] }, <.ret_same] }, then: [{ set: [<.sum_ret, 1] }] }
             # null is returned only on paths that go through a parameter no other path
             # goes through (`*status = 1; return NULL;`): the function says by that
             # parameter whether its result is null, so the result alone is not taken
