@@ -325,15 +325,27 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   arms of a conditional as separate definitions.  `src/flow/path_engine.aiml` follows the
   paths with up to 8 states per block; a condition drops the states it contradicts.
   OC-0422 runs on it (`src/rules/path_rules.aiml`, with OC-0447 and OC-0172); the library facts it needs are
-  a table in `src/flow/library_model.aiml` until section 7 makes them data.  Open on
-  purpose until function summaries exist: a pointer passed to a project function is not
-  followed, and a null known from a test ends at a call into the project.  Fields of
+  a table in `src/flow/library_model.aiml` until section 7 makes them data.  For a
+  project function without a summary a pointer passed to it is not followed, and a null
+  known from a test ends at the call.  Fields of
   records are not followed yet.  The engine also follows released pointers (free, delete,
   a realloc that succeeded; copies share a symbol) and what a variable still holds of the
   memory and streams a call obtained, up to every return.  The three former analyses of
   the worker and their marks (`null_dereference`, `use_after_free`, `double_free`,
   `unreleased_resource`; batches 88, 104 and 108 below) are gone: OC-0422, OC-0447 and
   OC-0172 are computed by the engine.
+- State (2026-12-14, summaries inside a unit): a run of the engine also gives the
+  summary of the function: the result may be null, the result is memory or a stream
+  the caller releases, the function does not return, and per parameter what holds on
+  every path to a return (it is dereferenced, released, not null) or on some path (its
+  value is kept somewhere).  `src/rules/path_rules.aiml` computes the summaries of all
+  functions of the unit in two rounds and enters them into the callee tables, so a call
+  of a helper is followed like a call of the library; only functions defined in another
+  unit are still unknown (Phase 2 of the plan: cross-TU facts).  One filter, by the
+  callers: a project function whose result is null in some cases, but which at least 4
+  calls in the unit assign and fewer than half of them test, is taken as never null
+  there, because it returns null only in cases its callers rule out.  Library functions
+  keep the fact whatever their callers do.
 - A unit with compile errors gets no graphs.
 - `exception` edges from calls that may throw (by `ExceptSpec` and the library model)
   to the handlers, for chapter 17. `noreturn` edges for `abort`, `exit` and functions

@@ -2,7 +2,8 @@
 # release_resources (catalogue in
 # Pymann/coding-rules): the path engine (src/flow/path_engine.aiml) on the control
 # flow graph of every function of the unit; what the library functions do comes
-# from src/flow/library_model.aiml.
+# from src/flow/library_model.aiml, what the functions of the unit do from the
+# engine's own summaries.
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
@@ -33,9 +34,85 @@
       - decl: [deref, list<i32>]
       - decl: [release, list<i32>]
       - call: [library_facts, unit, facts, deref, release]
+      - decl: [keep, list<i32>]
+      - decl: [ensure, list<i32>]
+      - decl: [fill, i32, 0]
+      - while:
+          condition: { lt: [fill, facts.len] }
+          body:
+            - call: [keep.push, 0]
+            - call: [ensure.push, 0]
+            - set: [fill, { "+": [fill, 1] }]
+      # two rounds of summaries, so a wrapper of a wrapper is known too; each
+      # round reads the tables of the round before
+      # per function of the unit: how many calls of it give a result that is null
+      # in some cases to a variable, and after how many of them it is tested
+      - decl: [taken, list<i32>]
+      - decl: [tested, list<i32>]
+      - set: [fill, 0]
+      - while:
+          condition: { lt: [fill, facts.len] }
+          body:
+            - call: [taken.push, 0]
+            - call: [tested.push, 0]
+            - set: [fill, { "+": [fill, 1] }]
+      - decl: [round, i32, 0]
+      - while:
+          condition: { lt: [round, 2] }
+          body:
+            - set: [engine.callee_facts, facts]
+            - set: [engine.callee_deref, deref]
+            - set: [engine.callee_release, release]
+            - set: [engine.callee_keep, keep]
+            - set: [engine.callee_ensure, ensure]
+            - decl: [fid, i32, 0]
+            - while:
+                condition: { lt: [fid, unit.info.decls.len] }
+                body:
+                  - decl: [own, ref<IrDecl>, { at: [unit.info.decls, fid] }]
+                  - if:
+                      condition: { gt: [own.cfg.len, 0] }
+                      then:
+                        - decl: [graph, FlowCfg, { call: [cfg_parse, own.cfg] }]
+                        - call: [engine.run, graph]
+                        - decl: [sid, i32, 0]
+                        - while:
+                            condition: { "&&": [{ eq: [round, 1] }, { lt: [sid, engine.site_callee.len] }] }
+                            body:
+                              - decl: [callee, i32, { at: [engine.site_callee, sid] }]
+                              - idx: [taken, callee, { "+": [{ at: [taken, callee] }, 1] }]
+                              - idx: [tested, callee, { "+": [{ at: [tested, callee] }, { at: [engine.site_tested, sid] }] }]
+                              - set: [sid, { "+": [sid, 1] }]
+                        - if:
+                            condition: { eq: [engine.gave_up, false] }
+                            then:
+                              - decl: [fact, i32, { bor: [engine.sum_facts, 34] }]
+                              - if: { condition: { eq: [engine.sum_returns, false] }, then: [{ set: [fact, { bor: [fact, 16] }] }] }
+                              - idx: [facts, fid, fact]
+                              - idx: [deref, fid, engine.sum_deref]
+                              - idx: [release, fid, engine.sum_release]
+                              - idx: [keep, fid, engine.sum_keep]
+                              - idx: [ensure, fid, engine.sum_ensure]
+                  - set: [fid, { "+": [fid, 1] }]
+            - set: [round, { "+": [round, 1] }]
+      # A function of the project whose result most of its callers use without a
+      # test (4 calls or more, fewer than half tested) returns null only in cases
+      # its callers rule out: its result is not taken as "null in some cases".
+      # The library functions keep that fact whatever their callers do.
+      - set: [fill, 0]
+      - while:
+          condition: { lt: [fill, facts.len] }
+          body:
+            - decl: [fact, i32, { at: [facts, fill] }]
+            - if:
+                condition: { "&&": [{ eq: [{ band: [fact, 33] }, 33] }, { gte: [{ at: [taken, fill] }, 4] }, { lt: [{ "*": [{ at: [tested, fill] }, 2] }, { at: [taken, fill] }] }] }
+                then: [{ idx: [facts, fill, { "-": [fact, 1] }] }]
+            - set: [fill, { "+": [fill, 1] }]
       - set: [engine.callee_facts, facts]
       - set: [engine.callee_deref, deref]
       - set: [engine.callee_release, release]
+      - set: [engine.callee_keep, keep]
+      - set: [engine.callee_ensure, ensure]
       - decl: [seen, map<string:i32>]
       - decl: [idx, i32, 0]
       - while:

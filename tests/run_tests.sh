@@ -356,6 +356,9 @@ for fe in inproc json; do
     expect "paths-clean/$fe" 0 - "$OCULUS" --frontend "$fe" --single-rule 422 tests/e2e/flow/paths_clean.c
     # released memory that is read (OC-0447) and a return that still holds memory or a stream (OC-0172)
     expect "paths-memory/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_memory.c 2>/dev/null | grep -E 'OC-(0447|0172|0422)' | cut -d: -f2-4 | tr -d ' ' | tr '\\n' ' ' | grep -qx '13:17:OC-0447 23:12:OC-0447 31:16:OC-0447 47:12:OC-0172 57:1:OC-0172 '"
+    # function summaries: helpers that return null, read through or release their argument or hand out memory;
+    # and helpers that do not return, only return for a non-null argument, or keep the pointer
+    expect "paths-calls/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_calls.c 2>/dev/null | grep -E 'OC-(0447|0172|0422)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '19:5:OC-0422 31:22:OC-0422 43:12:OC-0447 60:12:OC-0172 '"
 done
 
 # Without its JSON worker oculus must fail the unit, not report it clean.

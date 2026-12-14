@@ -4,11 +4,13 @@
 // one text per function definition, one line per record, fields separated by ';':
 //
 //   C;blocks;entry;exit          the graph: number of blocks and the two end blocks
-//   V;index;decl;kind;type       a local variable or parameter the events name:
+//   V;index;decl;kind;type;pos   a local variable or parameter the events name:
 //                                its index in this function (0, 1, ...), its
 //                                declaration (uid in the unit's table), p
 //                                (parameter) or l (local), and its type: p a
-//                                pointer, i an integer, f another scalar
+//                                pointer, i an integer, f another scalar; pos
+//                                the position of a parameter of this function
+//                                (0, 1, ...), else -1
 //   X;key;purity;var,...;op;left;right
 //                                an expression some block branches on: purity 1
 //                                when it reads only the listed variables, 2 when
@@ -41,12 +43,15 @@
 //   Q;var;line;col               the function returns here (a return statement,
 //                                or the closing brace when control runs off the
 //                                end); `var` is the variable it returns, -1 for
-//                                anything else
+//                                anything else; then class and arg of the
+//                                returned value as in a D line
+// A callee is named by its definition when the unit has one.
 //   P;var;line;col;callee;arg    the variable is argument `arg` (0, 1, ...) of a
 //                                call to declaration `callee` (-1 unknown)
-//   H;project;line;col           memory may change here: a store that is not a D
+//   H;project;line;col;callee    memory may change here: a store that is not a D
 //                                (project 0), a call to a function of a system
-//                                header (0) or to any other function (1)
+//                                header (0) or to any other function (1);
+//                                callee: the called declaration, -1 if none
 //   T;true;false;form;ref;value  the block ends in a branch on a condition: the
 //                                successor when it holds and when it does not
 //                                (-1: dead).  form 1: variable `ref` is not
@@ -144,8 +149,10 @@ public:
                            std::to_string(cfg->getExit().getBlockID()) + "\n";
         for (const VarDecl *var : order_) {
             QualType type = var->getType();
-            text += "V;" + std::to_string(vars_[var]) + ";" + std::to_string(decl_uid(var)) + (isa<ParmVarDecl>(var) ? ";p;" : ";l;") +
-                    (type->isAnyPointerType() ? "p" : type->isIntegralOrEnumerationType() ? "i" : "f") + "\n";
+            const auto *param = dyn_cast<ParmVarDecl>(var);
+            text += "V;" + std::to_string(vars_[var]) + ";" + std::to_string(decl_uid(var)) + (param != nullptr ? ";p;" : ";l;") +
+                    (type->isAnyPointerType() ? "p" : type->isIntegralOrEnumerationType() ? "i" : "f") + ";" +
+                    std::to_string(param != nullptr && param->getDeclContext() == fn ? static_cast<int>(param->getFunctionScopeIndex()) : -1) + "\n";
         }
         decl_uid_ = nullptr;
         return text + conditions_ + blocks;
@@ -261,9 +268,9 @@ private:
         text += ";" + std::to_string(index_of(var)) + ";" + place(loc) + more + "\n";
     }
 
-    void havoc(std::string &text, bool project, SourceLocation loc) {
+    void havoc(std::string &text, bool project, SourceLocation loc, int callee = -1) {
         text += project ? "H;1;" : "H;0;";
-        text += place(loc) + "\n";
+        text += place(loc) + ";" + std::to_string(callee) + "\n";
     }
 
     // An integer constant that fits 32 bits; a null pointer constant is 0.
@@ -302,8 +309,22 @@ private:
         return false;
     }
 
+    // The declaration a call names, as the events write it: the definition when
+    // the unit has one (its graph gives the summary), -1 for an unknown callee.
+    int callee_of(const CallExpr *call) {
+        const FunctionDecl *callee = call->getDirectCallee();
+        if (callee == nullptr || !decl_uid_) return -1;
+        if (const FunctionDecl *defined = callee->getDefinition()) callee = defined;
+        return decl_uid_(callee);
+    }
+
     // A D event with the class of the assigned value (nullptr: any value).
     void define(std::string &text, const VarDecl *var, SourceLocation loc, const Expr *value) {
+        event(text, 'D', var, loc, value_class(value));
+    }
+
+    // ";class;arg" of a value as a D line has it.
+    std::string value_class(const Expr *value) {
         long long number = 0;
         const Expr *plain = value != nullptr ? value->IgnoreParenCasts() : nullptr;
         std::string more = ";0;0";
@@ -314,14 +335,13 @@ private:
         } else if (constant(value, number)) {
             more = ";1;" + std::to_string(number);
         } else if (const auto *call = dyn_cast<CallExpr>(plain)) {
-            const FunctionDecl *callee = call->getDirectCallee();
-            more = ";2;" + std::to_string(callee != nullptr && decl_uid_ ? decl_uid_(callee) : -1);
+            more = ";2;" + std::to_string(callee_of(call));
         } else if (const VarDecl *from = tracked(plain)) {
             more = ";3;" + std::to_string(index_of(from));
         } else if (address(plain)) {
             more = ";4;0";
         }
-        event(text, 'D', var, loc, more);
+        return more;
     }
 
     void events(const Stmt *stmt, std::string &text) {
@@ -378,7 +398,7 @@ private:
         if (const auto *call = dyn_cast<CallExpr>(stmt)) {
             const FunctionDecl *callee = call->getDirectCallee();
             if (callee != nullptr && callee->getBuiltinID() == Builtin::BI__builtin_expect) return;
-            int callee_uid = callee != nullptr && decl_uid_ ? decl_uid_(callee) : -1;
+            int callee_uid = callee_of(call);
             unsigned index = 0;
             for (const Expr *arg : call->arguments()) {
                 if (const VarDecl *var = tracked(arg->IgnoreParenCasts())) {
@@ -387,7 +407,7 @@ private:
                 ++index;
             }
             bool library = callee != nullptr && sm_.isInSystemHeader(sm_.getExpansionLoc(callee->getLocation()));
-            havoc(text, !library, call->getBeginLoc());
+            havoc(text, !library, call->getBeginLoc(), callee_uid);
             return;
         }
         if (const auto *gone = dyn_cast<CXXDeleteExpr>(stmt)) {
@@ -407,7 +427,7 @@ private:
         if (const auto *back = dyn_cast<ReturnStmt>(stmt)) {
             const Expr *value = back->getRetValue();
             const VarDecl *var = value != nullptr ? tracked(value->IgnoreParenCasts()) : nullptr;
-            text += "Q;" + std::to_string(var != nullptr ? index_of(var) : -1) + ";" + place(value != nullptr ? value->getBeginLoc() : back->getBeginLoc()) + "\n";
+            text += "Q;" + std::to_string(var != nullptr ? index_of(var) : -1) + ";" + place(value != nullptr ? value->getBeginLoc() : back->getBeginLoc()) + value_class(value) + "\n";
             return;
         }
         if (const auto *lambda = dyn_cast<LambdaExpr>(stmt)) {
@@ -512,6 +532,10 @@ private:
                 return;
             }
         }
+        // `(var = value)` tested: the variable after the assignment
+        if (const auto *store = dyn_cast<BinaryOperator>(plain); store != nullptr && store->getOpcode() == BO_Assign && tracked(store->getLHS()) != nullptr) {
+            plain = store->getLHS()->IgnoreParens();
+        }
         if (const VarDecl *var = tracked(plain)) {
             form = 1;
             ref = index_of(var);
@@ -562,7 +586,9 @@ private:
                 op = op == BO_LT ? BO_GT : op == BO_GT ? BO_LT : op == BO_LE ? BO_GE : op == BO_GE ? BO_LE : op;
             }
             if (known) {
-                if (const VarDecl *var = tracked(subject->IgnoreParenImpCasts())) {
+                const Expr *named = subject->IgnoreParenImpCasts();
+                if (const auto *store = dyn_cast<BinaryOperator>(named); store != nullptr && store->getOpcode() == BO_Assign) named = store->getLHS()->IgnoreParens();
+                if (const VarDecl *var = tracked(named)) {
                     ref = index_of(var);
                     value = number;
                     if (op == BO_EQ || op == BO_NE) {

@@ -13,9 +13,11 @@
 # Event kinds (ev_kind): 0 a definition (ev_one its class, ev_two the argument of
 # the class), 1 a read, 2 an escape, 3 a dereference, 4 the variable is an
 # argument (ev_one the callee's declaration, ev_two the argument's index), 5
-# memory may change (ev_var is 1 for a call into the project, else 0), 6 the
+# memory may change (ev_var is 1 for a call into the project, else 0; ev_one the
+# callee's declaration or -1), 6 the
 # pointer is the operand of delete, 7 its value goes where the events do not
-# follow it, 8 the function returns (ev_var the returned variable or -1).  A dereference has the place where the
+# follow it, 8 the function returns (ev_var the returned variable or -1; ev_one and
+# ev_two the class of the returned value and its argument, as for a definition).  A dereference has the place where the
 # variable is named in ev_one (line) and ev_two (column).
 #
 # A block that ends in a branch on a condition has cond_form > 0: cond_true and
@@ -44,6 +46,8 @@
       - [var_param, list<i32>]
       # 1 a pointer, 2 an integer, 0 another scalar
       - [var_type, list<i32>]
+      # the position of a parameter of the function (0, 1, ...), else -1
+      - [var_pos, list<i32>]
       - [succ_head, list<i32>]
       - [succ_next, list<i32>]
       - [succ_to, list<i32>]
@@ -154,6 +158,7 @@
             - if: { condition: { gte: [parts.len, 5] }, then: [{ set: [type, { call: [types.index_of, { at: [parts, 4] }] }] }] }
             - if: { condition: { lt: [type, 0] }, then: [{ set: [type, 0] }] }
             - call: [cfg.var_type.push, type]
+            - call: [cfg.var_pos.push, { call: [cfg_field, parts, 5, -1] }]
       - if:
           condition: { "&&": [{ eq: [tag, 10] }, { gte: [parts.len, 3] }] }
           then:
