@@ -34,6 +34,8 @@
 //                                declaration without an initialiser), 7: the
 //                                address of a named object or a string literal,
 //                                8: the pointer moved (++, --, +=, -=)
+//                                9: the result of a new expression that
+//                                allocates and does not return null
 //   U;var;line;col               its value is read
 //   A;var;line;col               it escapes: its address is taken, it is bound
 //                                to a reference or captured by reference
@@ -553,6 +555,8 @@ private:
             more = ";5;0";
         } else if (constant(value, number)) {
             more = ";1;" + std::to_string(number);
+        } else if (const auto *fresh = dyn_cast<CXXNewExpr>(plain); fresh != nullptr && fresh->getNumPlacementArgs() == 0 && !fresh->shouldNullCheckAllocation()) {
+            more = ";9;0";
         } else if (const auto *call = dyn_cast<CallExpr>(plain)) {
             more = ";2;" + std::to_string(callee_of(call));
         } else if (const Slot *from = tracked(plain)) {

@@ -388,6 +388,8 @@ for fe in inproc json; do
     expect "paths-arrow/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_arrow.c 2>/dev/null | grep -E 'OC-(0422|0447|0172|0173)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '15:5:OC-0447 24:27:OC-0422 '"
     # attributes: a null argument for a nonnull parameter, returns_nonnull needs no test, malloc gives memory that may be null and has to be released
     expect "paths-attrs/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_attrs.c 2>/dev/null | grep -E 'OC-(0422|0447|0172|0173)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '20:14:OC-0422 32:5:OC-0422 43:12:OC-0172 '"
+    # memory from a new expression given to free; delete, a deleting helper and nothrow new are fine
+    expect "paths-new/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe --std c++17 tests/e2e/flow/paths_new.cpp 2>/dev/null | grep -E 'OC-(0173|0422|0447|0172)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '17:15:OC-0173 25:15:OC-0173 '"
     # the address of a local without a value goes to a helper that reads through it first
     expect "paths-address/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_address.c 2>/dev/null | grep -E 'OC-0060' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '19:20:OC-0060 25:17:OC-0060 '"
     # results of helpers as divisor and shift amount: zero on some path, the width on every path

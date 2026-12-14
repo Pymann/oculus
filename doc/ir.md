@@ -393,6 +393,10 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   callee) is judged by that, and an integer variable assigned from a function that
   always returns one number has that number.  The cross-unit pass carries it with the
   other summaries; the result of a library function is not judged this way.
+- The result of a new expression that allocates and cannot be null (class 9 of a `D`
+  line) is not null and is memory for `delete`: given to a library function that
+  frees, it is a finding of OC-0173.  Leaks of such memory are not reported; smart
+  pointers hold no raw pointer the engine follows.
 - A summary says per parameter whether the first access through it is a read (the
   exporter marks a dereference that only stores as an `M` line).  The address of a
   local that has no value yet, given to a function that reads through that argument

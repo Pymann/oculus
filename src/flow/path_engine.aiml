@@ -324,16 +324,19 @@
             - call: [<.mark, var, 2]
 
       # The pointer `var` is given to a function that frees it: a hit when it is
-      # the address of an object (reason 12) or was moved (reason 13).
+      # the address of an object (reason 12), was moved (reason 13) or comes from a
+      # new expression (reason 15).
       - def:
           name: not_allocated
-          args: [[var, i32], [event, i32], [report, bool]]
+          args: [[var, i32], [event, i32], [report, bool], [library, bool]]
           return: void
           body:
             - if: { condition: { "||": [{ eq: [report, false] }, { neq: [{ at: [<.cur, { "*": [var, 2] }] }, 2] }] }, then: [{ return: null }] }
             - decl: [origin, i32, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }]
             - if: { condition: { eq: [origin, 1] }, then: [{ call: [<.note_hit, event, 12, -1, var] }] }
             - if: { condition: { eq: [origin, 2] }, then: [{ call: [<.note_hit, event, 13, -1, var] }] }
+            # a function of the project that releases may use delete
+            - if: { condition: { "&&": [library, { eq: [origin, 3] }] }, then: [{ call: [<.note_hit, event, 15, -1, var] }] }
 
       # The variable changed: what was known of expressions that read it is gone.
       - def:
@@ -586,6 +589,12 @@
                       then:
                         - set: [value, 2]
                         - set: [payload, 1]
+                  # memory from a new expression (payload 3): not null, and not for free
+                  - if:
+                      condition: { eq: [one, 9] }
+                      then:
+                        - set: [value, 2]
+                        - set: [payload, 3]
                   - if:
                       condition: { "&&": [{ eq: [one, 2] }, { gte: [two, 0] }, { lt: [two, <.callee_facts.len] }, { eq: [{ at: [cfg.var_type, var] }, 1] }] }
                       then:
@@ -721,7 +730,7 @@
                 condition: { "&&": [{ gte: [two, 0] }, { lt: [two, 8] }] }
                 then:
                   - if: { condition: { eq: [{ band: [{ shr: [reads, two] }, 1] }, 1] }, then: [{ call: [<.dereference, var, eix, report] }] }
-                  - if: { condition: { neq: [{ band: [{ shr: [frees, two] }, 257] }, 0] }, then: [{ call: [<.not_allocated, var, eix, report] }] }
+                  - if: { condition: { neq: [{ band: [{ shr: [frees, two] }, 257] }, 0] }, then: [{ call: [<.not_allocated, var, eix, report, { eq: [{ band: [facts, 34] }, 2] }] }] }
                   - if:
                       condition: { eq: [{ band: [{ shr: [frees, two] }, 1] }, 1] }
                       then:

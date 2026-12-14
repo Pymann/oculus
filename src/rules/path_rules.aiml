@@ -11,13 +11,13 @@
 - import: "src/rules/rule_kit.aiml"
 - import: "src/flow/path_solve.aiml"
 
-# The messages of the engine's hits by reason (1 .. 14); "" for another reason.
+# The messages of the engine's hits by reason (1 .. 15); "" for another reason.
 - def:
     name: path_message
     args: [[reason, i32]]
     return: string
     body:
-      - decl: [texts, list<string>, ["", "this pointer may be null here: it was set to null on a path that reaches this point without a test", "this pointer may be null here: a test before found it null, and that path reaches this point", "this pointer may be null here: it holds a value that is null in some cases (a result that is null on failure, a failed cast), without a test on this path", "the memory behind this pointer was released on a path that reaches this access", "this pointer was already released on a path that reaches this point; it is released a second time", "the function leaves here while it still holds memory or a stream it obtained; release it or hand it to the caller", "this divisor is zero on a path that reaches this point", "this divisor may be zero here: the test before it leaves zero in", "this shift amount is negative or not less than the width of the shifted type on a path that reaches this point", "this shift amount may reach the width of the shifted type: the test before it allows that", "this local variable is read here, but a path reaches this point on which it was never set", "this pointer is freed here, but on a path that reaches this call it is the address of an object or a string literal, not memory from an allocation function", "this pointer is freed here after it was moved: it no longer points to the start of the allocated block", "this divisor is the result of a call that returns zero in some cases, and nothing tests it"]]
+      - decl: [texts, list<string>, ["", "this pointer may be null here: it was set to null on a path that reaches this point without a test", "this pointer may be null here: a test before found it null, and that path reaches this point", "this pointer may be null here: it holds a value that is null in some cases (a result that is null on failure, a failed cast), without a test on this path", "the memory behind this pointer was released on a path that reaches this access", "this pointer was already released on a path that reaches this point; it is released a second time", "the function leaves here while it still holds memory or a stream it obtained; release it or hand it to the caller", "this divisor is zero on a path that reaches this point", "this divisor may be zero here: the test before it leaves zero in", "this shift amount is negative or not less than the width of the shifted type on a path that reaches this point", "this shift amount may reach the width of the shifted type: the test before it allows that", "this local variable is read here, but a path reaches this point on which it was never set", "this pointer is freed here, but on a path that reaches this call it is the address of an object or a string literal, not memory from an allocation function", "this pointer is freed here after it was moved: it no longer points to the start of the allocated block", "this divisor is the result of a call that returns zero in some cases, and nothing tests it", "this pointer is freed here with a function of the C library, but its memory comes from a new expression; release it with delete"]]
       - if: { condition: { "||": [{ lt: [reason, 0] }, { gte: [reason, texts.len] }] }, then: [{ return: "" }] }
       - return: { at: [texts, reason] }
 
@@ -27,7 +27,7 @@
     args: [[reason, i32]]
     return: string
     body:
-      - decl: [texts, list<string>, ["", "set to null here", "found null by this test", "this value is null in some cases", "released here", "released here", "obtained here", "set to zero here", "this test leaves zero in", "the amount is set here", "this test allows the width", "declared here without a value", "set to the address of an object here", "moved here"]]
+      - decl: [texts, list<string>, ["", "set to null here", "found null by this test", "this value is null in some cases", "released here", "released here", "obtained here", "set to zero here", "this test leaves zero in", "the amount is set here", "this test allows the width", "declared here without a value", "set to the address of an object here", "moved here", "", "allocated with new here"]]
       - if: { condition: { "||": [{ lt: [reason, 0] }, { gte: [reason, texts.len] }] }, then: [{ return: "" }] }
       - return: { at: [texts, reason] }
 
@@ -56,7 +56,7 @@
     args: [[reason, i32]]
     return: i32
     body:
-      - decl: [rules, list<i32>, [0, 422, 422, 422, 447, 447, 172, 445, 445, 91, 91, 60, 173, 173, 445]]
+      - decl: [rules, list<i32>, [0, 422, 422, 422, 447, 447, 172, 445, 445, 91, 91, 60, 173, 173, 445, 173]]
       - if: { condition: { "||": [{ lt: [reason, 0] }, { gte: [reason, rules.len] }] }, then: [{ return: 0 }] }
       - return: { at: [rules, reason] }
 

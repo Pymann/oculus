@@ -160,7 +160,7 @@ is the one the rule is written for, not one a test shows.
 | OC-0170 | T0 | T0 | measured |  |
 | OC-0171 | T0 | T0 | measured |  |
 | OC-0172 | T3 | T3 | measured |  |
-| OC-0173 | T3 | T3 | measured | bad_call_xfile.c, bad_data_elem.c, bad_data_field.c, bad_data_new.cpp, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
+| OC-0173 | T3 | T3 | measured | bad_call_xfile.c, bad_data_elem.c, bad_data_field.c, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0174 | T3 | T1 | measured | bad_call_helper.c, bad_data_field.c, bad_data_global.c, bad_data_param.c, bad_flow_branch.c, bad_flow_early.c, bad_flow_goto.c, bad_flow_loop.c, bad_flow_switch.c, bad_form_lambda.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0175 | T3 | T2 | measured | bad_call_fptr.c, bad_call_helper.c, bad_data_alias.c, bad_data_field.c, bad_data_global.c, bad_form_method.cpp |
 | OC-0176 | T1 | T1 | measured |  |
