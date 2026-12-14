@@ -420,8 +420,19 @@ State       { object: ObjectId, block: BlockId, machine: string, states: [string
 
 ### 7.2 Library model
 
-Data, not code, kept in the catalogue repository (`catalog/lib/*.json`, to be
-written), keyed by function or macro name and header:
+State (2026-12-14): the part the path engine reads is data.  `catalog/lib/c_library.json`
+of the catalogue repository has one flat entry per function: `name`, `headers`,
+`null_on_failure`, `returns_resource` (memory, stream, directory), `accesses`,
+`releases`, `releases_on_success` (argument numbers from 0) and `keeps`.
+`tools/gen_library_model.aiml` turns the model files into `src/flow/library_data.aiml`
+(`library_table`, checked in), so Oculus needs no file at run time:
+
+    aiml tools/gen_library_model.aiml -- src/flow/library_data.aiml ../coding-rules/catalog/lib/c_library.json
+
+The fuller entry below is the target; fields are added to the files as rules need them.
+
+Data, not code, kept in the catalogue repository (`catalog/lib/*.json`), keyed by
+function or macro name and header:
 
 ```
 LibFunction { name, headers: [string], languages, from_standard,
@@ -1506,7 +1517,7 @@ Built since then, rule by rule (the models in `src/ir/` are the reference):
 - Exact enums (`NodeKind`, `OpKind`, `ConversionKind`) and their numbering.
 - Serialisation of the per-TU IR from the worker (binary tables versus JSON Lines);
   the phase 2 facts are JSON Lines from the start.
-- Library model files in coding-rules (`catalog/lib/`), and how a rule declares which
-  model entries it reads.
+- The rest of the library model in coding-rules (`catalog/lib/`, section 7.2 has what
+  is there), and how a rule declares which model entries it reads.
 - A machine-readable list per rule of the fields it reads, generated from the rule
   code later, to check that no rule depends on a field the frontend does not fill.

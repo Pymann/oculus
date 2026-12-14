@@ -348,6 +348,14 @@ for fe in inproc json; do
     expect "flow-stats/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe flow-stats tests/e2e/flow/reads.c | grep -q 'functions 4 blocks 21 events 22 definitions 5 rounds 9 unset-reads 2 '"
 done
 expect flow-stats-usage 2 - "$OCULUS" flow-stats
+
+# The library model of the catalogue becomes the table of the path engine
+# (tools/gen_library_model.aiml).
+libgen="$(mktemp -d)"
+expect lib-model 0 - sh -c "aiml tools/gen_library_model.aiml -- $libgen/table.aiml tests/e2e/lib/model.json && grep 'table.set' $libgen/table.aiml | tr -d ' \\n' | grep -qxF -- '-call:[table.set,\"take\",1090519040]-call:[table.set,\"drop\",257]-call:[table.set,\"grow\",1073872896]-call:[table.set,\"store\",33554432]'"
+expect lib-model-twice 1 - aiml tools/gen_library_model.aiml -- "$libgen/twice.aiml" tests/e2e/lib/twice.json
+expect lib-model-usage 2 - aiml tools/gen_library_model.aiml -- "$libgen/none.aiml"
+rm -rf "$libgen"
 # The path engine behind OC-0422 (src/flow/path_engine.aiml): tests that agree
 # or disagree, a switch, the arms of a conditional, a copy; and nothing where the
 # conditions rule the null path out.

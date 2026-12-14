@@ -81,6 +81,10 @@ to be defined; do not treat anything below as a spec.
 - Helper tools: no Python. A helper is an `oculus` subcommand when it belongs to
   the product (`oculus split-db`), otherwise an AIML script run through the JIT
   (`aiml tools/gen_shim_header.aiml -- ARGS`); shell scripts only as thin drivers.
+- Library model: what the path engine knows of library functions is data in
+  coding-rules (`catalog/lib/*.json`). `src/flow/library_data.aiml` is generated from it
+  with `aiml tools/gen_library_model.aiml -- src/flow/library_data.aiml MODEL.json...`
+  and checked in; do not edit it by hand.
 - Real projects: `tools/run_real_projects.sh` (yyjson, fmt, sqlite, imgui at pinned
   commits; `ZEPHYR=1` adds a Zephyr native_sim sample). In CI only on manual dispatch
   with `real_projects`. No third-party code in this repository.
