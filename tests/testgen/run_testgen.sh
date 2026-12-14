@@ -409,12 +409,15 @@ grep -q '^        - \[2, 2, 2, .*, 3\]' "$WORK/cli/cli.yaml" || fail "cli: main 
 # testgen.fixture_header, its null source still filled; base 5
 mkdir -p "$WORK/own"
 printf 'inline Station &test_station() { static Station station(5); return station; }\n' > "$WORK/own/own_fixtures.hpp"
-printf '{ "testgen": { "fixtures": { "Station": "test_station()" }, "fixture_header": "own_fixtures.hpp", "texts": ["say \\"hi\\"\\\\n"] } }\n' > "$WORK/own/oculus.json"
+printf '{ "testgen": { "fixtures": { "Station": "test_station()" }, "fixture_header": "own_fixtures.hpp", "texts": ["say \\"hi\\"\\\\n"], "text_files": ["sample_input.txt"] } }\n' > "$WORK/own/oculus.json"
+printf 'from a file\n' > "$WORK/own/sample_input.txt"
 "$OCULUS" testgen --std c++17 --config "$WORK/own/oculus.json" -o "$WORK/own" "$SAMPLE_BUILD/shapes.cpp" 2>/dev/null || fail "own fixtures: generate: exit $?"
 grep -q '^#include "own_fixtures.hpp"' "$WORK/own/shapes_harness.cpp" || fail "own fixtures: header not included"
 grep -q 'static Station &oc_obj = test_station();' "$WORK/own/shapes_harness.cpp" || fail "own fixtures: Station not from test_station()"
 # the project's own sample texts (testgen.texts) in every text axis
 sed -n '/^  count_spaces:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -qF '"say \"hi\"\\n"' || fail "own texts: not in count_spaces' text axis"
+# testgen.text_files: a file's content is one more sample text
+sed -n '/^  count_spaces:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -qF '"from a file\n"' || fail "own text files: not in count_spaces' text axis"
 "$CXX" -std=c++17 -Wall -Wextra -Werror -I"$WORK/own" -I"$WORK/shapes" -I"$SAMPLE_BUILD" \
     "$WORK/own/shapes_harness.cpp" "$WORK/shapes/oc_testrt.o" -o "$WORK/own/shapes_test" || fail "own fixtures: build"
 (cd "$WORK/own" && ./shapes_test --suite shapes.yaml --record --quiet) || fail "own fixtures: record: exit $?"

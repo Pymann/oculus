@@ -221,6 +221,34 @@
       - return: out
 
 - def:
+    name: testgen_text_files
+    # `testgen.text_files`: each file's content becomes one more sample text
+    # (doc/testgen.md); a relative path is relative to the directory of the
+    # configuration.  At most 4096 bytes a file, since every text axis repeats
+    # the text in the suite and the harness.
+    args: [[settings, TestgenSettings], [cfg_name, string], [problem, list<string>]]
+    return: void
+    body:
+      - decl: [base, string, { call: [regex.replace, "[^/]*$", cfg_name, ""] }]
+      - decl: [fix, i32, 0]
+      - while:
+          condition: { lt: [fix, settings.text_files.len] }
+          body:
+            - decl: [name, string, { at: [settings.text_files, fix] }]
+            - set: [fix, { "+": [fix, 1] }]
+            - if: { condition: { lt: [{ call: [regex.search, "^/", name] }, 0] }, then: [{ set: [name, "${base}${name}"] }] }
+            - decl: [file_path, path, { call: [path.from_string, name] }]
+            - if:
+                condition: { eq: [{ call: [io.is_file, file_path] }, false] }
+                then: [{ call: [problem.push, "testgen.text_files: no such file: ${name}"] }]
+                else:
+                  - decl: [text, string, { call: [io.read_file, file_path] }]
+                  - if:
+                      condition: { gt: [text.len, 4096] }
+                      then: [{ call: [problem.push, "testgen.text_files: ${name} has ${text.len} bytes, at most 4096"] }]
+                      else: [{ call: [settings.texts.push, text] }]
+
+- def:
     name: testgen_command
     args: [[cli, CliArgs]]
     return: i32
@@ -234,6 +262,9 @@
       - decl: [project, ProjectConfig, { call: [loader.load_project, cli, problem] }]
       - free: [loader]
       - decl: [settings, TestgenSettings, project.testgen]
+      - decl: [cfg_name, string, cli.config]
+      - if: { condition: { eq: [cfg_name.len, 0] }, then: [{ set: [cfg_name, "oculus.json"] }] }
+      - call: [testgen_text_files, settings, cfg_name, problem]
       - decl: [out_dir, string, settings.output]
       - if: { condition: { gt: [cli.output.len, 0] }, then: [{ set: [out_dir, cli.output] }] }
       - if: { condition: { "&&": [{ eq: [cli.build_dir.len, 0] }, { lt: [cli.positional.len, 2] }] }, then: [{ call: [problem.push, "usage: oculus testgen (-p BUILD_DIR [PATHS ...] | [-I DIR] [-D NAME[=VALUE]] [--std STD] FILES ...) [-o OUT_DIR]"] }] }

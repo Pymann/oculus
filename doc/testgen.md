@@ -647,7 +647,8 @@ range; only a specified tensor does.
     "instantiate": ["template class stats::Accumulator<double>;"],
     "fixtures": { "CompilerContext": "test_context()" },
     "fixture_header": "tests/oc_fixtures.hpp",
-    "texts": ["{\"name\": [1, 2.5, true, null]}", "--verbose -o out.txt"]
+    "texts": ["{\"name\": [1, 2.5, true, null]}", "--verbose -o out.txt"],
+    "text_files": ["tests/data/small_config.yaml"]
   }
 }
 ```
@@ -665,6 +666,11 @@ unit when one of them is used. Null members of the object still get objects.
 `texts`: the project's own sample texts, added to every text axis (`char *`
 and `std::string` parameters, `std::string` members): inputs the generic texts
 never are, such as a JSON document for a parser or a command line.
+`text_files`: files whose content is one more such text each (a small input
+file of the project, such as a configuration or a source the project's own
+parser reads); a relative path is relative to the directory of `oculus.json`.
+At most 4096 bytes a file, since every text axis repeats each text in the suite
+and the harness.
 
 Everything else lives in the suite, which is the place to edit axes, combine
 mode, `calls`, properties and the oracle per function.
