@@ -583,6 +583,9 @@
           condition: { eq: [group.shape, ParamShape.length] }
           then:
             - decl: [owner, i32, { call: [harness_param_index, func.params, leaf.length_of] }]
+            # the length of a text: its characters without the terminating zero
+            - decl: [owned_by, TestAxis, { at: [func.params, owner] }]
+            - if: { condition: { eq: [owned_by.kind, AxisKind.text] }, then: [{ return: "(${group.ctype})(arg[${owner}].text != 0 ? strlen(arg[${owner}].text) : 0)" }] }
             - return: "(${group.ctype})arg[${owner}].buffer.count"
       - if:
           condition: { eq: [group.shape, ParamShape.callback] }

@@ -15,6 +15,9 @@
       # declared in `fixture_header`, which the harness includes where used
       - [fixtures, map<string:string>]
       - [fixture_header, string, ""]
+      # the project's own sample texts, added to every text axis (a JSON
+      # document for a parser, a command line, a path)
+      - [texts, list<string>]
 
 # What an axis (or a return value) is: a signed or unsigned integer, a bool, an
 # enum, a buffer of integers, the length of a buffer, nothing (void), floating
