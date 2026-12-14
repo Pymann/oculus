@@ -186,6 +186,8 @@
     return: void
     body:
       - decl: [engine, ptr<PathEngine>, { new: PathEngine }]
+      - set: [engine.entry_pos, []]
+      - set: [engine.entry_val, []]
       # per declaration: how many calls of it give a result that is null in some
       # cases to a variable, and after how many of them it is tested
       - decl: [taken, list<i32>]
@@ -362,6 +364,104 @@
                               - call: [input.hit_reason.push, reason]
                               - call: [input.hit_from_line.push, from_line]
                               - call: [input.hit_from_col.push, from_col]
+                  - call: [path_context, input, tables, cfg]
+      - free: [engine]
+
+# The calls in `cfg` that give integer constants to a function of the unit (`k`
+# lines): the engine runs that function once more with those values at its entry.
+# Its hits of a shift amount (9), an overflow (18) and an index (19) are reported
+# in it, with the argument of the call as their origin.
+- def:
+    name: path_context
+    args: [[input, ref<PathInput>], [tables, ref<PathTables>], [cfg, ref<FlowCfg>]]
+    return: void
+    body:
+      - decl: [runs, i32, 0]
+      - decl: [eix, i32, 0]
+      - while:
+          condition: { "&&": [{ lt: [eix, cfg.ev_kind.len] }, { lt: [runs, 64] }] }
+          body:
+            # a line that is not a `k` line: the next one
+            - decl: [other, bool, { neq: [{ at: [cfg.ev_kind, eix] }, 21] }]
+            - if: { condition: other, then: [{ set: [eix, { "+": [eix, 1] }] }] }
+            # the constants of one call
+            - decl: [callee, i32, -1]
+            - if: { condition: { "&&": [{ eq: [other, false] }, { lt: [eix, cfg.ev_kind.len] }] }, then: [{ set: [callee, { at: [cfg.ev_one, eix] }] }] }
+            # the place of the first argument, then pairs of position and value
+            - decl: [site, list<i32>]
+            - if:
+                condition: { lt: [eix, cfg.ev_kind.len] }
+                then:
+                  - call: [site.push, { at: [cfg.ev_line, eix] }]
+                  - call: [site.push, { at: [cfg.ev_col, eix] }]
+            - while:
+                condition: { "&&": [{ lt: [eix, cfg.ev_kind.len] }, { eq: [{ at: [cfg.ev_kind, eix] }, 21] }, { eq: [{ at: [cfg.ev_one, eix] }, callee] }] }
+                body:
+                  - call: [site.push, { at: [cfg.ev_var, eix] }]
+                  - call: [site.push, { at: [cfg.ev_two, eix] }]
+                  - set: [eix, { "+": [eix, 1] }]
+            - decl: [target, i32, -1]
+            - decl: [fix, i32, 0]
+            - while:
+                condition: { lt: [fix, input.fn_uid.len] }
+                body:
+                  - if: { condition: { "&&": [{ eq: [{ at: [input.fn_uid, fix] }, callee] }, { eq: [{ at: [input.fn_user, fix] }, 1] }] }, then: [{ set: [target, fix] }] }
+                  - set: [fix, { "+": [fix, 1] }]
+            - if:
+                condition: { gte: [target, 0] }
+                then:
+                  - set: [runs, { "+": [runs, 1] }]
+                  - call: [path_context_run, input, tables, target, site]
+
+# One run of function `target` (index into fn_*) with the constants of `site`
+# (line and column of the first argument, then pairs of parameter position and
+# value) at its entry; its hits of reasons 9, 18 and 19.
+- def:
+    name: path_context_run
+    args: [[input, ref<PathInput>], [tables, ref<PathTables>], [target, i32], [site, list<i32>]]
+    return: void
+    body:
+      - decl: [engine, ptr<PathEngine>, { new: PathEngine }]
+      - set: [engine.callee_facts, tables.facts]
+      - set: [engine.callee_deref, tables.deref]
+      - set: [engine.callee_release, tables.release]
+      - set: [engine.callee_keep, tables.keep]
+      - set: [engine.callee_ensure, tables.ensure]
+      - set: [engine.callee_ret, tables.ret]
+      - set: [engine.callee_first, tables.first]
+      - set: [engine.callee_errno_out, tables.errno_out]
+      - set: [engine.callee_errno_pend, tables.errno_pend]
+      - set: [engine.callee_num, tables.num]
+      - decl: [positions, list<i32>]
+      - decl: [values, list<i32>]
+      - decl: [pair, i32, 2]
+      - while:
+          condition: { lt: [{ "+": [pair, 1] }, site.len] }
+          body:
+            - call: [positions.push, { at: [site, pair] }]
+            - call: [values.push, { at: [site, { "+": [pair, 1] }] }]
+            - set: [pair, { "+": [pair, 2] }]
+      - set: [engine.entry_pos, positions]
+      - set: [engine.entry_val, values]
+      - decl: [graph, FlowCfg, { call: [cfg_parse, { at: [input.fn_cfg, target] }] }]
+      - call: [engine.run, graph]
+      - decl: [hid, i32, 0]
+      - while:
+          condition: { lt: [hid, engine.hit_event.len] }
+          body:
+            - decl: [event, i32, { at: [engine.hit_event, hid] }]
+            - decl: [reason, i32, { at: [engine.hit_reason, hid] }]
+            - set: [hid, { "+": [hid, 1] }]
+            - if:
+                condition: { "||": [{ eq: [reason, 9] }, { eq: [reason, 18] }, { eq: [reason, 19] }] }
+                then:
+                  - call: [input.hit_fn.push, target]
+                  - call: [input.hit_file.push, ""]
+                  - call: [input.hit_line.push, { at: [graph.ev_line, event] }]
+                  - call: [input.hit_col.push, { at: [graph.ev_col, event] }]
+                  - call: [input.hit_reason.push, reason]
+                  - call: [input.hit_from_line.push, { at: [site, 0] }]
+                  - call: [input.hit_from_col.push, { at: [site, 1] }]
       - free: [engine]
 
 # Where the call that sets errno and is still open at the returns of function

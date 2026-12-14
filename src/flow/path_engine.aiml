@@ -175,6 +175,10 @@
       - [cur, list<i32>, null]
       - [base, list<i32>, null]
       - [escaped, list<i32>, null]
+      # the parameters (by position) that are the given constants at the entry,
+      # for a run in the context of one call
+      - [entry_pos, list<i32>, null, { access: public }]
+      - [entry_val, list<i32>, null, { access: public }]
       # the allocations of strlen(s) bytes: the event that obtained the memory
       # and the string variable s
       - [short_site, list<i32>, null]
@@ -715,7 +719,8 @@
                   - return: null
             - if: { condition: { eq: [kind, 14] }, then: [{ call: [<.block_left, eix, one] }, { return: null }] }
             - if: { condition: { eq: [kind, 15] }, then: [{ call: [<.overflow, cfg, eix, report] }, { return: null }] }
-            - if: { condition: { gte: [kind, 17] }, then: [{ call: [<.text_event, cfg, eix, report] }, { return: null }] }
+            - if: { condition: { "&&": [{ gte: [kind, 17] }, { lt: [kind, 21] }] }, then: [{ call: [<.text_event, cfg, eix, report] }, { return: null }] }
+            - if: { condition: { gte: [kind, 21] }, then: [{ return: null }] }
             - if:
                 condition: { eq: [kind, 5] }
                 then:
@@ -1560,6 +1565,19 @@
                   - set: [idx, { "+": [idx, 1] }]
             # the entry: nothing is known
             - idx: [<.cur, <.errno_slot, 3]
+            # a constant from the caller counts as a definition (not a test)
+            - set: [<.now, 1]
+            - decl: [given, i32, 0]
+            - while:
+                condition: { lt: [given, <.entry_pos.len] }
+                body:
+                  - decl: [param, i32, 0]
+                  - while:
+                      condition: { lt: [param, <.vars] }
+                      body:
+                        - if: { condition: { eq: [{ at: [cfg.var_pos, param] }, { at: [<.entry_pos, given] }] }, then: [{ call: [<.put, param, 1, { at: [<.entry_val, given] }] }] }
+                        - set: [param, { "+": [param, 1] }]
+                  - set: [given, { "+": [given, 1] }]
             - call: [<.offer, cfg.entry]
             - call: [queue.push, cfg.entry]
             - idx: [queued, cfg.entry, 1]

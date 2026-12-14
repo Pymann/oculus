@@ -417,7 +417,7 @@ is the one the rule is written for, not one a test shows.
 | OC-0441 | T1 | T1 | measured |  |
 | OC-0442 | T3 | T1 | measured | bad_call_helper.c, bad_call_wrap.c, bad_flow_branch.c, bad_flow_early.c, bad_form_sub.c, bad_form_lambda.cpp |
 | OC-0443 | T3 | T1 | measured | bad_call_helper.c, bad_data_elem.c, bad_data_global.c, bad_flow_branch.c, bad_flow_loop.c, bad_flow_switch.c, bad.cpp, bad_form_lambda.cpp, bad_form_tmpl.cpp |
-| OC-0444 | T3 | T1 | measured | bad_call_helper.c, bad_data_elem.c, bad_data_global.c, bad_flow_loop.c, bad_form_lambda.cpp, bad_form_tmpl.cpp |
+| OC-0444 | T3 | T1 | measured | bad_data_elem.c, bad_data_global.c, bad_flow_loop.c, bad_form_lambda.cpp |
 | OC-0445 | T3 | T3 | measured | bad_call_wrap.c, bad_data_elem.c, bad.cpp, bad_form_method.cpp, bad_form_tmpl.cpp |
 | OC-0446 | T1 | T1 | measured |  |
 | OC-0447 | T3 | T3 | measured | bad_data_global.c |

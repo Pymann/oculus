@@ -30,7 +30,8 @@
 # index or what the call did, ev_two what was stored plus 4 times the size), 18 the
 # array is read as a string (a J line), 19 the pointer gets memory of the length
 # of string variable ev_one from malloc (an `a` line), 20 a call copies that string
-# with its null to where the pointer points (a `c` line).  A dereference has the place where the
+# with its null to where the pointer points (a `c` line), 21 argument ev_var of a
+# call of ev_one is the integer constant ev_two (a `k` line; not a variable).  A dereference has the place where the
 # variable is named in ev_one (line) and ev_two (column).
 #
 # A block that ends in a branch on a condition has cond_form > 0: cond_true and
@@ -276,7 +277,7 @@
       - decl: [lines, list<string>, { call: [text.split, "\n"] }]
       - decl: [current, i32, -1]
       # the event tags in the order of their kinds, and the other line tags
-      - decl: [events, string, "DUARPHFEQZSNMOLKIYJac"]
+      - decl: [events, string, "DUARPHFEQZSNMOLKIYJack"]
       - decl: [tags, string, "CVBTXWG"]
       - decl: [lix, i32, 0]
       - while:

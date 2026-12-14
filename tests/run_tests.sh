@@ -392,8 +392,8 @@ for fe in inproc json; do
     expect "paths-errno/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_errno.c 2>/dev/null | grep -E 'OC-0214' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '52:13:OC-0214 6:12:OC-0214 '"
     # a pointer to a local object of a block that has ended: branch, copy, nested block, the next round of a loop
     expect "paths-lifetime/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_lifetime.c 2>/dev/null | grep -E 'OC-0335' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '11:12:OC-0335 23:12:OC-0335 35:19:OC-0335 59:18:OC-0335 '"
-    # signed int operations that overflow on one path: branch, compound, product, negation, constant first; wide types and other paths are fine
-    expect "paths-overflow/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_overflow.c 2>/dev/null | grep -E 'OC-0444' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '12:12:OC-0444 18:5:OC-0444 30:12:OC-0444 39:12:OC-0444 45:12:OC-0444 '"
+    # signed int operations that overflow on one path: branch, compound, product, negation, constant first, constants given to a helper; wide types and other paths are fine
+    expect "paths-overflow/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_overflow.c 2>/dev/null | grep -E 'OC-(0444|0130)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '12:12:OC-0444 18:5:OC-0444 30:12:OC-0444 39:12:OC-0444 45:12:OC-0444 73:12:OC-0444 89:18:OC-0130 '"
     # an index outside an array of known size on a path or past a test; one past the end as an address, guarded and compared indexes are fine
     expect "paths-index/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_index.c 2>/dev/null | grep -E 'OC-0130' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '12:19:OC-0130 20:25:OC-0130 32:19:OC-0130 69:19:OC-0130 '"
     # a local char array read as a string without a null: overwritten terminator, strncpy, memcpy, printf %s; terminated, bounded and padded are fine

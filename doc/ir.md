@@ -443,6 +443,11 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   call copies s with its null to where a pointer points (strcpy, memcpy of the
   length plus one).  When the memory the pointer holds on the path is such an
   allocation for the same s, the copy is a finding; copies of the pointer carry it.
+- Constants from callers: a `k` line says that an argument of a call of a function
+  of the unit is an integer constant.  After the pass that reports, the engine runs
+  that function once more per such call with those values at its entry and keeps
+  its hits of shift amounts, signed overflow and indexes (reasons 9, 18, 19), with
+  the argument as their origin; at most 64 such runs per function.
 - Conditions: an explicit cast to bool (`static_cast<bool>(x)`, the C++ expansion
   of `assert`) is read as its operand, so a failed assert ends the path as in C.
 - A summary says per parameter whether the first access through it is a read (the

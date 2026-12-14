@@ -81,6 +81,9 @@
 //   c;ptr;line;col;text          a call copies the string `text` with its null to
 //                                where the pointer points (strcpy, memcpy of
 //                                strlen(text) + 1)
+//   k;index;line;col;callee;value  argument `index` of a call of `callee` (a
+//                                function of the unit) is the integer constant
+//                                `value`
 //   J;arr;line;col               the call reads the char array as a string
 //   L;-1;line;col;key            the lifetime of the local object `key` ends here
 //                                (its block is left); only objects whose address
@@ -1094,6 +1097,18 @@ private:
                     event(text, 'P', var, arg->getBeginLoc(), ";" + std::to_string(callee_uid) + ";" + std::to_string(index));
                 }
                 ++index;
+            }
+            // an integer constant as an argument of a function of the unit: the
+            // engine runs the callee once more with that value
+            if (callee_uid >= 0 && !isa<CXXOperatorCallExpr>(call)) {
+                index = 0;
+                for (const Expr *arg : call->arguments()) {
+                    long long number = 0;
+                    if (arg->getType()->isIntegerType() && int_constant(arg, number)) {
+                        text += "k;" + std::to_string(index) + ";" + place(arg->getBeginLoc()) + ";" + std::to_string(callee_uid) + ";" + std::to_string(number) + "\n";
+                    }
+                    ++index;
+                }
             }
             // the address of a local scalar as an argument: the callee may read through it
             index = 0;
