@@ -426,6 +426,9 @@ sed -n '/^  count_spaces:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -qF '"
     "$WORK/own/shapes_harness.cpp" "$WORK/shapes/oc_testrt.o" -o "$WORK/own/shapes_test" || fail "own fixtures: build"
 (cd "$WORK/own" && ./shapes_test --suite shapes.yaml --record --quiet) || fail "own fixtures: record: exit $?"
 sed -n '/^  station_reading:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q 'returns: \[-2147483643, 5, ' || fail "own fixtures: station_reading"
+# a parameter naming a file to read gets the copy of each text file
+sed -n '/^  first_line_length:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q '"oc_texts/0_sample_input.txt"' || fail "own text files: no path for first_line_length"
+sed -n '/^  first_line_length:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q 'returns: \[.*, 11\]' || fail "own text files: first_line_length never reads the copy"
 # Holder::pick names the public Holder::Mode, Holder::peek the private Secret
 sed -n '/^  Holder::pick:/,/^  Holder::peek:/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[1, 2, 1\]' || fail "shapes: Holder::pick"
 sed -n '/^  Holder::peek:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'skipped: "a private method with a private type of its class' || fail "shapes: Holder::peek not skipped"

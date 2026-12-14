@@ -444,7 +444,7 @@
                         - decl: [inner, string, { call: [<.fscope.inner_word] }]
                         - decl: [whole, string, "${head}${inner}>\""]
                         - if: { condition: { eq: [{ call: [name_listed, all, whole] }, false] }, then: [{ call: [all.push, whole] }] }
-            - call: [add_user_texts, all, <.settings.texts]
+            - call: [add_user_texts, all, <.settings, par.name]
             - set: [axis.texts, all]
             - return: axis
 

@@ -677,7 +677,11 @@ never are, such as a JSON document for a parser or a command line.
 file of the project, such as a configuration or a source the project's own
 parser reads); a relative path is relative to the directory of `oculus.json`.
 At most 4096 bytes a file, since every text axis repeats each text in the suite
-and the harness.
+and the harness. Each file is copied to `OUT_DIR/oc_texts/<n>_<name>`, and a
+parameter whose name says it is a file to read (it contains `file` or `path`
+but not `out`, `dest`, `target`, `write` or `save`, such as `filename`) also
+gets the copies' paths, relative to the suite's directory, where the test
+binary runs: a function that reads its input from a file reads the sample.
 
 Everything else lives in the suite, which is the place to edit axes, combine
 mode, `calls`, properties and the oracle per function.

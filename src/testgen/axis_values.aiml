@@ -3,6 +3,7 @@
 # constants a function compares a value with.
 
 - import: "src/testgen/test_model.aiml"
+- import: "src/testgen/testgen_settings.aiml"
 
 # The limits of an integer type as text: [min, 0, max] (unsigned: [0, max]).
 - def:
@@ -191,12 +192,21 @@
       - return: '"${out}"'
 
 # Adds the project's own sample texts (testgen.texts) to the texts of a text
-# axis `all` (C string literals), each once.
+# axis `all` (C string literals), each once; for a parameter whose name says it
+# is a file to read (`filename`, `config_path`, not `out_file`), also the paths
+# of the copies of testgen.text_files.
 - def:
     name: add_user_texts
-    args: [[all, list<string>], [texts, list<string>]]
+    args: [[all, list<string>], [settings, TestgenSettings], [par_name, string]]
     return: void
     body:
+      - decl: [texts, list<string>, { copy: settings.texts }]
+      - decl: [lower, string, { call: [par_name.lower] }]
+      - if:
+          condition: { "&&": [{ gte: [{ call: [regex.search, "file|path", lower] }, 0] }, { lt: [{ call: [regex.search, "out|dest|target|write|save", lower] }, 0] }] }
+          then:
+            - decl: [paths, list<string>, settings.text_files]
+            - call: [texts.extend, paths]
       - decl: [tix, i32, 0]
       - while:
           condition: { lt: [tix, texts.len] }

@@ -264,6 +264,23 @@ int classify_statement(const Statement *stmt) {
     return 0;
 }
 
+// a file to read: with testgen.text_files, the copies' paths are texts too
+#include <cstdio>
+int first_line_length(const char *filename) {
+    std::FILE *file = std::fopen(filename, "r");
+    if (file == nullptr) {
+        return -1;
+    }
+    int count = 0;
+    int got = std::fgetc(file);
+    while (got != EOF && got != '\n') {
+        count++;
+        got = std::fgetc(file);
+    }
+    std::fclose(file);
+    return count;
+}
+
 // a text followed by a length: the length is the text's (strlen), never more
 int count_spaces(const char *text, unsigned long len) {
     int found = 0;
