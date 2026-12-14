@@ -399,7 +399,7 @@
                       body:
                         - decl: [held, i32, { at: [<.cur, { call: [<.held_at, each] }] }]
                         - if:
-                            condition: { "&&": [report, { gt: [held, 0] }, { eq: [{ at: [<.escaped, each] }, 0] }] }
+                            condition: { "&&": [report, { gt: [held, 0] }, { eq: [{ at: [<.escaped, each] }, 0] }, { neq: [{ at: [cfg.var_param, each] }, 2] }] }
                             then: [{ call: [<.note_hit, eix, 6, { "-": [held, 1] }] }]
                         - set: [each, { "+": [each, 1] }]
                   - return: null
@@ -521,6 +521,14 @@
                             condition: { eq: [symbol, 0] }
                             then:
                               - set: [symbol, { "+": [eix, 1] }]
+                              # a variable that kept this symbol from an earlier round of a
+                              # loop holds another pointer
+                              - decl: [stale, i32, 0]
+                              - while:
+                                  condition: { lt: [stale, <.vars] }
+                                  body:
+                                    - if: { condition: { eq: [{ at: [<.cur, { call: [<.symbol_at, stale] }] }, symbol] }, then: [{ idx: [<.cur, { call: [<.symbol_at, stale] }, 0] }] }
+                                    - set: [stale, { "+": [stale, 1] }]
                               - idx: [<.cur, { call: [<.symbol_at, two] }, symbol]
                   - idx: [<.cur, { call: [<.symbol_at, var] }, symbol]
                   # what the variable holds: what it was copied from holds, or the result of an obtaining call

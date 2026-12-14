@@ -327,8 +327,7 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   OC-0422 runs on it (`src/rules/path_rules.aiml`, with OC-0447 and OC-0172); the library facts it needs are
   a table in `src/flow/library_model.aiml` until section 7 makes them data.  For a
   project function without a summary a pointer passed to it is not followed, and a null
-  known from a test ends at the call.  Fields behind a pointer
-  are not followed yet.  The engine also follows released pointers (free, delete,
+  known from a test ends at the call.  The engine also follows released pointers (free, delete,
   a realloc that succeeded; copies share a symbol) and what a variable still holds of the
   memory and streams a call obtained, up to every return.  The three former analyses of
   the worker and their marks (`null_dereference`, `use_after_free`, `double_free`,
@@ -360,15 +359,22 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   pointer differs from an object ends the paths on which it is an object's address.
   These findings add to the mark `free_unallocated`.
 - State (2026-12-14, one run per unit): the seven rules on the engine share its hits.
-  The first of them that runs on a unit fills `RuleInformation.path_hits` (-1, then
-  file, line, column and reason of each hit); the others read it.  It is a derived
+  The first of them that runs on a unit fills `RuleInformation.paths` (the engine's
+  input, summaries and hits, `src/ir/path_input.aiml`); the others read it.  It is a derived
   table, not part of what a frontend delivers.  On the sqlite amalgamation the engine
   costs about 12 s of a 35 s run of one of its rules.
 - State (2026-12-14, fields): the graph names a scalar field of an automatic record
   variable like a variable of its own when the function uses the record only field by
-  field (`worker/cfg_export.h`); the engine needs nothing new for it.  Fields behind a
-  pointer (`holder->buffer`), array members and records that are passed on are not
-  followed yet.
+  field (`worker/cfg_export.h`); the engine needs nothing new for it.  Array members
+  and records that are passed on are not followed yet.
+- State (2026-12-14, fields behind pointers): a scalar field `var->field` behind a
+  pointer variable is a slot too, in functions that name at most 16 of them.  The
+  graph ends what is known of it itself, with a definition of class 0: at a store
+  through memory, at a call into the project or to an unknown function, when the
+  pointer gets a value or is given to a library function, and for the same field behind
+  another pointer that is stored to.  What such a field holds is never reported as
+  unreleased (it is reachable from outside), and a value stored into it has left the
+  function.  On sqlite this costs about 7 s of 39 s for one rule of the engine.
 - State (2026-12-14, summaries inside a unit): a run of the engine also gives the
   summary of the function: the result may be null, the result is memory or a stream
   the caller releases, the function does not return, and per parameter what holds on
@@ -641,6 +647,25 @@ example OC-0237: static functions per TU, external functions per project.
 | OC-0052 | `using_units == 1` and decl not in a header | `outside_uses`, `main` |
 | OC-0237 | functions with no `call` or `address` use in the program | `outside_uses`, `main`, virtual functions (called through the vtable) |
 | OC-0367 | `replaces_operator` over the program | nothing replaced, or both forms replaced |
+
+### 8.7a The path engine across units
+
+State (2026-12-14).  The unit pass of the path engine (section 6) leaves a `PathInput`
+(`src/ir/path_input.aiml`) in the `UnitExport`: the graphs of the unit's functions, what
+the library model says of the declarations they name, the linkage names of functions
+other units may define, the summaries of its own functions with external linkage, and
+its hits.  After all units, `project_paths` (`src/scan/project_paths.aiml`) collects the
+summaries by linkage name (the first definition counts) and runs the engine once more
+on every unit that calls a summarised function of another unit.  Hits only that run
+shows are added to the findings; hits of the unit pass it no longer has are withdrawn.
+
+- It runs on a compilation database (`-p`) whose units were all scanned.  A single
+  file is checked as before, from its own knowledge.
+- One level: the summaries are those of the unit pass, so a function that only wraps
+  a function of a third unit is not summarised with it yet.
+- The `PathInput` travels with the cached `UnitResult`, so cached units take part.
+- On sqlite (amalgamation and shell) the pass adds about 4 s to 34 s and five OC-0422
+  findings in the shell, on results of `sqlite3_value_text` and the like.
 
 ### 8.8 Open
 

@@ -153,7 +153,7 @@
           condition: { "&&": [{ eq: [tag, 1] }, { gte: [parts.len, 4] }] }
           then:
             - call: [cfg.var_decl.push, { call: [cfg_field, parts, 2, -1] }]
-            - decl: [kinds, string, "lp"]
+            - decl: [kinds, string, "lpa"]
             - call: [cfg.var_param.push, { call: [kinds.index_of, { at: [parts, 3] }] }]
             - decl: [type, i32, 0]
             - decl: [types, string, "fpi"]

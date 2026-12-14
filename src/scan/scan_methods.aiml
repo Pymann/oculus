@@ -15,6 +15,7 @@
 - import: "src/scan/project_export.aiml"
 - import: "src/rules/project_rule.aiml"
 - import: "src/scan/macro_places.aiml"
+- import: "src/scan/project_paths.aiml"
 
 - groupmethods:
     group: ScanRuntime
@@ -54,8 +55,75 @@
                       - if: { condition: { "&&": [caching, result.from_cache] }, then: [{ set: [<.cache.hits, { "+": [<.cache.hits, 1] }] }] }
                       - call: [<.apply_result, result, found]
                       - set: [idx, { "+": [idx, 1] }]
+                # the path engine across units: only on a compilation database whose
+                # units were all scanned
+                - if:
+                    condition: { "&&": [project, { gt: [opts.build_dir.len, 0] }, { eq: [<.unit_problems.len, 0] }] }
+                    then: [{ set: [found, { call: [<.cross_paths, opts, found] }] }]
                 - if: { condition: project, then: [{ call: [<.check_project_rules, opts, found] }] }
                 - return: found
+
+          # The findings of the scan after the cross-unit pass of the path engine
+          # (src/scan/project_paths.aiml).
+          - def:
+              name: cross_paths
+              args: [[opts, ScanOptions], [found, list<Finding>]]
+              return: list<Finding>
+              body:
+                - decl: [added, list<Finding>]
+                - decl: [gone, map<string:string>]
+                - call: [project_paths, <.exports, added, gone]
+                - decl: [kept, list<Finding>]
+                - decl: [fix, i32, 0]
+                - while:
+                    condition: { lt: [fix, found.len] }
+                    body:
+                      - decl: [hit, Finding, { at: [found, fix] }]
+                      - set: [fix, { "+": [fix, 1] }]
+                      - decl: [where, string, "${hit.file_name}:${hit.line}:${hit.column}:${hit.rule_id}"]
+                      - decl: [withdrawn, bool, false]
+                      - if: { condition: { call: [gone.has, where] }, then: [{ set: [withdrawn, { eq: [{ call: [gone.get, where, ""] }, hit.message] }] }] }
+                      - if: { condition: { eq: [withdrawn, false] }, then: [{ call: [kept.push, hit] }] }
+                - decl: [active, list<i32>, { call: [<.checked_rules, opts] }]
+                - set: [fix, 0]
+                - while:
+                    condition: { lt: [fix, added.len] }
+                    body:
+                      - decl: [hit, Finding, { at: [added, fix] }]
+                      - set: [fix, { "+": [fix, 1] }]
+                      - decl: [where, string, "${hit.file_name}:${hit.line}:${hit.column}:${hit.rule_id}"]
+                      - if:
+                          condition: { "&&": [{ call: [active.contains, hit.rule_id] }, { eq: [{ call: [<.reported.has, where] }, 0] }] }
+                          then:
+                            - set: [hit.severity, { call: [<.rule_severity, hit.rule_id, opts] }]
+                            - call: [<.reported.set, where, 1]
+                            - call: [kept.push, hit]
+                - return: kept
+
+          # The severity findings of unit rule `rule_id` get: the configured one,
+          # else the rule's own.
+          - def:
+              name: rule_severity
+              args: [[rule_id, i32], [opts, ScanOptions]]
+              return: string
+              body:
+                - decl: [sev, string, ""]
+                - decl: [six, i32, 0]
+                - while:
+                    condition: { lt: [six, opts.rules.len] }
+                    body:
+                      - decl: [entry, RuleSetting, { at: [opts.rules, six] }]
+                      - if: { condition: { eq: [entry.rule, rule_id] }, then: [{ set: [sev, entry.severity] }] }
+                      - set: [six, { "+": [six, 1] }]
+                - decl: [rix, i32, 0]
+                - while:
+                    condition: { "&&": [{ eq: [sev.len, 0] }, { lt: [rix, <.registry.rules.len] }] }
+                    body:
+                      - decl: [rule, ref<Rule>, { at: [<.registry.rules, rix] }]
+                      - decl: [info, RuleSpec, { call: [rule.spec] }]
+                      - if: { condition: { eq: [info.rule_id, rule_id] }, then: [{ set: [sev, info.severity] }] }
+                      - set: [rix, { "+": [rix, 1] }]
+                - return: sev
 
           # What one parsed unit gives: problems, metrics, macros, findings, facts.
           - def:
@@ -112,6 +180,12 @@
                     then:
                       - set: [result.has_facts, true]
                       - set: [result.facts, { call: [export_unit, unit] }]
+                      # what the path engine reads and found, for its cross-unit pass
+                      - if:
+                          condition: { eq: [unit.info.compile_errors, 0] }
+                          then:
+                            - call: [path_ready, unit]
+                            - set: [result.facts.paths, unit.info.paths]
                 - return: result
 
           # Adds the result of one unit to the scan; a file or function, macro and
@@ -225,6 +299,9 @@
               return: bool
               body:
                 - if: { condition: { eq: [opts.single_rule, 0] }, then: [{ return: { gt: [<.registry.project_rules.len, 0] } }] }
+                # a rule of the path engine: its cross-unit pass needs the facts too
+                - decl: [engine_rules, list<i32>, [422, 447, 172, 445, 91, 60, 173]]
+                - if: { condition: { call: [engine_rules.contains, opts.single_rule] }, then: [{ return: true }] }
                 - decl: [rix, i32, 0]
                 - while:
                     condition: { lt: [rix, <.registry.project_rules.len] }

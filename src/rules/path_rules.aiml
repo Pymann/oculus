@@ -9,8 +9,7 @@
 - import: "src/report/finding.aiml"
 - import: "src/rules/rule.aiml"
 - import: "src/rules/rule_kit.aiml"
-- import: "src/flow/path_engine.aiml"
-- import: "src/flow/library_model.aiml"
+- import: "src/flow/path_solve.aiml"
 
 # The messages of the engine's hits by reason (1 .. 13); "" for another reason.
 - def:
@@ -22,173 +21,55 @@
       - if: { condition: { "||": [{ lt: [reason, 0] }, { gte: [reason, texts.len] }] }, then: [{ return: "" }] }
       - return: { at: [texts, reason] }
 
+# The rule a reason of the engine belongs to (0: none).
+- def:
+    name: path_rule
+    args: [[reason, i32]]
+    return: i32
+    body:
+      - decl: [rules, list<i32>, [0, 422, 422, 422, 447, 447, 172, 445, 445, 91, 91, 60, 173, 173]]
+      - if: { condition: { "||": [{ lt: [reason, 0] }, { gte: [reason, rules.len] }] }, then: [{ return: 0 }] }
+      - return: { at: [rules, reason] }
+
+# The engine ran on the unit: `unit.info.paths` holds its input, hits and
+# summaries.  The first caller runs it, the others find it done.
+- def:
+    name: path_ready
+    args: [[unit, IrUnit]]
+    return: void
+    body:
+      - if: { condition: { gt: [unit.info.paths.state.len, 0] }, then: [{ return: null }] }
+      - call: [unit.info.paths.state.push, 1]
+      - call: [path_prepare, unit, unit.info.paths]
+      - decl: [tables, PathTables]
+      - call: [path_tables, unit.info.paths, tables]
+      - call: [path_solve, unit.info.paths, tables]
+
 # The hits of the path engine in the unit's functions whose reason lies in
-# first .. last, as findings of rule `rule_id`.  The engine runs once per unit:
-# the first rule that asks fills `unit.info.path_hits`, the others read it.
+# first .. last, as findings of rule `rule_id`.  The engine runs once per unit.
 - def:
     name: path_findings
     args: [[unit, IrUnit], [rule_id, i32], [first, i32], [last, i32], [out, list<Finding>]]
     return: void
     body:
-      - if:
-          condition: { eq: [unit.info.path_hits.len, 0] }
-          then:
-            - call: [unit.info.path_hits.push, -1]
-            - call: [path_collect, unit, unit.info.path_hits]
+      - call: [path_ready, unit]
       - decl: [seen, map<string:i32>]
-      - decl: [hid, i32, 1]
+      - decl: [hid, i32, 0]
       - while:
-          condition: { lt: [{ "+": [hid, 3] }, unit.info.path_hits.len] }
+          condition: { lt: [hid, unit.info.paths.hit_reason.len] }
           body:
             - decl: [where, IrPos]
-            - set: [where.file_uid, { at: [unit.info.path_hits, hid] }]
-            - set: [where.line, { at: [unit.info.path_hits, { "+": [hid, 1] }] }]
-            - set: [where.column, { at: [unit.info.path_hits, { "+": [hid, 2] }] }]
-            - decl: [reason, i32, { at: [unit.info.path_hits, { "+": [hid, 3] }] }]
-            - set: [hid, { "+": [hid, 4] }]
+            - set: [where.file_uid, { at: [unit.info.paths.fn_file_uid, { at: [unit.info.paths.hit_fn, hid] }] }]
+            - set: [where.line, { at: [unit.info.paths.hit_line, hid] }]
+            - set: [where.column, { at: [unit.info.paths.hit_col, hid] }]
+            - decl: [reason, i32, { at: [unit.info.paths.hit_reason, hid] }]
+            - set: [hid, { "+": [hid, 1] }]
             - decl: [key, string, "${where.file_uid}:${where.line}:${where.column}"]
             - if:
                 condition: { "&&": [{ gte: [reason, first] }, { lte: [reason, last] }, { eq: [{ call: [seen.has, key] }, false] }] }
                 then:
                   - call: [seen.set, key, 1]
                   - call: [out.push, { call: [pos_finding, unit, where, rule_id, { call: [path_message, reason] }] }]
-
-# Every hit of the path engine in the user files of the unit, four numbers each:
-# file, line, column, reason.
-- def:
-    name: path_collect
-    args: [[unit, IrUnit], [hits, list<i32>]]
-    return: void
-    body:
-      - decl: [engine, ptr<PathEngine>, { new: PathEngine }]
-      - decl: [facts, list<i32>]
-      - decl: [deref, list<i32>]
-      - decl: [release, list<i32>]
-      - call: [library_facts, unit, facts, deref, release]
-      - decl: [keep, list<i32>]
-      - decl: [ensure, list<i32>]
-      - decl: [fill, i32, 0]
-      - while:
-          condition: { lt: [fill, facts.len] }
-          body:
-            - call: [keep.push, 0]
-            - call: [ensure.push, 0]
-            - set: [fill, { "+": [fill, 1] }]
-      # two rounds of summaries, so a wrapper of a wrapper is known too; each
-      # round reads the tables of the round before
-      # per function of the unit: how many calls of it give a result that is null
-      # in some cases to a variable, and after how many of them it is tested
-      - decl: [taken, list<i32>]
-      - decl: [tested, list<i32>]
-      - set: [fill, 0]
-      - while:
-          condition: { lt: [fill, facts.len] }
-          body:
-            - call: [taken.push, 0]
-            - call: [tested.push, 0]
-            - set: [fill, { "+": [fill, 1] }]
-      - decl: [round, i32, 0]
-      - while:
-          condition: { lt: [round, 2] }
-          body:
-            - set: [engine.callee_facts, facts]
-            - set: [engine.callee_deref, deref]
-            - set: [engine.callee_release, release]
-            - set: [engine.callee_keep, keep]
-            - set: [engine.callee_ensure, ensure]
-            - decl: [fid, i32, 0]
-            - while:
-                condition: { lt: [fid, unit.info.decls.len] }
-                body:
-                  - decl: [own, ref<IrDecl>, { at: [unit.info.decls, fid] }]
-                  - if:
-                      condition: { gt: [own.cfg.len, 0] }
-                      then:
-                        - decl: [graph, FlowCfg, { call: [cfg_parse, own.cfg] }]
-                        - call: [engine.run, graph]
-                        - decl: [sid, i32, 0]
-                        - while:
-                            condition: { "&&": [{ eq: [round, 1] }, { lt: [sid, engine.site_callee.len] }] }
-                            body:
-                              - decl: [callee, i32, { at: [engine.site_callee, sid] }]
-                              - idx: [taken, callee, { "+": [{ at: [taken, callee] }, 1] }]
-                              - idx: [tested, callee, { "+": [{ at: [tested, callee] }, { at: [engine.site_tested, sid] }] }]
-                              - set: [sid, { "+": [sid, 1] }]
-                        - if:
-                            condition: { eq: [engine.gave_up, false] }
-                            then:
-                              - decl: [fact, i32, { bor: [engine.sum_facts, 34] }]
-                              - if: { condition: { eq: [engine.sum_returns, false] }, then: [{ set: [fact, { bor: [fact, 16] }] }] }
-                              # every return gives the address of an object that was not allocated
-                              - if: { condition: { "&&": [{ gt: [engine.sum_fixed, 0] }, { eq: [engine.sum_other, 0] }] }, then: [{ set: [fact, { bor: [fact, 64] }] }] }
-                              - idx: [facts, fid, fact]
-                              - idx: [deref, fid, engine.sum_deref]
-                              - idx: [release, fid, engine.sum_release]
-                              - idx: [keep, fid, engine.sum_keep]
-                              - idx: [ensure, fid, engine.sum_ensure]
-                  - set: [fid, { "+": [fid, 1] }]
-            - set: [round, { "+": [round, 1] }]
-      # A function of the project whose result most of its callers use without a
-      # test (4 calls or more, fewer than half tested) returns null only in cases
-      # its callers rule out: its result is not taken as "null in some cases".
-      # The library functions keep that fact whatever their callers do.
-      - set: [fill, 0]
-      - while:
-          condition: { lt: [fill, facts.len] }
-          body:
-            - decl: [fact, i32, { at: [facts, fill] }]
-            - if:
-                condition: { "&&": [{ eq: [{ band: [fact, 33] }, 33] }, { gte: [{ at: [taken, fill] }, 4] }, { lt: [{ "*": [{ at: [tested, fill] }, 2] }, { at: [taken, fill] }] }] }
-                then: [{ idx: [facts, fill, { "-": [fact, 1] }] }]
-            - set: [fill, { "+": [fill, 1] }]
-      - set: [engine.callee_facts, facts]
-      - set: [engine.callee_deref, deref]
-      - set: [engine.callee_release, release]
-      - set: [engine.callee_keep, keep]
-      - set: [engine.callee_ensure, ensure]
-      - decl: [idx, i32, 0]
-      - while:
-          condition: { lt: [idx, unit.info.decls.len] }
-          body:
-            - decl: [rec, ref<IrDecl>, { at: [unit.info.decls, idx] }]
-            - set: [idx, { "+": [idx, 1] }]
-            - decl: [file_uid, i32, rec.name_pos.file_uid]
-            - decl: [user, bool, false]
-            - if:
-                condition: { "&&": [{ gt: [rec.cfg.len, 0] }, { gte: [file_uid, 0] }, { lt: [file_uid, unit.info.files.len] }] }
-                then:
-                  - decl: [file, ref<IrFile>, { at: [unit.info.files, file_uid] }]
-                  - set: [user, { eq: [{ call: [regex.search, "^(source|header)$", file.kind] }, 0] }]
-            - if:
-                condition: user
-                then:
-                  - decl: [cfg, FlowCfg, { call: [cfg_parse, rec.cfg] }]
-                  - call: [engine.run, cfg]
-                  - decl: [hid, i32, 0]
-                  - while:
-                      condition: { lt: [hid, engine.hit_event.len] }
-                      body:
-                        - decl: [event, i32, { at: [engine.hit_event, hid] }]
-                        - decl: [reason, i32, { at: [engine.hit_reason, hid] }]
-                        - set: [hid, { "+": [hid, 1] }]
-                        - decl: [where, IrPos]
-                        - set: [where.file_uid, file_uid]
-                        - set: [where.line, { at: [cfg.ev_line, event] }]
-                        - set: [where.column, { at: [cfg.ev_col, event] }]
-                        # a released pointer is reported where it is named
-                        - if:
-                            condition: { "&&": [{ gte: [reason, 4] }, { eq: [{ at: [cfg.ev_kind, event] }, 3] }, { gt: [{ at: [cfg.ev_one, event] }, 0] }] }
-                            then:
-                              - set: [where.line, { at: [cfg.ev_one, event] }]
-                              - set: [where.column, { at: [cfg.ev_two, event] }]
-                        - if:
-                            condition: { gt: [where.line, 0] }
-                            then:
-                              - call: [hits.push, file_uid]
-                              - call: [hits.push, where.line]
-                              - call: [hits.push, where.column]
-                              - call: [hits.push, reason]
-      - free: [engine]
 
 - class:
     name: NullDereferenceRule
