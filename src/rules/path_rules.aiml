@@ -23,10 +23,41 @@
       - return: { at: [texts, reason] }
 
 # The hits of the path engine in the unit's functions whose reason lies in
-# first .. last, as findings of rule `rule_id`.
+# first .. last, as findings of rule `rule_id`.  The engine runs once per unit:
+# the first rule that asks fills `unit.info.path_hits`, the others read it.
 - def:
     name: path_findings
     args: [[unit, IrUnit], [rule_id, i32], [first, i32], [last, i32], [out, list<Finding>]]
+    return: void
+    body:
+      - if:
+          condition: { eq: [unit.info.path_hits.len, 0] }
+          then:
+            - call: [unit.info.path_hits.push, -1]
+            - call: [path_collect, unit, unit.info.path_hits]
+      - decl: [seen, map<string:i32>]
+      - decl: [hid, i32, 1]
+      - while:
+          condition: { lt: [{ "+": [hid, 3] }, unit.info.path_hits.len] }
+          body:
+            - decl: [where, IrPos]
+            - set: [where.file_uid, { at: [unit.info.path_hits, hid] }]
+            - set: [where.line, { at: [unit.info.path_hits, { "+": [hid, 1] }] }]
+            - set: [where.column, { at: [unit.info.path_hits, { "+": [hid, 2] }] }]
+            - decl: [reason, i32, { at: [unit.info.path_hits, { "+": [hid, 3] }] }]
+            - set: [hid, { "+": [hid, 4] }]
+            - decl: [key, string, "${where.file_uid}:${where.line}:${where.column}"]
+            - if:
+                condition: { "&&": [{ gte: [reason, first] }, { lte: [reason, last] }, { eq: [{ call: [seen.has, key] }, false] }] }
+                then:
+                  - call: [seen.set, key, 1]
+                  - call: [out.push, { call: [pos_finding, unit, where, rule_id, { call: [path_message, reason] }] }]
+
+# Every hit of the path engine in the user files of the unit, four numbers each:
+# file, line, column, reason.
+- def:
+    name: path_collect
+    args: [[unit, IrUnit], [hits, list<i32>]]
     return: void
     body:
       - decl: [engine, ptr<PathEngine>, { new: PathEngine }]
@@ -115,7 +146,6 @@
       - set: [engine.callee_release, release]
       - set: [engine.callee_keep, keep]
       - set: [engine.callee_ensure, ensure]
-      - decl: [seen, map<string:i32>]
       - decl: [idx, i32, 0]
       - while:
           condition: { lt: [idx, unit.info.decls.len] }
@@ -151,12 +181,13 @@
                             then:
                               - set: [where.line, { at: [cfg.ev_one, event] }]
                               - set: [where.column, { at: [cfg.ev_two, event] }]
-                        - decl: [key, string, "${file_uid}:${where.line}:${where.column}"]
                         - if:
-                            condition: { "&&": [{ gte: [reason, first] }, { lte: [reason, last] }, { gt: [where.line, 0] }, { eq: [{ call: [seen.has, key] }, false] }] }
+                            condition: { gt: [where.line, 0] }
                             then:
-                              - call: [seen.set, key, 1]
-                              - call: [out.push, { call: [pos_finding, unit, where, rule_id, { call: [path_message, reason] }] }]
+                              - call: [hits.push, file_uid]
+                              - call: [hits.push, where.line]
+                              - call: [hits.push, where.column]
+                              - call: [hits.push, reason]
       - free: [engine]
 
 - class:

@@ -359,6 +359,11 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   return gives the address of an object (bit 6 of the callee facts).  A test that the
   pointer differs from an object ends the paths on which it is an object's address.
   These findings add to the mark `free_unallocated`.
+- State (2026-12-14, one run per unit): the seven rules on the engine share its hits.
+  The first of them that runs on a unit fills `RuleInformation.path_hits` (-1, then
+  file, line, column and reason of each hit); the others read it.  It is a derived
+  table, not part of what a frontend delivers.  On the sqlite amalgamation the engine
+  costs about 12 s of a 35 s run of one of its rules.
 - State (2026-12-14, summaries inside a unit): a run of the engine also gives the
   summary of the function: the result may be null, the result is memory or a stream
   the caller releases, the function does not return, and per parameter what holds on
