@@ -1,13 +1,14 @@
 # OC-0214 errno_reset_before_call, OC-0215 errno_checked_after_call and
 # OC-0216 errno_tested_only_after_call (catalogue in Pymann/coding-rules).
-# Read the marks errno_not_reset, errno_not_checked and errno_stale_test
-# (doc/ir.md).
+# OC-0214 comes from the path engine, the others read the marks
+# errno_not_checked and errno_stale_test (doc/ir.md).
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
 - import: "src/rules/rule.aiml"
 - import: "src/rules/rule_kit.aiml"
 - import: "src/rules/lexical_comments.aiml"
+- import: "src/rules/path_rules.aiml"
 
 - class:
     name: ErrnoResetRule
@@ -24,7 +25,8 @@
           args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
           return: void
           body:
-            - call: [mark_findings, unit, "errno_not_reset", 214, "errno is tested after this call but is not set to zero before it on every path", out]
+            # the path engine follows errno through branches and calls (doc/ir.md section 6)
+            - call: [path_findings, unit, 214, 16, 16, out]
 
 - class:
     name: ErrnoCheckedRule

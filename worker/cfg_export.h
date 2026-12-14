@@ -51,6 +51,12 @@
 //                                end); `var` is the variable it returns, -1 for
 //                                anything else; then class and arg of the
 //                                returned value as in a D line
+//   O;-1;line;col;class;callee   what the statement does to errno: 1 sets it to
+//                                zero, 2 writes another value, 3 a library call
+//                                that sets it, 4 a library call that keeps it,
+//                                5 another library call, 6 a call of the project
+//                                or through a pointer (callee: its declaration
+//                                or -1), 7 reads it, 8 tests it
 //   M;var;line;col;line;col      as R, where the dereference is the left side of a
 //                                plain assignment: the object is written, not read
 //   N;var;line;col;callee;index  the address of the variable is an argument of a call
@@ -124,6 +130,9 @@ class CfgExport {
 
 public:
     explicit CfgExport(ASTContext &context) : context_(context), sm_(context.getSourceManager()) {}
+
+    // How statements are classified for errno (O lines); unset: no O lines.
+    void set_errno(std::function<int(const Stmt *)> classify) { errno_of_ = std::move(classify); }
 
     template <typename DeclUid>
     std::string function_cfg(const FunctionDecl *fn, DeclUid decl_uid) {
@@ -572,6 +581,14 @@ private:
     void events(const Stmt *stmt, std::string &text) {
         if (stmt == nullptr) return;
         plain_events(stmt, text);
+        if (errno_of_) {
+            int what = errno_of_(stmt);
+            if (what > 0) {
+                int callee = -1;
+                if (const auto *call = dyn_cast<CallExpr>(stmt)) callee = callee_of(call);
+                text += "O;-1;" + place(stmt->getBeginLoc()) + ";" + std::to_string(what) + ";" + std::to_string(callee) + "\n";
+            }
+        }
         auto arm = arms_.find(stmt);
         if (arm != arms_.end()) define(text, arm->second.first, arm->second.second, cast<Expr>(stmt));
     }
@@ -1006,4 +1023,6 @@ private:
     std::map<const Stmt *, std::pair<const Slot *, SourceLocation>> arms_;
     std::string conditions_;
     std::function<int(const NamedDecl *)> decl_uid_;
+    // what a statement does to errno (the classes of an O line), 0 nothing
+    std::function<int(const Stmt *)> errno_of_;
 };

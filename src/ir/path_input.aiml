@@ -35,6 +35,12 @@
       - [sum_keep, list<i32>]
       - [sum_ensure, list<i32>]
       - [sum_first, list<i32>]
+      # errno (path_engine.aiml: sum_errno_*), and where the open call is
+      - [sum_errno_out, list<i32>]
+      - [sum_errno_pend, list<i32>]
+      - [sum_errno_line, list<i32>]
+      - [sum_errno_col, list<i32>]
+      - [sum_errno_file, list<string>]
       - [sum_ret, list<i32>]
       - [sum_num, list<i32>]
       # the hits: index of the function in fn_*, line, column, reason
@@ -42,6 +48,8 @@
       - [hit_line, list<i32>]
       - [hit_col, list<i32>]
       - [hit_reason, list<i32>]
+      # the file of a hit in a function of another unit (hit_fn -1), else ""
+      - [hit_file, list<string>]
       # where the state behind the hit was set, in the same file (0, 0 unknown)
       - [hit_from_line, list<i32>]
       - [hit_from_col, list<i32>]
@@ -64,6 +72,14 @@
       - [release, list<i32>]
       - [keep, list<i32>]
       - [ensure, list<i32>]
+      # errno: the state the function leaves, whether a call that sets it is still
+      # open, and where that call is (index into fn_*, or -1 and a file of another unit)
+      - [errno_out, list<i32>]
+      - [errno_pend, list<i32>]
+      - [errno_fn, list<i32>]
+      - [errno_line, list<i32>]
+      - [errno_col, list<i32>]
+      - [errno_file, list<string>]
       # bit N: the first access through argument N is a read
       - [first, list<i32>]
       # what the function returns: 1 the number `num` on every path, 2 zero on some path

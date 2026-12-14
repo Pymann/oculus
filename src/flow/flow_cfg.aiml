@@ -21,7 +21,8 @@
 # 9 the variable is an integer divisor, 10 it is a shift amount (ev_one the width
 # in bits of the shifted operand), 11 the address of the variable is an argument
 # (ev_one the callee, ev_two the argument's index).  ev_write is 1 for a
-# dereference that only stores into the object.  A dereference has the place where the
+# dereference that only stores into the object.  13 what a statement does to
+# errno (ev_var -1, ev_one the class of the O line, ev_two the callee).  A dereference has the place where the
 # variable is named in ev_one (line) and ev_two (column).
 #
 # A block that ends in a branch on a condition has cond_form > 0: cond_true and
@@ -264,7 +265,7 @@
       - decl: [lines, list<string>, { call: [text.split, "\n"] }]
       - decl: [current, i32, -1]
       # the event tags in the order of their kinds, and the other line tags
-      - decl: [events, string, "DUARPHFEQZSNM"]
+      - decl: [events, string, "DUARPHFEQZSNMO"]
       - decl: [tags, string, "CVBTXWG"]
       - decl: [lix, i32, 0]
       - while:
