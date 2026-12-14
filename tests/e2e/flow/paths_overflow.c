@@ -67,3 +67,29 @@ int unknown(int input)
 {
     return input + 1;
 }
+
+static int add_helper(int left, int right)
+{
+    return left + right;
+}
+
+int helper_top(void)
+{
+    return add_helper(INT_MAX, 1);
+}
+
+int helper_fine(void)
+{
+    return add_helper(INT_MAX - 1, 1);
+}
+
+static int index_helper(int position)
+{
+    static const int table[3] = { 1, 2, 3 };
+    return table[position];
+}
+
+int helper_index(void)
+{
+    return index_helper(3);
+}
