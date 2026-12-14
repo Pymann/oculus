@@ -126,7 +126,7 @@
                           condition: fits
                           then:
                             - decl: [line, string, { call: [<.member_fill, class_uid, field.name, field.type_uid, depth] }]
-                            - if: { condition: { gt: [line.len, 0] }, then: [{ call: [out.push, line] }] }
+                            - if: { condition: { "&&": [{ gt: [line.len, 0] }, { eq: [{ call: [owned_twice, out, line] }, false] }] }, then: [{ call: [out.push, line] }] }
                 - return: out
 
           # The statement for member `member` of type `type_uid`: "" when it is
@@ -151,6 +151,23 @@
                     condition: { "&&": [{ eq: [owned, false] }, canon.is_pointer, { lt: [{ call: [regex.search, "const$", canon.name] }, 0] }] }
                     then:
                       - set: [pointee_uid, canon.element_uid]
+                # a vector of unique_ptr or of pointers: one element when it is empty
+                - decl: [listed, bool, false]
+                - decl: [element, string, { call: [cxx_vector_element, canon.name] }]
+                - if:
+                    condition: { gt: [element.len, 0] }
+                    then:
+                      - set: [listed, true]
+                      - if:
+                          condition: { eq: [{ call: [cxx_std_kind, element] }, 4] }
+                          then:
+                            - set: [owned, true]
+                            - decl: [inner, list<string>, { call: [cxx_template_list, element] }]
+                            - if: { condition: { gt: [inner.len, 0] }, then: [{ set: [pointee_uid, { call: [<.type_named, { at: [inner, 0] }] }] }] }
+                      - if:
+                          condition: { "&&": [{ call: [element.ends_with, " *"] }, { lt: [{ call: [regex.search, "const", element] }, 0] }] }
+                          then:
+                            - set: [pointee_uid, { call: [<.type_named, { call: [element.substr, 0, { "-": [element.len, 2] }] }] }]
                 - if: { condition: { lt: [pointee_uid, 0] }, then: [{ return: "" }] }
                 - decl: [pointed_uid, i32, { call: [shape_canonical, <.info, pointee_uid] }]
                 - if: { condition: { lt: [pointed_uid, 0] }, then: [{ return: "" }] }
@@ -158,11 +175,17 @@
                 - if: { condition: { "||": [{ eq: [pointed.is_record, false] }, { gt: [{ call: [cxx_std_kind, pointed.name] }, 0] }, { gte: [{ call: [regex.search, "^const ", pointed.name] }, 0] }] }, then: [{ return: "" }] }
                 - decl: [target, i32, { call: [shape_record_definition, <.info, pointed.decl_uid] }]
                 - if: { condition: { "||": [{ lt: [target, 0] }, { eq: [target, class_uid] }] }, then: [{ return: "" }] }
-                - if: { condition: { "||": [{ call: [<.derives_from, class_uid, target, 0] }, { call: [<.derives_from, target, class_uid, 0] }] }, then: [{ return: "" }] }
+                # a related class only as the element of a vector (the children of a
+                # tree node), and never the object itself
+                - decl: [related, bool, { "||": [{ call: [<.derives_from, class_uid, target, 0] }, { call: [<.derives_from, target, class_uid, 0] }] }]
+                - if: { condition: { "&&": [related, { eq: [listed, false] }] }, then: [{ return: "" }] }
                 - decl: [klass, ref<IrDecl>, { at: [<.info.decls, target] }]
                 - if: { condition: { "||": [klass.origin.in_system_header, { eq: [{ call: [<.in_project, klass.pos.expansion.file_uid] }, false] }] }, then: [{ return: "" }] }
                 - decl: [made, string, { call: [<.object_fixture, target, { "+": [depth, 1] }] }]
                 - if: { condition: { eq: [made.len, 0] }, then: [{ return: "" }] }
+                - if: { condition: { "&&": [related, { call: [made.ends_with, "_${{ call: [cxx_ident, { call: [cxx_qualified, <.info, class_uid] }] }}"] }] }, then: [{ return: "" }] }
+                - if: { condition: { "&&": [listed, owned] }, then: [{ return: "        if (oc_obj.${member}.empty()) oc_obj.${member}.emplace_back(&${made}());" }] }
+                - if: { condition: listed, then: [{ return: "        if (oc_obj.${member}.empty()) oc_obj.${member}.push_back(&${made}());" }] }
                 - if: { condition: owned, then: [{ return: "        if (!oc_obj.${member}) oc_obj.${member}.reset(&${made}());" }] }
                 - return: "        if (oc_obj.${member} == 0) oc_obj.${member} = &${made}();"
 
@@ -192,3 +215,22 @@
                             - decl: [joined, string, { call: [fills.join, "\n"] }]
                             - idx: [known.lines, 2, "${head}\n    static bool oc_filled = false;\n    if (!oc_filled) {\n        oc_filled = true;\n${joined}\n    }${tail}"]
                             - return: null
+
+# Fill `line` hands an object to a unique_ptr that an earlier fill of `made`
+# already gave to another one: the object would be deleted twice.
+- def:
+    name: owned_twice
+    args: [[made, list<string>], [line, string]]
+    return: bool
+    body:
+      - decl: [cut, i32, { call: [line.index_of, "(&"] }]
+      - if: { condition: { "||": [{ lt: [cut, 0] }, { lt: [{ call: [regex.search, "\\.(reset|emplace_back)\\(&", line] }, 0] }] }, then: [{ return: false }] }
+      - decl: [object, string, { call: [line.substr, cut, { "-": [line.len, cut] }] }]
+      - decl: [mix, i32, 0]
+      - while:
+          condition: { lt: [mix, made.len] }
+          body:
+            - decl: [before, string, { at: [made, mix] }]
+            - set: [mix, { "+": [mix, 1] }]
+            - if: { condition: { "&&": [{ call: [before.ends_with, object] }, { gte: [{ call: [regex.search, "\\.(reset|emplace_back)\\(&", before] }, 0] }] }, then: [{ return: true }] }
+      - return: false

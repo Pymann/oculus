@@ -380,6 +380,8 @@ sed -n '/^  sum_floats:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'r
 # the Station fixture's null unique_ptr gets the fake gen::Source (in namespace
 # gen), so the stub axis of level is the result (base 0)
 grep -q 'oc_obj.source.reset(&oc_fixfake_gen_Source());' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: Station's source not filled"
+grep -q 'if (oc_obj.levels.empty()) oc_obj.levels.emplace_back(&oc_fix_gen_Level());' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: Station's levels not filled"
+grep -q 'oc_obj.spares.emplace_back' "$WORK/shapes/shapes_harness.cpp" && fail "shapes: the fake of gen::Source owned twice"
 grep -q '^namespace gen {' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: fake of gen::Source not in namespace gen"
 sed -n '/^  station_reading:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[-2147483648, 0, 2147483647\]' || fail "shapes: station_reading"
 # a std::string member: a text leaf with the compared texts
