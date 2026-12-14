@@ -227,3 +227,14 @@ int run_command(const Command *cmd) {
     }
     return cmd->code > 10 ? 2 : 0;
 }
+
+// a text followed by a length: the length is the text's (strlen), never more
+int count_spaces(const char *text, unsigned long len) {
+    int found = 0;
+    for (unsigned long idx = 0; idx < len; idx++) {
+        if (text[idx] == ' ') {
+            found++;
+        }
+    }
+    return found;
+}

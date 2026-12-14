@@ -392,14 +392,18 @@ sed -n '/^  classify:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'val
 sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'cmd.verb: { strings: \[.*"stop"\] }' || fail "shapes: no field leaves on the fixture of Command"
 sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 1 }' || fail "shapes: run_command never sees the verb stop"
 sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 2 }' || fail "shapes: run_command never sees a code above 10"
+sed -n '/^  count_spaces:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'len: { length_of: text }' || fail "shapes: count_spaces' len is not the length of text"
+grep -q 'count_spaces(.*strlen(arg\[0\].text)' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: count_spaces' len not from strlen"
 # the project's own fixture (testgen.fixtures): Station from test_station() of
 # testgen.fixture_header, its null source still filled; base 5
 mkdir -p "$WORK/own"
 printf 'inline Station &test_station() { static Station station(5); return station; }\n' > "$WORK/own/own_fixtures.hpp"
-printf '{ "testgen": { "fixtures": { "Station": "test_station()" }, "fixture_header": "own_fixtures.hpp" } }\n' > "$WORK/own/oculus.json"
+printf '{ "testgen": { "fixtures": { "Station": "test_station()" }, "fixture_header": "own_fixtures.hpp", "texts": ["say \\"hi\\"\\\\n"] } }\n' > "$WORK/own/oculus.json"
 "$OCULUS" testgen --std c++17 --config "$WORK/own/oculus.json" -o "$WORK/own" "$SAMPLE_BUILD/shapes.cpp" 2>/dev/null || fail "own fixtures: generate: exit $?"
 grep -q '^#include "own_fixtures.hpp"' "$WORK/own/shapes_harness.cpp" || fail "own fixtures: header not included"
 grep -q 'static Station &oc_obj = test_station();' "$WORK/own/shapes_harness.cpp" || fail "own fixtures: Station not from test_station()"
+# the project's own sample texts (testgen.texts) in every text axis
+sed -n '/^  count_spaces:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -qF '"say \"hi\"\\n"' || fail "own texts: not in count_spaces' text axis"
 "$CXX" -std=c++17 -Wall -Wextra -Werror -I"$WORK/own" -I"$WORK/shapes" -I"$SAMPLE_BUILD" \
     "$WORK/own/shapes_harness.cpp" "$WORK/shapes/oc_testrt.o" -o "$WORK/own/shapes_test" || fail "own fixtures: build"
 (cd "$WORK/own" && ./shapes_test --suite shapes.yaml --record --quiet) || fail "own fixtures: record: exit $?"

@@ -130,7 +130,7 @@ includes the source.
 | enum | `enum: [all enumerators, max + 1]` (one invalid value) |
 | pointer to (const) integer | `buffers: [null, [], [0], [1, 2, 3], [max, max, max]]` |
 | pointer to (const) float or double | `buffers: [null, [], [0], [1, 2, 3], [1000000, 1000000, 1000000]]`, the items converted |
-| integer named `len`, `length`, `size`, `count`, `num`, `n` or `*_len`, `*_size`, `*_count`, next to a buffer | `length_of: <buffer>`, no own axis |
+| integer named `len`, `length`, `size`, `count`, `num`, `n` or `*_len`, `*_size`, `*_count`, next to a buffer or a text | `length_of: <buffer>`, no own axis (a text's length is its `strlen`, 0 for null) |
 | `float`, `double` | `bounds: [-max, -1.0, -0.0, 0.0, tiny, 1.0, max, nan, inf, -inf]`, `branches`, `random` |
 | `const char *` | `strings: [null, "", "a", "hello", <72 characters>, "\u00e4\u00f6\u00fc", literals]` |
 | struct by value | one leaf per field, named `param.field` (nested `param.inner.field`, up to 3 levels) |
@@ -629,7 +629,8 @@ range; only a specified tensor does.
     "max_cases": 64,
     "instantiate": ["template class stats::Accumulator<double>;"],
     "fixtures": { "CompilerContext": "test_context()" },
-    "fixture_header": "tests/oc_fixtures.hpp"
+    "fixture_header": "tests/oc_fixtures.hpp",
+    "texts": ["{\"name\": [1, 2.5, true, null]}", "--verbose -o out.txt"]
   }
 }
 ```
@@ -643,6 +644,10 @@ generated fixture (section 4.3), for objects that need a set-up the generator
 cannot derive (a code generator with an insertion point). `fixture_header` is
 the header that declares them; the harness includes it, as written, after the
 unit when one of them is used. Null members of the object still get objects.
+
+`texts`: the project's own sample texts, added to every text axis (`char *`
+and `std::string` parameters, `std::string` members): inputs the generic texts
+never are, such as a JSON document for a parser or a command line.
 
 Everything else lives in the suite, which is the place to edit axes, combine
 mode, `calls`, properties and the oracle per function.

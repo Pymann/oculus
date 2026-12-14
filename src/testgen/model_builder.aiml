@@ -444,6 +444,7 @@
                         - decl: [inner, string, { call: [<.fscope.inner_word] }]
                         - decl: [whole, string, "${head}${inner}>\""]
                         - if: { condition: { eq: [{ call: [name_listed, all, whole] }, false] }, then: [{ call: [all.push, whole] }] }
+            - call: [add_user_texts, all, <.settings.texts]
             - set: [axis.texts, all]
             - return: axis
 
@@ -463,7 +464,7 @@
                   - decl: [group, ref<TestParam>, { at: [func.groups, gix] }]
                   - set: [gix, { "+": [gix, 1] }]
                   - if:
-                      condition: { "&&": [{ eq: [before.shape, ParamShape.buffer] }, { eq: [group.shape, ParamShape.scalar] }] }
+                      condition: { "&&": [{ "||": [{ eq: [before.shape, ParamShape.buffer] }, { eq: [before.shape, ParamShape.text] }] }, { eq: [group.shape, ParamShape.scalar] }] }
                       then:
                         - decl: [axis, ref<TestAxis>, { at: [func.params, group.first] }]
                         - decl: [lengthy, bool, { eq: [{ call: [regex.search, "^(len|length|size|count|num|n|.*_len|.*_size|.*_count)$", { call: [axis.name.lower] }] }, 0] }]

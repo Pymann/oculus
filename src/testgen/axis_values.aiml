@@ -176,3 +176,31 @@
     return: bool
     body:
       - return: { "||": [{ eq: [kind, AxisKind.signed_int] }, { eq: [kind, AxisKind.unsigned_int] }, { eq: [kind, AxisKind.boolean] }, { eq: [kind, AxisKind.enumeration] }, { eq: [kind, AxisKind.floating] }] }
+
+# `text` as a C string literal: quotes, backslashes and line breaks escaped.
+- def:
+    name: c_text_literal
+    args: [[text, string]]
+    return: string
+    body:
+      - decl: [out, string, { call: [regex.replace, '\\', text, '\\'] }]
+      - set: [out, { call: [regex.replace, '"', out, '\"'] }]
+      - set: [out, { call: [regex.replace, '\n', out, '\n'] }]
+      - set: [out, { call: [regex.replace, '\r', out, '\r'] }]
+      - set: [out, { call: [regex.replace, '\t', out, '\t'] }]
+      - return: '"${out}"'
+
+# Adds the project's own sample texts (testgen.texts) to the texts of a text
+# axis `all` (C string literals), each once.
+- def:
+    name: add_user_texts
+    args: [[all, list<string>], [texts, list<string>]]
+    return: void
+    body:
+      - decl: [tix, i32, 0]
+      - while:
+          condition: { lt: [tix, texts.len] }
+          body:
+            - decl: [literal, string, { call: [c_text_literal, { at: [texts, tix] }] }]
+            - set: [tix, { "+": [tix, 1] }]
+            - if: { condition: { eq: [{ call: [all.contains, literal] }, false] }, then: [{ call: [all.push, literal] }] }
