@@ -351,6 +351,14 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
   reaches it on which the variable still has no value (a loop that may not run, a flag
   that does not cover the case) and the variable's address is taken nowhere in the
   function.  These findings add to the mark `read_before_write` of Clang's analysis.
+- State (2026-12-14, freed objects): a definition has class 7 for the address of a
+  named object or a string literal and class 8 for a moved pointer (`++`, `--`, `+=`,
+  `-=`).  The engine keeps both as the origin of a non-null pointer and reports for
+  OC-0173 a pointer that reaches a freeing call as the address of an object, or moved
+  while it held what an allocation returned.  The summary of a function says when every
+  return gives the address of an object (bit 6 of the callee facts).  A test that the
+  pointer differs from an object ends the paths on which it is an object's address.
+  These findings add to the mark `free_unallocated`.
 - State (2026-12-14, summaries inside a unit): a run of the engine also gives the
   summary of the function: the result may be null, the result is memory or a stream
   the caller releases, the function does not return, and per parameter what holds on

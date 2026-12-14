@@ -12,13 +12,13 @@
 - import: "src/flow/path_engine.aiml"
 - import: "src/flow/library_model.aiml"
 
-# The messages of the engine's hits by reason (1 .. 11); "" for another reason.
+# The messages of the engine's hits by reason (1 .. 13); "" for another reason.
 - def:
     name: path_message
     args: [[reason, i32]]
     return: string
     body:
-      - decl: [texts, list<string>, ["", "this pointer may be null here: it was set to null on a path that reaches this point without a test", "this pointer may be null here: a test before found it null, and that path reaches this point", "this pointer may be null here: it holds a value that is null in some cases (a result that is null on failure, a failed cast), without a test on this path", "the memory behind this pointer was released on a path that reaches this access", "this pointer was already released on a path that reaches this point; it is released a second time", "the function leaves here while it still holds memory or a stream it obtained; release it or hand it to the caller", "this divisor is zero on a path that reaches this point", "this divisor may be zero here: the test before it leaves zero in", "this shift amount is negative or not less than the width of the shifted type on a path that reaches this point", "this shift amount may reach the width of the shifted type: the test before it allows that", "this local variable is read here, but a path reaches this point on which it was never set"]]
+      - decl: [texts, list<string>, ["", "this pointer may be null here: it was set to null on a path that reaches this point without a test", "this pointer may be null here: a test before found it null, and that path reaches this point", "this pointer may be null here: it holds a value that is null in some cases (a result that is null on failure, a failed cast), without a test on this path", "the memory behind this pointer was released on a path that reaches this access", "this pointer was already released on a path that reaches this point; it is released a second time", "the function leaves here while it still holds memory or a stream it obtained; release it or hand it to the caller", "this divisor is zero on a path that reaches this point", "this divisor may be zero here: the test before it leaves zero in", "this shift amount is negative or not less than the width of the shifted type on a path that reaches this point", "this shift amount may reach the width of the shifted type: the test before it allows that", "this local variable is read here, but a path reaches this point on which it was never set", "this pointer is freed here, but on a path that reaches this call it is the address of an object or a string literal, not memory from an allocation function", "this pointer is freed here after it was moved: it no longer points to the start of the allocated block"]]
       - if: { condition: { "||": [{ lt: [reason, 0] }, { gte: [reason, texts.len] }] }, then: [{ return: "" }] }
       - return: { at: [texts, reason] }
 
@@ -88,6 +88,8 @@
                             then:
                               - decl: [fact, i32, { bor: [engine.sum_facts, 34] }]
                               - if: { condition: { eq: [engine.sum_returns, false] }, then: [{ set: [fact, { bor: [fact, 16] }] }] }
+                              # every return gives the address of an object that was not allocated
+                              - if: { condition: { "&&": [{ gt: [engine.sum_fixed, 0] }, { eq: [engine.sum_other, 0] }] }, then: [{ set: [fact, { bor: [fact, 64] }] }] }
                               - idx: [facts, fid, fact]
                               - idx: [deref, fid, engine.sum_deref]
                               - idx: [release, fid, engine.sum_release]

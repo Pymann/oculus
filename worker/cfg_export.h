@@ -30,7 +30,9 @@
 //                                `arg`, 4: an address, never null, 5: a pointer
 //                                that is null in some cases (a dynamic_cast, a
 //                                conditional with a null arm), 6: none (a
-//                                declaration without an initialiser)
+//                                declaration without an initialiser), 7: the
+//                                address of a named object or a string literal,
+//                                8: the pointer moved (++, --, +=, -=)
 //   U;var;line;col               its value is read
 //   A;var;line;col               it escapes: its address is taken, it is bound
 //                                to a reference or captured by reference
@@ -302,6 +304,31 @@ private:
         return plain->getType()->isArrayType() || plain->getType()->isFunctionType();
     }
 
+    // The address of a named object or of a string literal: `&var`, `&var.field`,
+    // an array variable or array member of a variable, "text".  Nothing an
+    // allocation function returned.
+    static bool fixed_object(const Expr *plain) {
+        if (isa<StringLiteral>(plain)) return true;
+        const Expr *object = nullptr;
+        if (const auto *unary = dyn_cast<UnaryOperator>(plain)) {
+            if (unary->getOpcode() == UO_AddrOf) object = unary->getSubExpr()->IgnoreParens();
+        } else if (plain->getType()->isArrayType()) {
+            object = plain;
+        }
+        while (object != nullptr) {
+            if (const auto *member = dyn_cast<MemberExpr>(object)) {
+                if (member->isArrow() || !isa<FieldDecl>(member->getMemberDecl())) return false;
+                object = member->getBase()->IgnoreParens();
+            } else if (const auto *ref = dyn_cast<DeclRefExpr>(object)) {
+                const auto *var = dyn_cast<VarDecl>(ref->getDecl());
+                return var != nullptr && !var->getType()->isReferenceType();
+            } else {
+                return false;
+            }
+        }
+        return false;
+    }
+
     // A pointer expression that is null in some cases by itself: a dynamic_cast
     // to a pointer, a conditional with a null arm.
     bool sometimes_null(const Expr *shown) const {
@@ -343,6 +370,8 @@ private:
             more = ";2;" + std::to_string(callee_of(call));
         } else if (const VarDecl *from = tracked(plain)) {
             more = ";3;" + std::to_string(index_of(from));
+        } else if (fixed_object(plain)) {
+            more = ";7;0";
         } else if (address(plain)) {
             more = ";4;0";
         }
@@ -386,6 +415,10 @@ private:
             }
             if (split_.count(stmt) > 0) return;
             if (binary->isCompoundAssignmentOp()) event(text, 'U', var, binary->getLHS()->getBeginLoc());
+            if (binary->isCompoundAssignmentOp() && var->getType()->isAnyPointerType()) {
+                event(text, 'D', var, binary->getOperatorLoc(), ";8;0");
+                return;
+            }
             define(text, var, binary->getOperatorLoc(), binary->isCompoundAssignmentOp() ? nullptr : binary->getRHS());
             return;
         }
@@ -401,6 +434,10 @@ private:
                 return;
             }
             event(text, 'U', var, unary->getSubExpr()->getBeginLoc());
+            if (var->getType()->isAnyPointerType()) {
+                event(text, 'D', var, unary->getOperatorLoc(), ";8;0");
+                return;
+            }
             define(text, var, unary->getOperatorLoc(), nullptr);
             return;
         }

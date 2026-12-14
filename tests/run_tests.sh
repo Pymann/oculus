@@ -365,6 +365,8 @@ for fe in inproc json; do
     expect "paths-shift/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_shift.c 2>/dev/null | grep -E 'OC-0091' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '12:21:OC-0091 20:18:OC-0091 28:23:OC-0091 '"
     # reads of a local that a path reaches unset: a loop that may not run, a flag that does not cover the case
     expect "paths-unset/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_unset.c 2>/dev/null | grep -E 'OC-0060' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '12:12:OC-0060 27:16:OC-0060 '"
+    # freed pointers that are an object's address on a path, were moved, or come from a helper that returns an object
+    expect "paths-free/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_free.c 2>/dev/null | grep -E 'OC-0173' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '18:10:OC-0173 31:10:OC-0173 43:10:OC-0173 '"
 done
 
 # Without its JSON worker oculus must fail the unit, not report it clean.

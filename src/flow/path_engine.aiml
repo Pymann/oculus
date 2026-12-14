@@ -61,6 +61,9 @@
       - [callee_ensure, list<i32>, null, { access: public }]
       - [sum_returns, bool, false, { access: public }]
       - [sum_facts, i32, 0, { access: public }]
+      # returns of the address of a named object or a string literal, and other returns
+      - [sum_fixed, i32, 0, { access: public }]
+      - [sum_other, i32, 0, { access: public }]
       - [sum_deref, i32, 0, { access: public }]
       - [sum_release, i32, 0, { access: public }]
       - [sum_ensure, i32, 0, { access: public }]
@@ -185,6 +188,17 @@
             - decl: [two, i32, { at: [cfg.ev_two, eix] }]
             - decl: [back, i32, { at: [cfg.ev_var, eix] }]
             - if: { condition: { "||": [{ "&&": [{ eq: [one, 1] }, { eq: [two, 0] }] }, { eq: [one, 5] }] }, then: [{ set: [<.sum_facts, { bor: [<.sum_facts, 1] }] }] }
+            - decl: [fixed, bool, { eq: [one, 7] }]
+            - if:
+                condition: { "&&": [{ eq: [one, 2] }, { gte: [two, 0] }, { lt: [two, <.callee_facts.len] }] }
+                then: [{ if: { condition: { eq: [{ band: [{ at: [<.callee_facts, two] }, 64] }, 64] }, then: [{ set: [fixed, true] }] } }]
+            - if:
+                condition: { "&&": [{ gte: [back, 0] }, { lt: [back, <.vars] }] }
+                then:
+                  - if:
+                      condition: { "&&": [{ eq: [{ at: [<.cur, { "*": [back, 2] }] }, 2] }, { eq: [{ at: [<.cur, { "+": [{ "*": [back, 2] }, 1] }] }, 1] }] }
+                      then: [{ set: [fixed, true] }]
+            - if: { condition: fixed, then: [{ set: [<.sum_fixed, { "+": [<.sum_fixed, 1] }] }], else: [{ set: [<.sum_other, { "+": [<.sum_other, 1] }] }] }
             - if:
                 condition: { "&&": [{ eq: [one, 2] }, { gte: [two, 0] }, { lt: [two, <.callee_facts.len] }] }
                 then: [{ set: [<.sum_facts, { bor: [<.sum_facts, { band: [{ at: [<.callee_facts, two] }, 5] }] }] }]
@@ -249,6 +263,18 @@
             - call: [<.release_same, var, event]
             - call: [<.let_go, var]
             - call: [<.mark, var, 2]
+
+      # The pointer `var` is given to a function that frees it: a hit when it is
+      # the address of an object (reason 12) or was moved (reason 13).
+      - def:
+          name: not_allocated
+          args: [[var, i32], [event, i32], [report, bool]]
+          return: void
+          body:
+            - if: { condition: { "||": [{ eq: [report, false] }, { neq: [{ at: [<.cur, { "*": [var, 2] }] }, 2] }] }, then: [{ return: null }] }
+            - decl: [origin, i32, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }]
+            - if: { condition: { eq: [origin, 1] }, then: [{ call: [<.note_hit, event, 12, -1] }] }
+            - if: { condition: { eq: [origin, 2] }, then: [{ call: [<.note_hit, event, 13, -1] }] }
 
       # The variable changed: what was known of expressions that read it is gone.
       - def:
@@ -454,6 +480,28 @@
                         - set: [value, { at: [<.cur, { "*": [two, 2] }] }]
                         - set: [payload, { at: [<.cur, { "+": [{ "*": [two, 2] }, 1] }] }]
                   - if: { condition: { eq: [one, 4] }, then: [{ set: [value, 2] }] }
+                  # not from an allocation: the address of an object (payload 1,
+                  # also the result of a function that returns one), a moved pointer (2)
+                  - if:
+                      condition: { eq: [one, 7] }
+                      then:
+                        - set: [value, 2]
+                        - set: [payload, 1]
+                  - if:
+                      condition: { "&&": [{ eq: [one, 2] }, { gte: [two, 0] }, { lt: [two, <.callee_facts.len] }, { eq: [{ at: [cfg.var_type, var] }, 1] }] }
+                      then:
+                        - if:
+                            condition: { eq: [{ band: [{ at: [<.callee_facts, two] }, 64] }, 64] }
+                            then:
+                              - set: [value, 2]
+                              - set: [payload, 1]
+                  # moved: only a pointer that holds what an allocation returned
+                  # (`p--; free(p);` on a pointer from elsewhere steps back to a start)
+                  - if:
+                      condition: { "&&": [{ eq: [one, 8] }, { gt: [{ at: [<.cur, { call: [<.held_at, var] }] }, 0] }] }
+                      then:
+                        - set: [value, 2]
+                        - set: [payload, 2]
                   - if: { condition: { eq: [one, 6] }, then: [{ set: [value, 10] }] }
                   - if:
                       condition: { "&&": [{ eq: [one, 5] }, { eq: [{ at: [cfg.var_type, var] }, 1] }] }
@@ -527,6 +575,7 @@
                       condition: { "&&": [{ gte: [two, 0] }, { lt: [two, 8] }] }
                       then:
                         - if: { condition: { eq: [{ band: [{ shr: [reads, two] }, 1] }, 1] }, then: [{ call: [<.dereference, var, eix, report] }] }
+                        - if: { condition: { neq: [{ band: [{ shr: [frees, two] }, 257] }, 0] }, then: [{ call: [<.not_allocated, var, eix, report] }] }
                         - if:
                             condition: { eq: [{ band: [{ shr: [frees, two] }, 1] }, 1] }
                             then:
@@ -559,7 +608,7 @@
                             condition: { eq: [now, 3] }
                             then: [{ call: [<.put_result, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }, 2, 0] }]
                             else:
-                              - if: { condition: { neq: [now, 8] }, then: [{ call: [<.put, var, 2, 0] }] }
+                              - if: { condition: { "&&": [{ neq: [now, 8] }, { neq: [now, 2] }] }, then: [{ call: [<.put, var, 2, 0] }] }
                   # a project function may test the pointer and not return
                   - if: { condition: { eq: [{ band: [facts, 2] }, 0] }, then: [{ call: [<.put, var, 0, 0] }] }
 
@@ -731,6 +780,14 @@
                   - if:
                       condition: { "&&": [{ gte: [named, 0] }, { lt: [named, <.vars] }, { "||": [{ "&&": [{ eq: [opr, 7] }, holds] }, { "&&": [{ eq: [opr, 8] }, { eq: [holds, false] }] }] }] }
                       then: [{ call: [<.let_go, named] }]
+                  # a pointer that differs from the object it was compared with: taken as
+                  # the test that it is not the address of an object
+                  - if:
+                      condition: { "&&": [{ gte: [named, 0] }, { lt: [named, <.vars] }, { "||": [{ "&&": [{ eq: [opr, 8] }, holds] }, { "&&": [{ eq: [opr, 7] }, { eq: [holds, false] }] }] }] }
+                      then:
+                        - if:
+                            condition: { "&&": [{ eq: [{ at: [<.cur, { "*": [named, 2] }] }, 2] }, { eq: [{ at: [<.cur, { "+": [{ "*": [named, 2] }, 1] }] }, 1] }] }
+                            then: [{ return: false }]
                   - return: true
             - if: { condition: { "||": [{ lt: [form, 1] }, { gt: [form, 4] }, { lt: [ref, 0] }, { gte: [ref, <.vars] }] }, then: [{ return: true }] }
             - decl: [kind, i32, { at: [<.cur, { "*": [ref, 2] }] }]
@@ -936,6 +993,8 @@
             - set: [<.gave_up, false]
             - set: [<.sum_returns, false]
             - set: [<.sum_facts, 0]
+            - set: [<.sum_fixed, 0]
+            - set: [<.sum_other, 0]
             - set: [<.sum_deref, 255]
             - set: [<.sum_release, 255]
             - set: [<.sum_ensure, 255]
