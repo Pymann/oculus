@@ -1,0 +1,3 @@
+bad.cpp:5:23
+bad_form_method.cpp:8:42
+bad_form_lambda.cpp:6:27

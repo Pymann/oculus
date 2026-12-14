@@ -1,0 +1,2 @@
+bad_call_xfile.cpp:3:6
+bad_form_tmpl.cpp:2:6

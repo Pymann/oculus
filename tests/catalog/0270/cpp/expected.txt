@@ -1,1 +1,15 @@
 bad.cpp:3:12
+bad_flow_branch.cpp:6:16
+bad_flow_branch.cpp:8:12
+bad_flow_switch.cpp:5:16
+bad_flow_switch.cpp:7:16
+bad_flow_switch.cpp:9:16
+bad_data_field.cpp:10:12
+bad_data_ptr.cpp:3:12
+bad_data_rvalue.cpp:6:12
+bad_call_helper.cpp:3:12
+bad_call_helper.cpp:8:12
+bad_form_tmpl.cpp:4:12
+bad_form_method.cpp:7:16
+bad_form_lambda.cpp:3:62
+bad_form_alias.cpp:7:12

@@ -1,0 +1,4 @@
+bad_call_fptr.cpp:14:50
+bad_form_functor.cpp:16:43
+bad_form_tmpl.cpp:19:43
+good_form_capture_read.cpp:14:31

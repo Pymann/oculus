@@ -1,2 +1,7 @@
 bad.cpp:4:5
 bad.cpp:9:16
+bad_flow_branch.cpp:7:9
+bad_form_method.cpp:6:17
+bad_form_tmpl.cpp:4:5
+bad_data_local.cpp:4:16
+bad_form_lambda.cpp:5:34

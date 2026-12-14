@@ -1,1 +1,12 @@
 bad.c:5:5
+bad_call_direct.c:6:9
+bad_call_direct2.c:6:11
+bad_call_helper.c:10:5
+bad_flow_branch.c:7:15
+bad_flow_loop.c:7:15
+bad_data_field.c:11:15
+bad_data_elem.c:5:11
+bad_data_alias.c:6:11
+bad_data_global.c:7:11
+bad_form_macro.c:8:11
+bad_form_union.c:16:5

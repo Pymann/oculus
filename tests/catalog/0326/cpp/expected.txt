@@ -1,0 +1,4 @@
+bad.cpp:6:5
+bad_form_method.cpp:6:9
+bad_form_tmpl.cpp:5:5
+bad_form_lambda.cpp:5:9

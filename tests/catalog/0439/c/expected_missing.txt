@@ -1,0 +1,4 @@
+bad_call_helper.c:3:12
+bad_call_xfile.c:5:12
+bad_flow_branch.c:7:12
+bad_flow_loop.c:7:12

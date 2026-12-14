@@ -1,1 +1,9 @@
 bad.cpp:3:9
+bad_flow_branch.cpp:3:10
+bad_flow_loop.cpp:3:9
+bad_call_helper.cpp:5:9
+bad_data_out.cpp:3:10
+bad_data_string.cpp:5:17
+bad_data_constref.cpp:5:24
+bad_form_tmpl.cpp:4:7
+bad_form_struct.cpp:4:10

@@ -1,0 +1,9 @@
+bad_call_helper.cpp:10:12
+bad_call_xfile.cpp:7:12
+bad_data_elem.cpp:9:15
+bad_data_gap.cpp:6:12
+bad_flow_branch.cpp:11:12
+bad_flow_early.cpp:8:12
+bad_flow_loop.cpp:9:24
+bad_flow_switch.cpp:19:12
+bad_form_tmpl.cpp:6:12

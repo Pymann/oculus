@@ -1,1 +1,13 @@
 bad.c:9:28
+bad_flow_branch.c:17:28
+bad_data_recursive.c:11:28
+bad_data_global.c:14:23
+bad_data_field.c:20:23
+bad_data_elem.c:22:23
+bad_data_alias.c:12:28
+bad_call_helper.c:6:26
+bad_call_wrap.c:16:28
+bad_call_xfile.c:14:28
+bad_call_xfile_impl.c:11:26
+bad_call_fptr.c:14:22
+bad_form_macro.c:13:14

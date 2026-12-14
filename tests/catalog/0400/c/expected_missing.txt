@@ -1,0 +1,11 @@
+bad_call_helper.c:10:19
+bad_call_wrap.c:6:10
+bad_call_xfile.c:7:10
+bad_data_bytes.c:5:16
+bad_data_elem.c:10:13
+bad_data_field.c:11:10
+bad_data_global.c:8:10
+bad_flow_branch.c:10:10
+bad_flow_early.c:8:9
+bad_flow_loop.c:9:14
+bad_flow_switch.c:17:10

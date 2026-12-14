@@ -1,0 +1,1 @@
+good_near_deleted.cpp:5:12

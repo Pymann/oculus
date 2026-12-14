@@ -1,1 +1,11 @@
 bad.cpp:1:6
+bad_flow_branch.cpp:1:6
+bad_flow_loop.cpp:1:6
+bad_flow_switch.cpp:1:6
+bad_data_param.cpp:1:6
+bad_data_field.cpp:6:6
+bad_data_elem.cpp:1:6
+bad_call_helper.cpp:6:6
+bad_call_xfile.cpp:3:6
+bad_form_method.cpp:4:10
+bad_form_tmpl.cpp:2:6

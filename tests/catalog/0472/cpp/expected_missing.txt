@@ -1,0 +1,2 @@
+bad_form_method.cpp:4:25
+bad_form_tmpl.cpp:4:5

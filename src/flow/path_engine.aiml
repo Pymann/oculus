@@ -1,0 +1,805 @@
+# The path analysis of one function (doc/ir.md section 6 and 7): what is known
+# about each scalar variable, followed along the paths of the control flow graph
+# (src/flow/flow_cfg.aiml).
+#
+# A state says for every variable one of
+#   0 nothing            3 a value that is null in some cases: the result of
+#   1 the constant P        a call that is null on failure, a failed cast
+#                           (P: the event that assigned it)
+#   2 not zero           5 less than P        6 greater than P
+#                        7 null, known from a test
+#   8 released (P: the event that released it)
+#   9 released if the call it was passed to succeeded (realloc; P: the event
+#     that assigned the result of that call, -1 before)
+# and a symbol: variables with the same symbol (not 0) hold the same pointer,
+# because one was copied from the other.  And what it holds: the event (plus 1)
+# of the call that obtained memory or a stream which is not released yet, 0 for
+# nothing.
+# and for every expression the function branches on whether it held (1), did not
+# (2) or is open (0).  A block keeps up to 8 states apart; a branch condition
+# drops the states it contradicts and sharpens the others, so two tests of the
+# same thing are seen as one.  More than 8 states are merged, which only forgets.
+#
+# What the engine reports (hit_*): a pointer dereferenced, or passed to a callee
+# that dereferences that argument, in a state where it is null: reason 1 a null
+# constant was assigned, 2 a test found it null, 3 it is the unchecked result of a
+# call that may return null (hit_origin: the event of that call).  And a
+# released pointer that is dereferenced or passed to a call (reason 4) or
+# released again (reason 5); hit_origin is the event of the first release.  And
+# a return while a variable still holds what a call obtained (reason 6;
+# hit_origin the event of that call).
+#
+# The caller says what it knows of the callees, by declaration uid: callee_facts
+# bit 0 the result may be null, bit 1 a library function (it does not test its
+# pointer arguments and stop), bit 2 the result is memory or a stream the caller
+# has to release, bit 3 the callee keeps the pointers it is given; callee_deref bit N the callee dereferences
+# argument N; callee_release bits 0 .. 7 the arguments it releases (free), bits
+# 8 .. 15 those it releases when its result is not null (realloc).
+#
+# Limits, on purpose until function summaries exist (doc/ir.md section 7): a
+# pointer passed to a project function is not followed further, and a null known
+# from a test ends at a call into the project, because the callee may not return.
+
+- import: "src/flow/flow_cfg.aiml"
+
+- class:
+    name: PathEngine
+    members:
+      - [callee_facts, list<i32>, null, { access: public }]
+      - [callee_deref, list<i32>, null, { access: public }]
+      - [callee_release, list<i32>, null, { access: public }]
+      - [hit_event, list<i32>, null, { access: public }]
+      - [hit_reason, list<i32>, null, { access: public }]
+      - [hit_origin, list<i32>, null, { access: public }]
+      # true when the function was too large to finish; no hits then
+      - [gave_up, bool, false, { access: public }]
+      - [vars, i32, 0]
+      - [width, i32, 0]
+      - [pool, list<i32>, null]
+      - [slots, list<i32>, null]
+      - [counts, list<i32>, null]
+      - [cur, list<i32>, null]
+      - [base, list<i32>, null]
+      - [escaped, list<i32>, null]
+    methods:
+      - def:
+          name: put
+          args: [[var, i32], [kind, i32], [payload, i32]]
+          return: void
+          body:
+            - idx: [<.cur, { "*": [var, 2] }, kind]
+            - idx: [<.cur, { "+": [{ "*": [var, 2] }, 1] }, payload]
+
+      # Every variable that holds the result of the call `origin` gets the value.
+      - def:
+          name: put_result
+          args: [[origin, i32], [kind, i32], [payload, i32]]
+          return: void
+          body:
+            - decl: [var, i32, 0]
+            - while:
+                condition: { lt: [var, <.vars] }
+                body:
+                  - if:
+                      condition: { "&&": [{ eq: [{ at: [<.cur, { "*": [var, 2] }] }, 3] }, { eq: [{ at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }, origin] }] }
+                      then:
+                        - call: [<.put, var, kind, payload]
+                        - if: { condition: { eq: [kind, 7] }, then: [{ idx: [<.cur, { call: [<.held_at, var] }, 0] }] }
+                      else:
+                        - if:
+                            condition: { "&&": [{ eq: [{ at: [<.cur, { "*": [var, 2] }] }, 9] }, { eq: [{ at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }, origin] }] }
+                            then:
+                              - if: { condition: { eq: [kind, 2] }, then: [{ call: [<.release_same, var, origin] }] }
+                              - if: { condition: { eq: [kind, 7] }, then: [{ call: [<.put, var, 0, 0] }] }
+                  - set: [var, { "+": [var, 1] }]
+
+      # The slot of the symbol of variable `var` in a state.
+      - def:
+          name: symbol_at
+          args: [[var, i32]]
+          return: i32
+          body:
+            - return: { "+": [{ "-": [<.width, { "*": [<.vars, 2] }] }, var] }
+
+      - def:
+          name: held_at
+          args: [[var, i32]]
+          return: i32
+          body:
+            - return: { "+": [{ "-": [<.width, <.vars] }, var] }
+
+      # Nothing holds what variable `var` holds any more: released or handed on.
+      - def:
+          name: let_go
+          args: [[var, i32]]
+          return: void
+          body:
+            - decl: [held, i32, { at: [<.cur, { call: [<.held_at, var] }] }]
+            - if: { condition: { eq: [held, 0] }, then: [{ return: null }] }
+            - decl: [each, i32, 0]
+            - while:
+                condition: { lt: [each, <.vars] }
+                body:
+                  - if: { condition: { eq: [{ at: [<.cur, { call: [<.held_at, each] }] }, held] }, then: [{ idx: [<.cur, { call: [<.held_at, each] }, 0] }] }
+                  - set: [each, { "+": [each, 1] }]
+
+      # `var` and every variable with its symbol are released at `event`.
+      - def:
+          name: release_same
+          args: [[var, i32], [event, i32]]
+          return: void
+          body:
+            - decl: [symbol, i32, { at: [<.cur, { call: [<.symbol_at, var] }] }]
+            - call: [<.put, var, 8, event]
+            - if: { condition: { eq: [symbol, 0] }, then: [{ return: null }] }
+            - decl: [each, i32, 0]
+            - while:
+                condition: { lt: [each, <.vars] }
+                body:
+                  - if: { condition: { eq: [{ at: [<.cur, { call: [<.symbol_at, each] }] }, symbol] }, then: [{ call: [<.put, each, 8, event] }] }
+                  - set: [each, { "+": [each, 1] }]
+
+      # The pointer `var` is used at `event`: a hit when it was released.
+      - def:
+          name: used
+          args: [[var, i32], [event, i32], [report, bool]]
+          return: void
+          body:
+            - if:
+                condition: { "&&": [report, { eq: [{ at: [<.cur, { "*": [var, 2] }] }, 8] }] }
+                then: [{ call: [<.note_hit, event, 4, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }] }]
+
+      # The pointer `var` is released at `event`.
+      - def:
+          name: release
+          args: [[var, i32], [event, i32], [report, bool]]
+          return: void
+          body:
+            - if:
+                condition: { "&&": [report, { eq: [{ at: [<.cur, { "*": [var, 2] }] }, 8] }] }
+                then: [{ call: [<.note_hit, event, 5, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }] }]
+            - call: [<.release_same, var, event]
+            - call: [<.let_go, var]
+
+      # The variable changed: what was known of expressions that read it is gone.
+      - def:
+          name: forget_keys
+          args: [[cfg, ref<FlowCfg>], [var, i32]]
+          return: void
+          body:
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, cfg.keyvar_var.len] }
+                body:
+                  - if:
+                      condition: { eq: [{ at: [cfg.keyvar_var, idx] }, var] }
+                      then: [{ idx: [<.cur, { "+": [{ "*": [<.vars, 2] }, { at: [cfg.keyvar_key, idx] }] }, 0] }]
+                  - set: [idx, { "+": [idx, 1] }]
+
+      - def:
+          name: note_hit
+          args: [[event, i32], [reason, i32], [origin, i32]]
+          return: void
+          body:
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.hit_event.len] }
+                body:
+                  - if: { condition: { eq: [{ at: [<.hit_event, idx] }, event] }, then: [{ return: null }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - call: [<.hit_event.push, event]
+            - call: [<.hit_reason.push, reason]
+            - call: [<.hit_origin.push, origin]
+
+      # The pointer `var` is dereferenced at `event`.
+      - def:
+          name: dereference
+          args: [[var, i32], [event, i32], [report, bool]]
+          return: void
+          body:
+            - decl: [kind, i32, { at: [<.cur, { "*": [var, 2] }] }]
+            - decl: [payload, i32, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }]
+            - decl: [reason, i32, 0]
+            - call: [<.used, var, event, report]
+            - if: { condition: { "&&": [{ eq: [kind, 1] }, { eq: [payload, 0] }] }, then: [{ set: [reason, 1] }] }
+            - if: { condition: { eq: [kind, 7] }, then: [{ set: [reason, 2] }] }
+            - if: { condition: { eq: [kind, 3] }, then: [{ set: [reason, 3] }] }
+            - if:
+                condition: { "&&": [report, { gt: [reason, 0] }] }
+                then:
+                  - decl: [origin, i32, -1]
+                  - if: { condition: { eq: [reason, 3] }, then: [{ set: [origin, payload] }] }
+                  - call: [<.note_hit, event, reason, origin]
+            # past the dereference the pointer is not null on this path
+            - if:
+                condition: { eq: [kind, 3] }
+                then: [{ call: [<.put_result, payload, 2, 0] }]
+                else:
+                  - if: { condition: { "||": [{ gt: [reason, 0] }, { eq: [kind, 0] }] }, then: [{ call: [<.put, var, 2, 0] }] }
+
+      # The event `eix` applied to the current state.
+      - def:
+          name: step
+          args: [[cfg, ref<FlowCfg>], [eix, i32], [report, bool]]
+          return: void
+          body:
+            - decl: [kind, i32, { at: [cfg.ev_kind, eix] }]
+            - decl: [var, i32, { at: [cfg.ev_var, eix] }]
+            - decl: [one, i32, { at: [cfg.ev_one, eix] }]
+            - decl: [two, i32, { at: [cfg.ev_two, eix] }]
+            - if:
+                condition: { eq: [kind, 5] }
+                then:
+                  # memory may change: expressions that read memory are open again,
+                  # and so is every variable something else can reach
+                  - decl: [key, i32, 0]
+                  - while:
+                      condition: { lt: [key, cfg.key_purity.len] }
+                      body:
+                        - if: { condition: { neq: [{ at: [cfg.key_purity, key] }, 1] }, then: [{ idx: [<.cur, { "+": [{ "*": [<.vars, 2] }, key] }, 0] }] }
+                        - set: [key, { "+": [key, 1] }]
+                  - decl: [each, i32, 0]
+                  - while:
+                      condition: { lt: [each, <.vars] }
+                      body:
+                        - decl: [known, i32, { at: [<.cur, { "*": [each, 2] }] }]
+                        - if:
+                            condition: { "||": [{ eq: [{ at: [<.escaped, each] }, 1] }, { "&&": [{ eq: [var, 1] }, { eq: [known, 7] }] }] }
+                            then:
+                              - call: [<.put, each, 0, 0]
+                              - call: [<.forget_keys, cfg, each]
+                        - set: [each, { "+": [each, 1] }]
+                  - return: null
+            - if:
+                condition: { eq: [kind, 8] }
+                then:
+                  - if: { condition: { "&&": [{ gte: [var, 0] }, { lt: [var, <.vars] }] }, then: [{ call: [<.let_go, var] }] }
+                  - decl: [each, i32, 0]
+                  - while:
+                      condition: { lt: [each, <.vars] }
+                      body:
+                        - decl: [held, i32, { at: [<.cur, { call: [<.held_at, each] }] }]
+                        - if:
+                            condition: { "&&": [report, { gt: [held, 0] }, { eq: [{ at: [<.escaped, each] }, 0] }] }
+                            then: [{ call: [<.note_hit, eix, 6, { "-": [held, 1] }] }]
+                        - set: [each, { "+": [each, 1] }]
+                  - return: null
+            - if: { condition: { "||": [{ lt: [var, 0] }, { gte: [var, <.vars] }] }, then: [{ return: null }] }
+            - if: { condition: { eq: [kind, 7] }, then: [{ call: [<.let_go, var] }] }
+            - if:
+                condition: { eq: [kind, 0] }
+                then:
+                  - decl: [value, i32, 0]
+                  - decl: [payload, i32, 0]
+                  - if:
+                      condition: { eq: [one, 1] }
+                      then:
+                        - set: [value, 1]
+                        - set: [payload, two]
+                  - if:
+                      condition: { "&&": [{ eq: [one, 2] }, { gte: [two, 0] }, { lt: [two, <.callee_facts.len] }, { eq: [{ at: [cfg.var_type, var] }, 1] }] }
+                      then:
+                        - if:
+                            condition: { eq: [{ band: [{ at: [<.callee_facts, two] }, 1] }, 1] }
+                            then:
+                              - set: [value, 3]
+                              - set: [payload, eix]
+                  - if:
+                      condition: { "&&": [{ eq: [one, 3] }, { gte: [two, 0] }, { lt: [two, <.vars] }, { neq: [two, var] }] }
+                      then:
+                        - set: [value, { at: [<.cur, { "*": [two, 2] }] }]
+                        - set: [payload, { at: [<.cur, { "+": [{ "*": [two, 2] }, 1] }] }]
+                  - if: { condition: { eq: [one, 4] }, then: [{ set: [value, 2] }] }
+                  - if:
+                      condition: { "&&": [{ eq: [one, 5] }, { eq: [{ at: [cfg.var_type, var] }, 1] }] }
+                      then:
+                        - set: [value, 3]
+                        - set: [payload, eix]
+                  - call: [<.put, var, value, payload]
+                  - call: [<.forget_keys, cfg, var]
+                  # a copy shares the symbol of what it was copied from
+                  - decl: [symbol, i32, 0]
+                  - if:
+                      condition: { "&&": [{ eq: [one, 3] }, { gte: [two, 0] }, { lt: [two, <.vars] }, { neq: [two, var] }] }
+                      then:
+                        - set: [symbol, { at: [<.cur, { call: [<.symbol_at, two] }] }]
+                        - if:
+                            condition: { eq: [symbol, 0] }
+                            then:
+                              - set: [symbol, { "+": [eix, 1] }]
+                              - idx: [<.cur, { call: [<.symbol_at, two] }, symbol]
+                  - idx: [<.cur, { call: [<.symbol_at, var] }, symbol]
+                  # what the variable holds: what it was copied from holds, or the result of an obtaining call
+                  - decl: [holds, i32, 0]
+                  - if:
+                      condition: { "&&": [{ eq: [one, 3] }, { gte: [two, 0] }, { lt: [two, <.vars] }, { neq: [two, var] }] }
+                      then: [{ set: [holds, { at: [<.cur, { call: [<.held_at, two] }] }] }]
+                  - if:
+                      condition: { "&&": [{ eq: [one, 2] }, { gte: [two, 0] }, { lt: [two, <.callee_facts.len] }] }
+                      then:
+                        - if: { condition: { eq: [{ band: [{ at: [<.callee_facts, two] }, 4] }, 4] }, then: [{ set: [holds, { "+": [eix, 1] }] }] }
+                  - idx: [<.cur, { call: [<.held_at, var] }, holds]
+                  # the result of realloc: what was passed is released when it is not null
+                  - if:
+                      condition: { "&&": [{ eq: [one, 2] }, { gte: [two, 0] }, { lt: [two, <.callee_release.len] }] }
+                      then:
+                        - if:
+                            condition: { gt: [{ at: [<.callee_release, two] }, 255] }
+                            then:
+                              - decl: [each, i32, 0]
+                              - while:
+                                  condition: { lt: [each, <.vars] }
+                                  body:
+                                    - if:
+                                        condition: { "&&": [{ neq: [each, var] }, { eq: [{ at: [<.cur, { "*": [each, 2] }] }, 9] }, { eq: [{ at: [<.cur, { "+": [{ "*": [each, 2] }, 1] }] }, -1] }] }
+                                        then: [{ call: [<.put, each, 9, eix] }]
+                                    - set: [each, { "+": [each, 1] }]
+            - if: { condition: { eq: [kind, 6] }, then: [{ call: [<.release, var, eix, report] }] }
+            - if:
+                condition: { eq: [kind, 2] }
+                then:
+                  - call: [<.put, var, 0, 0]
+                  - call: [<.let_go, var]
+                  - idx: [<.cur, { call: [<.symbol_at, var] }, 0]
+                  - call: [<.forget_keys, cfg, var]
+            - if: { condition: { eq: [kind, 3] }, then: [{ call: [<.dereference, var, eix, report] }] }
+            - if:
+                condition: { eq: [kind, 4] }
+                then:
+                  - decl: [facts, i32, 0]
+                  - decl: [reads, i32, 0]
+                  - decl: [frees, i32, 0]
+                  - if:
+                      condition: { "&&": [{ gte: [one, 0] }, { lt: [one, <.callee_facts.len] }] }
+                      then:
+                        - set: [facts, { at: [<.callee_facts, one] }]
+                        - set: [reads, { at: [<.callee_deref, one] }]
+                        - set: [frees, { at: [<.callee_release, one] }]
+                  - decl: [handled, bool, false]
+                  - if:
+                      condition: { "&&": [{ gte: [two, 0] }, { lt: [two, 8] }] }
+                      then:
+                        - if: { condition: { eq: [{ band: [{ shr: [reads, two] }, 1] }, 1] }, then: [{ call: [<.dereference, var, eix, report] }] }
+                        - if:
+                            condition: { eq: [{ band: [{ shr: [frees, two] }, 1] }, 1] }
+                            then:
+                              - call: [<.release, var, eix, report]
+                              - set: [handled, true]
+                        - if:
+                            condition: { eq: [{ band: [{ shr: [frees, { "+": [two, 8] }] }, 1] }, 1] }
+                            then:
+                              - call: [<.used, var, eix, report]
+                              - if: { condition: { neq: [{ at: [<.cur, { "*": [var, 2] }] }, 8] }, then: [{ call: [<.put, var, 9, -1] }] }
+                              - call: [<.let_go, var]
+                              - set: [handled, true]
+                  - if: { condition: handled, then: [{ return: null }] }
+                  - call: [<.used, var, eix, report]
+                  # the callee keeps the pointer, or may: the variable holds nothing any more
+                  - if: { condition: { neq: [{ band: [facts, 10] }, 2] }, then: [{ call: [<.let_go, var] }] }
+                  # a project function may test the pointer and not return
+                  - if: { condition: { eq: [{ band: [facts, 2] }, 0] }, then: [{ call: [<.put, var, 0, 0] }] }
+
+      # The value of variable `var` in the current state when it is one number;
+      # `known` gets one entry then.
+      - def:
+          name: number_of
+          args: [[var, i32], [known, list<i32>]]
+          return: void
+          body:
+            - if: { condition: { "||": [{ lt: [var, 0] }, { gte: [var, <.vars] }] }, then: [{ return: null }] }
+            - decl: [kind, i32, { at: [<.cur, { "*": [var, 2] }] }]
+            - if: { condition: { eq: [kind, 1] }, then: [{ call: [known.push, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }] }] }
+            - if: { condition: { eq: [kind, 7] }, then: [{ call: [known.push, 0] }] }
+
+      # The comparison of two variables behind key `key`, when both are numbers
+      # in the current state: 1 it holds, 2 it does not, 0 open.
+      - def:
+          name: compare
+          args: [[cfg, ref<FlowCfg>], [key, i32]]
+          return: i32
+          body:
+            - decl: [opr, i32, { at: [cfg.key_op, key] }]
+            - if: { condition: { "||": [{ eq: [opr, 0] }, { gt: [opr, 6] }] }, then: [{ return: 0 }] }
+            - decl: [lefts, list<i32>]
+            - decl: [rights, list<i32>]
+            - call: [<.number_of, { at: [cfg.key_left, key] }, lefts]
+            - call: [<.number_of, { at: [cfg.key_right, key] }, rights]
+            - if: { condition: { "||": [{ eq: [lefts.len, 0] }, { eq: [rights.len, 0] }] }, then: [{ return: 0 }] }
+            - decl: [left, i32, { at: [lefts, 0] }]
+            - decl: [right, i32, { at: [rights, 0] }]
+            - decl: [truth, bool, false]
+            - if: { condition: { eq: [opr, 1] }, then: [{ set: [truth, { lt: [left, right] }] }] }
+            - if: { condition: { eq: [opr, 2] }, then: [{ set: [truth, { lte: [left, right] }] }] }
+            - if: { condition: { eq: [opr, 3] }, then: [{ set: [truth, { gt: [left, right] }] }] }
+            - if: { condition: { eq: [opr, 4] }, then: [{ set: [truth, { gte: [left, right] }] }] }
+            - if: { condition: { eq: [opr, 5] }, then: [{ set: [truth, { eq: [left, right] }] }] }
+            - if: { condition: { eq: [opr, 6] }, then: [{ set: [truth, { neq: [left, right] }] }] }
+            - if: { condition: truth, then: [{ return: 1 }] }
+            - return: 2
+
+      # The current state on the edge of the switch of block `bid` to `target`;
+      # false when the variable has another value.
+      - def:
+          name: choose
+          args: [[cfg, ref<FlowCfg>], [bid, i32], [target, i32]]
+          return: bool
+          body:
+            - decl: [var, i32, { at: [cfg.switch_var, bid] }]
+            - decl: [known, list<i32>]
+            - call: [<.number_of, var, known]
+            # where the known value goes, and the one value that leads to `target`
+            - decl: [goes, i32, { at: [cfg.switch_other, bid] }]
+            - decl: [leads, i32, 0]
+            - decl: [single, i32, 0]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, cfg.case_block.len] }
+                body:
+                  - if:
+                      condition: { eq: [{ at: [cfg.case_block, idx] }, bid] }
+                      then:
+                        - if:
+                            condition: { eq: [{ at: [cfg.case_target, idx] }, target] }
+                            then:
+                              - set: [leads, { at: [cfg.case_value, idx] }]
+                              - set: [single, { "+": [single, 1] }]
+                        - if:
+                            condition: { gt: [known.len, 0] }
+                            then:
+                              - if: { condition: { eq: [{ at: [cfg.case_value, idx] }, { at: [known, 0] }] }, then: [{ set: [goes, { at: [cfg.case_target, idx] }] }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - if: { condition: { gt: [known.len, 0] }, then: [{ return: { eq: [goes, target] } }] }
+            - if:
+                condition: { "&&": [{ eq: [single, 1] }, { neq: [target, { at: [cfg.switch_other, bid] }] }, { gte: [var, 0] }, { lt: [var, <.vars] }] }
+                then:
+                  - if: { condition: { neq: [{ at: [<.cur, { "*": [var, 2] }] }, 3] }, then: [{ call: [<.put, var, 1, leads] }] }
+            - return: true
+
+      # The current state on the edge where the condition of block `bid` holds or
+      # fails; false when the state contradicts it.
+      - def:
+          name: refine
+          args: [[cfg, ref<FlowCfg>], [bid, i32], [holds, bool]]
+          return: bool
+          body:
+            - decl: [form, i32, { at: [cfg.cond_form, bid] }]
+            - decl: [ref, i32, { at: [cfg.cond_ref, bid] }]
+            - if: { condition: { lt: [form, 6] }, then: [{ return: { call: [<.refine_one, cfg, form, ref, { at: [cfg.cond_value, bid] }, holds] } }] }
+            # `a || b` that fails: no member holds; `a && b` that holds: all do.
+            # The other edge says nothing about a single member.
+            - if: { condition: { "&&": [{ eq: [form, 7] }, { eq: [holds, false] }] }, then: [{ return: true }] }
+            - if: { condition: { "&&": [{ eq: [form, 6] }, holds] }, then: [{ return: true }] }
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, cfg.group_id.len] }
+                body:
+                  - if:
+                      condition: { eq: [{ at: [cfg.group_id, idx] }, ref] }
+                      then:
+                        - decl: [member_holds, bool, holds]
+                        - if: { condition: { eq: [{ at: [cfg.group_not, idx] }, 1] }, then: [{ set: [member_holds, { eq: [holds, false] }] }] }
+                        - if:
+                            condition: { eq: [{ call: [<.refine_one, cfg, { at: [cfg.group_form, idx] }, { at: [cfg.group_ref, idx] }, { at: [cfg.group_value, idx] }, member_holds] }, false] }
+                            then: [{ return: false }]
+                  - set: [idx, { "+": [idx, 1] }]
+            - return: true
+
+      # One condition of form 1 to 5 on the current state.
+      - def:
+          name: refine_one
+          args: [[cfg, ref<FlowCfg>], [form, i32], [ref, i32], [bound, i32], [holds, bool]]
+          return: bool
+          body:
+            - if:
+                condition: { eq: [form, 5] }
+                then:
+                  - if: { condition: { "||": [{ lt: [ref, 0] }, { gte: [ref, cfg.key_purity.len] }] }, then: [{ return: true }] }
+                  - if: { condition: { eq: [{ at: [cfg.key_purity, ref] }, 0] }, then: [{ return: true }] }
+                  - decl: [truth, i32, { call: [<.compare, cfg, ref] }]
+                  - if: { condition: { "&&": [{ eq: [truth, 1] }, { eq: [holds, false] }] }, then: [{ return: false }] }
+                  - if: { condition: { "&&": [{ eq: [truth, 2] }, holds] }, then: [{ return: false }] }
+                  - decl: [slot, i32, { "+": [{ "*": [<.vars, 2] }, ref] }]
+                  - decl: [want, i32, 2]
+                  - if: { condition: holds, then: [{ set: [want, 1] }] }
+                  - decl: [known, i32, { at: [<.cur, slot] }]
+                  - if: { condition: { "&&": [{ neq: [known, 0] }, { neq: [known, want] }] }, then: [{ return: false }] }
+                  - idx: [<.cur, slot, want]
+                  # a pointer equal to one kept elsewhere is not only this function's to release
+                  - decl: [opr, i32, { at: [cfg.key_op, ref] }]
+                  - decl: [named, i32, { at: [cfg.key_left, ref] }]
+                  - if:
+                      condition: { "&&": [{ gte: [named, 0] }, { lt: [named, <.vars] }, { "||": [{ "&&": [{ eq: [opr, 7] }, holds] }, { "&&": [{ eq: [opr, 8] }, { eq: [holds, false] }] }] }] }
+                      then: [{ call: [<.let_go, named] }]
+                  - return: true
+            - if: { condition: { "||": [{ lt: [form, 1] }, { gt: [form, 4] }, { lt: [ref, 0] }, { gte: [ref, <.vars] }] }, then: [{ return: true }] }
+            - decl: [kind, i32, { at: [<.cur, { "*": [ref, 2] }] }]
+            - decl: [val, i32, { at: [<.cur, { "+": [{ "*": [ref, 2] }, 1] }] }]
+            - decl: [pointer, bool, { eq: [{ at: [cfg.var_type, ref] }, 1] }]
+            # the tested variable as one number where it is one: a null from a test is 0
+            - if:
+                condition: { eq: [kind, 7] }
+                then:
+                  - set: [kind, 1]
+                  - set: [val, 0]
+            - if:
+                condition: { eq: [form, 1] }
+                then:
+                  - if:
+                      condition: holds
+                      then:
+                        - if: { condition: { "&&": [{ eq: [kind, 1] }, { eq: [val, 0] }] }, then: [{ return: false }] }
+                        - if: { condition: { eq: [kind, 3] }, then: [{ call: [<.put_result, val, 2, 0] }] }
+                        - if: { condition: { eq: [kind, 0] }, then: [{ call: [<.put, ref, 2, 0] }] }
+                      else:
+                        - if: { condition: { "&&": [{ eq: [kind, 1] }, { neq: [val, 0] }] }, then: [{ return: false }] }
+                        - if: { condition: { eq: [kind, 2] }, then: [{ return: false }] }
+                        - if: { condition: { "&&": [{ eq: [kind, 5] }, { lte: [val, 0] }] }, then: [{ return: false }] }
+                        - if: { condition: { "&&": [{ eq: [kind, 6] }, { gte: [val, 0] }] }, then: [{ return: false }] }
+                        - if:
+                            condition: { eq: [kind, 3] }
+                            then: [{ call: [<.put_result, val, 7, -1] }]
+                            else:
+                              - if:
+                                  condition: { neq: [kind, 1] }
+                                  then:
+                                    - if: { condition: pointer, then: [{ call: [<.put, ref, 7, -1] }], else: [{ call: [<.put, ref, 1, 0] }] }
+                  - return: true
+            - if:
+                condition: { eq: [form, 2] }
+                then:
+                  - if:
+                      condition: holds
+                      then:
+                        - if: { condition: { "&&": [{ eq: [kind, 1] }, { neq: [val, bound] }] }, then: [{ return: false }] }
+                        - if: { condition: { "&&": [{ eq: [kind, 5] }, { gte: [bound, val] }] }, then: [{ return: false }] }
+                        - if: { condition: { "&&": [{ eq: [kind, 6] }, { lte: [bound, val] }] }, then: [{ return: false }] }
+                        - if: { condition: { neq: [kind, 3] }, then: [{ call: [<.put, ref, 1, bound] }] }
+                      else:
+                        - if: { condition: { "&&": [{ eq: [kind, 1] }, { eq: [val, bound] }] }, then: [{ return: false }] }
+                  - return: true
+            # form 3 `var < bound` and form 4 `var > bound` as one of
+            #   below: var < limit        above: var > limit
+            - decl: [below, bool, holds]
+            - if: { condition: { eq: [form, 4] }, then: [{ set: [below, { eq: [holds, false] }] }] }
+            - decl: [limit, i32, bound]
+            - if: { condition: { "&&": [{ eq: [form, 3] }, { eq: [holds, false] }] }, then: [{ set: [limit, { "-": [bound, 1] }] }] }
+            - if: { condition: { "&&": [{ eq: [form, 4] }, { eq: [holds, false] }] }, then: [{ set: [limit, { "+": [bound, 1] }] }] }
+            - if:
+                condition: below
+                then:
+                  - if: { condition: { "&&": [{ eq: [kind, 1] }, { gte: [val, limit] }] }, then: [{ return: false }] }
+                  - if: { condition: { "&&": [{ eq: [kind, 6] }, { gte: [{ "+": [val, 1] }, limit] }] }, then: [{ return: false }] }
+                  - if: { condition: { "&&": [{ eq: [kind, 5] }, { lt: [limit, val] }] }, then: [{ call: [<.put, ref, 5, limit] }] }
+                  - if: { condition: { eq: [kind, 0] }, then: [{ call: [<.put, ref, 5, limit] }] }
+                  - if: { condition: { "&&": [{ eq: [kind, 2] }, { lte: [limit, 0] }, { eq: [pointer, false] }] }, then: [{ call: [<.put, ref, 5, limit] }] }
+                else:
+                  - if: { condition: { "&&": [{ eq: [kind, 1] }, { lte: [val, limit] }] }, then: [{ return: false }] }
+                  - if: { condition: { "&&": [{ eq: [kind, 5] }, { lte: [{ "-": [val, 1] }, limit] }] }, then: [{ return: false }] }
+                  - if: { condition: { "&&": [{ eq: [kind, 6] }, { gt: [limit, val] }] }, then: [{ call: [<.put, ref, 6, limit] }] }
+                  - if: { condition: { eq: [kind, 0] }, then: [{ call: [<.put, ref, 6, limit] }] }
+                  - if: { condition: { "&&": [{ eq: [kind, 2] }, { gte: [limit, 0] }, { eq: [pointer, false] }] }, then: [{ call: [<.put, ref, 6, limit] }] }
+            - return: true
+
+      # Adds the current state to the entry states of block `bid`; true when
+      # that changed them.
+      - def:
+          name: offer
+          args: [[bid, i32]]
+          return: bool
+          body:
+            - decl: [count, i32, { at: [<.counts, bid] }]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, count] }
+                body:
+                  - decl: [start, i32, { at: [<.slots, { "+": [{ "*": [bid, 8] }, idx] }] }]
+                  - decl: [same, bool, true]
+                  - decl: [pos, i32, 0]
+                  - while:
+                      condition: { "&&": [same, { lt: [pos, <.width] }] }
+                      body:
+                        - if: { condition: { neq: [{ at: [<.pool, { "+": [start, pos] }] }, { at: [<.cur, pos] }] }, then: [{ set: [same, false] }] }
+                        - set: [pos, { "+": [pos, 1] }]
+                  - if: { condition: same, then: [{ return: false }] }
+                  - set: [idx, { "+": [idx, 1] }]
+            - if:
+                condition: { lt: [count, 8] }
+                then:
+                  - idx: [<.slots, { "+": [{ "*": [bid, 8] }, count] }, <.pool.len]
+                  - idx: [<.counts, bid, { "+": [count, 1] }]
+                  - decl: [pos, i32, 0]
+                  - while:
+                      condition: { lt: [pos, <.width] }
+                      body:
+                        - call: [<.pool.push, { at: [<.cur, pos] }]
+                        - set: [pos, { "+": [pos, 1] }]
+                  - return: true
+            # full: merge into the last state; what the two disagree on is forgotten
+            - decl: [last, i32, { at: [<.slots, { "+": [{ "*": [bid, 8] }, 7] }] }]
+            - decl: [changed, bool, false]
+            - decl: [var, i32, 0]
+            - while:
+                condition: { lt: [var, <.vars] }
+                body:
+                  - decl: [at_kind, i32, { "+": [last, { "*": [var, 2] }] }]
+                  - decl: [differ, bool, { "||": [{ neq: [{ at: [<.pool, at_kind] }, { at: [<.cur, { "*": [var, 2] }] }] }, { neq: [{ at: [<.pool, { "+": [at_kind, 1] }] }, { at: [<.cur, { "+": [{ "*": [var, 2] }, 1] }] }] }] }]
+                  - if:
+                      condition: { "&&": [differ, { neq: [{ at: [<.pool, at_kind] }, 0] }] }
+                      then:
+                        - idx: [<.pool, at_kind, 0]
+                        - idx: [<.pool, { "+": [at_kind, 1] }, 0]
+                        - set: [changed, true]
+                  - set: [var, { "+": [var, 1] }]
+            - decl: [key, i32, { "*": [<.vars, 2] }]
+            - while:
+                condition: { lt: [key, <.width] }
+                body:
+                  - if:
+                      condition: { "&&": [{ neq: [{ at: [<.pool, { "+": [last, key] }] }, { at: [<.cur, key] }] }, { neq: [{ at: [<.pool, { "+": [last, key] }] }, 0] }] }
+                      then:
+                        - idx: [<.pool, { "+": [last, key] }, 0]
+                        - set: [changed, true]
+                  - set: [key, { "+": [key, 1] }]
+            - return: changed
+
+      # The current state := entry state `idx` of block `bid`, then the block's events.
+      - def:
+          name: through
+          args: [[cfg, ref<FlowCfg>], [bid, i32], [idx, i32], [report, bool]]
+          return: void
+          body:
+            - decl: [start, i32, { at: [<.slots, { "+": [{ "*": [bid, 8] }, idx] }] }]
+            - decl: [pos, i32, 0]
+            - while:
+                condition: { lt: [pos, <.width] }
+                body:
+                  - idx: [<.cur, pos, { at: [<.pool, { "+": [start, pos] }] }]
+                  - set: [pos, { "+": [pos, 1] }]
+            - decl: [eix, i32, { at: [cfg.ev_first, bid] }]
+            - decl: [end, i32, { at: [cfg.ev_end, bid] }]
+            - while:
+                condition: { lt: [eix, end] }
+                body:
+                  - call: [<.step, cfg, eix, report]
+                  - set: [eix, { "+": [eix, 1] }]
+
+      - def:
+          name: prepare
+          args: [[cfg, ref<FlowCfg>]]
+          return: void
+          body:
+            - set: [<.hit_event, []]
+            - set: [<.hit_reason, []]
+            - set: [<.hit_origin, []]
+            - set: [<.gave_up, false]
+            - set: [<.pool, []]
+            - set: [<.slots, []]
+            - set: [<.counts, []]
+            - set: [<.cur, []]
+            - set: [<.base, []]
+            - set: [<.escaped, []]
+            - set: [<.vars, cfg.var_decl.len]
+            - set: [<.width, { "+": [{ "*": [<.vars, 4] }, cfg.key_purity.len] }]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.width] }
+                body:
+                  - call: [<.cur.push, 0]
+                  - call: [<.base.push, 0]
+                  - set: [idx, { "+": [idx, 1] }]
+            - set: [idx, 0]
+            - while:
+                condition: { lt: [idx, <.vars] }
+                body:
+                  - call: [<.escaped.push, 0]
+                  - set: [idx, { "+": [idx, 1] }]
+            - set: [idx, 0]
+            - while:
+                condition: { lt: [idx, cfg.ev_kind.len] }
+                body:
+                  - decl: [var, i32, { at: [cfg.ev_var, idx] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ at: [cfg.ev_kind, idx] }, 2] }, { gte: [var, 0] }, { lt: [var, <.vars] }] }
+                      then: [{ idx: [<.escaped, var, 1] }]
+                  - set: [idx, { "+": [idx, 1] }]
+            - set: [idx, 0]
+            - while:
+                condition: { lt: [idx, cfg.block_count] }
+                body:
+                  - call: [<.counts.push, 0]
+                  - decl: [pos, i32, 0]
+                  - while:
+                      condition: { lt: [pos, 8] }
+                      body:
+                        - call: [<.slots.push, 0]
+                        - set: [pos, { "+": [pos, 1] }]
+                  - set: [idx, { "+": [idx, 1] }]
+
+      # Follows the paths of the function; the hits are in hit_event,
+      # hit_reason and hit_origin afterwards.
+      - def:
+          name: run
+          args: [[cfg, ref<FlowCfg>]]
+          return: void
+          body:
+            - call: [<.prepare, cfg]
+            - if: { condition: { "||": [{ lt: [cfg.entry, 0] }, { gte: [cfg.entry, cfg.block_count] }, { eq: [<.width, 0] }] }, then: [{ return: null }] }
+            - decl: [queue, list<i32>]
+            - decl: [queued, list<i32>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, cfg.block_count] }
+                body:
+                  - call: [queued.push, 0]
+                  - set: [idx, { "+": [idx, 1] }]
+            # the entry: nothing is known
+            - call: [<.offer, cfg.entry]
+            - call: [queue.push, cfg.entry]
+            - idx: [queued, cfg.entry, 1]
+            - decl: [head, i32, 0]
+            - decl: [budget, i32, { "+": [{ "*": [cfg.block_count, 400] }, 2000] }]
+            - while:
+                condition: { lt: [head, queue.len] }
+                body:
+                  - decl: [bid, i32, { at: [queue, head] }]
+                  - set: [head, { "+": [head, 1] }]
+                  - idx: [queued, bid, 0]
+                  - set: [budget, { "-": [budget, 1] }]
+                  - if:
+                      condition: { lt: [budget, 0] }
+                      then:
+                        - set: [<.gave_up, true]
+                        - return: null
+                  - decl: [sid, i32, 0]
+                  - while:
+                      condition: { lt: [sid, { at: [<.counts, bid] }] }
+                      body:
+                        - call: [<.through, cfg, bid, sid, false]
+                        - set: [sid, { "+": [sid, 1] }]
+                        - decl: [pos, i32, 0]
+                        - while:
+                            condition: { lt: [pos, <.width] }
+                            body:
+                              - idx: [<.base, pos, { at: [<.cur, pos] }]
+                              - set: [pos, { "+": [pos, 1] }]
+                        - decl: [edge, i32, { at: [cfg.succ_head, bid] }]
+                        - while:
+                            condition: { gte: [edge, 0] }
+                            body:
+                              - decl: [target, i32, { at: [cfg.succ_to, edge] }]
+                              - set: [edge, { at: [cfg.succ_next, edge] }]
+                              - set: [pos, 0]
+                              - while:
+                                  condition: { lt: [pos, <.width] }
+                                  body:
+                                    - idx: [<.cur, pos, { at: [<.base, pos] }]
+                                    - set: [pos, { "+": [pos, 1] }]
+                              - decl: [open, bool, true]
+                              - decl: [on_true, i32, { at: [cfg.cond_true, bid] }]
+                              - decl: [on_false, i32, { at: [cfg.cond_false, bid] }]
+                              - if:
+                                  condition: { "&&": [{ gt: [{ at: [cfg.cond_form, bid] }, 0] }, { neq: [on_true, on_false] }] }
+                                  then:
+                                    - if: { condition: { eq: [target, on_true] }, then: [{ set: [open, { call: [<.refine, cfg, bid, true] }] }] }
+                                    - if: { condition: { eq: [target, on_false] }, then: [{ set: [open, { call: [<.refine, cfg, bid, false] }] }] }
+                              - if: { condition: { gte: [{ at: [cfg.switch_var, bid] }, 0] }, then: [{ set: [open, { call: [<.choose, cfg, bid, target] }] }] }
+                              - if:
+                                  condition: open
+                                  then:
+                                    - if:
+                                        condition: { "&&": [{ call: [<.offer, target] }, { eq: [{ at: [queued, target] }, 0] }] }
+                                        then:
+                                          - call: [queue.push, target]
+                                          - idx: [queued, target, 1]
+            # the states are final: report
+            - decl: [bid, i32, { "-": [cfg.block_count, 1] }]
+            - while:
+                condition: { gte: [bid, 0] }
+                body:
+                  - decl: [sid, i32, 0]
+                  - while:
+                      condition: { lt: [sid, { at: [<.counts, bid] }] }
+                      body:
+                        - call: [<.through, cfg, bid, sid, true]
+                        - set: [sid, { "+": [sid, 1] }]
+                  - set: [bid, { "-": [bid, 1] }]

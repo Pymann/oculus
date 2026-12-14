@@ -1,1 +1,12 @@
 bad.c:6:24
+bad_flow_branch.c:9:24
+bad_flow_loop.c:9:24
+bad_flow_goto.c:11:24
+bad_flow_line.c:6:29
+bad_data_plain.c:6:12
+bad_data_alloc.c:11:25
+bad_data_field.c:12:24
+bad_data_elem.c:7:24
+bad_call_helper.c:11:17
+bad_call_xfile.c:8:23
+bad_form_alias.c:8:24

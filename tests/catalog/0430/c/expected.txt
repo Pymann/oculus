@@ -1,3 +1,13 @@
 bad.c:7:22
 bad_sources.c:8:31
 bad_sources.c:11:22
+bad_flow_branch.c:11:22
+bad_flow_loop.c:7:31
+bad_call_helper.c:5:18
+bad_call_xfile.c:9:22
+bad_data_global.c:14:18
+bad_data_field.c:16:31
+bad_data_alias.c:8:31
+bad_data_elem.c:11:18
+bad_form_scanf.c:10:27
+bad_form_snprintf.c:14:34

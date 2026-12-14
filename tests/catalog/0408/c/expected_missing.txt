@@ -1,0 +1,4 @@
+bad_call_fptr.c:18:24
+bad_call_wrap.c:25:5
+bad_data_elem.c:16:20
+bad_data_param.c:12:20

@@ -1,0 +1,1 @@
+good_near_clamp.c:11:19

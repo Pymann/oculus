@@ -1,0 +1,2 @@
+bad_form_method.cpp:12:28
+bad_form_raii.cpp:23:12

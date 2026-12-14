@@ -1,0 +1,5 @@
+bad_call_fptr.cpp:8:5
+bad_form_functor.cpp:9:9
+bad_form_hash.cpp:10:9
+bad_form_set.cpp:9:9
+bad_form_tmpl.cpp:10:9

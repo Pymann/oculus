@@ -1,0 +1,4 @@
+bad_call_helper.c:3:13
+bad_data_alias.c:4:13
+bad_data_elem.c:5:13
+bad_data_field.c:8:13

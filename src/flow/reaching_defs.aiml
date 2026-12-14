@@ -1,0 +1,268 @@
+# Reaching definitions over the control flow graph of one function
+# (src/flow/flow_cfg.aiml, doc/ir.md section 6).
+#
+# Every definition event of the graph is one bit; behind them each variable has
+# one more bit, its state at the function's entry (the argument of a parameter,
+# no value for a local).  A set is `words` 64 bit words; the sets of all blocks
+# lie in one list, block `bid` at `bid * words`.  A variable that escapes
+# anywhere in the function is not followed: `escaped` is 1 for it.
+
+- import: "src/flow/flow_cfg.aiml"
+
+- model:
+    name: ReachingDefs
+    fields:
+      - [def_count, i32, 0]
+      - [words, i32, 0]
+      - [rounds, i32, 0]
+      # per definition: its variable and its event
+      - [def_var, list<i32>]
+      - [def_event, list<i32>]
+      # per event: the definition it is, or -1
+      - [event_def, list<i32>]
+      - [escaped, list<i32>]
+      # per variable, `words` each: the bits of all its definitions and its entry bit
+      - [var_mask, list<i64>]
+      # per block, `words` each
+      - [in_bits, list<i64>]
+      - [out_bits, list<i64>]
+
+- def:
+    name: bits_put
+    args: [[bits, list<i64>], [base, i32], [bit, i32]]
+    return: void
+    body:
+      - decl: [pos, i32, { "+": [base, { "/": [bit, 64] }] }]
+      - decl: [one, i64, 1]
+      - idx: [bits, pos, { bor: [{ at: [bits, pos] }, { shl: [one, { cast: [{ "%": [bit, 64] }, i64] }] }] }]
+
+- def:
+    name: bits_has
+    args: [[bits, list<i64>], [base, i32], [bit, i32]]
+    return: bool
+    body:
+      - decl: [one, i64, 1]
+      - decl: [zero, i64, 0]
+      - return: { neq: [{ band: [{ at: [bits, { "+": [base, { "/": [bit, 64] }] }] }, { shl: [one, { cast: [{ "%": [bit, 64] }, i64] }] }] }, zero] }
+
+# `set` (at `base`) after the definition `def` of the variable `var`: all other
+# definitions of the variable are gone.
+- def:
+    name: reaching_define
+    args: [[sol, ref<ReachingDefs>], [set, list<i64>], [base, i32], [var, i32], [def, i32]]
+    return: void
+    body:
+      - decl: [mask, i32, { "*": [var, sol.words] }]
+      - decl: [wix, i32, 0]
+      - while:
+          condition: { lt: [wix, sol.words] }
+          body:
+            - idx: [set, { "+": [base, wix] }, { band: [{ at: [set, { "+": [base, wix] }] }, { bnot: [{ at: [sol.var_mask, { "+": [mask, wix] }] }] }] }]
+            - set: [wix, { "+": [wix, 1] }]
+      - call: [bits_put, set, base, def]
+
+# The transfer of block `bid`: `set` (at 0) holds the block's entry set and is
+# left as its exit set.
+- def:
+    name: reaching_block
+    args: [[cfg, ref<FlowCfg>], [sol, ref<ReachingDefs>], [set, list<i64>], [bid, i32]]
+    return: void
+    body:
+      - decl: [eix, i32, { at: [cfg.ev_first, bid] }]
+      - decl: [end, i32, { at: [cfg.ev_end, bid] }]
+      - while:
+          condition: { lt: [eix, end] }
+          body:
+            - decl: [def, i32, { at: [sol.event_def, eix] }]
+            - if: { condition: { gte: [def, 0] }, then: [{ call: [reaching_define, sol, set, 0, { at: [cfg.ev_var, eix] }, def] }] }
+            - set: [eix, { "+": [eix, 1] }]
+
+- def:
+    name: reaching_solve
+    args: [[cfg, ref<FlowCfg>]]
+    return: ReachingDefs
+    body:
+      - decl: [sol, ReachingDefs]
+      - decl: [vars, i32, cfg.var_decl.len]
+      - decl: [zero, i64, 0]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, vars] }
+          body:
+            - call: [sol.escaped.push, 0]
+            - set: [idx, { "+": [idx, 1] }]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, cfg.ev_kind.len] }
+          body:
+            - decl: [kind, i32, { at: [cfg.ev_kind, idx] }]
+            - decl: [var, i32, { at: [cfg.ev_var, idx] }]
+            - decl: [known, bool, { "&&": [{ gte: [var, 0] }, { lt: [var, vars] }] }]
+            - if:
+                condition: { "&&": [known, { eq: [kind, 0] }] }
+                then:
+                  - call: [sol.event_def.push, sol.def_var.len]
+                  - call: [sol.def_var.push, var]
+                  - call: [sol.def_event.push, idx]
+                else:
+                  - call: [sol.event_def.push, -1]
+            - if: { condition: { "&&": [known, { eq: [kind, 2] }] }, then: [{ idx: [sol.escaped, var, 1] }] }
+            - set: [idx, { "+": [idx, 1] }]
+      - set: [sol.def_count, sol.def_var.len]
+      - set: [sol.words, { "/": [{ "+": [sol.def_count, vars, 63] }, 64] }]
+      - if: { condition: { "||": [{ eq: [cfg.block_count, 0] }, { eq: [sol.words, 0] }] }, then: [{ return: sol }] }
+      - decl: [words, i32, sol.words]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, { "*": [vars, words] }] }
+          body:
+            - call: [sol.var_mask.push, zero]
+            - set: [idx, { "+": [idx, 1] }]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, sol.def_count] }
+          body:
+            - call: [bits_put, sol.var_mask, { "*": [{ at: [sol.def_var, idx] }, words] }, idx]
+            - set: [idx, { "+": [idx, 1] }]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, vars] }
+          body:
+            - call: [bits_put, sol.var_mask, { "*": [idx, words] }, { "+": [sol.def_count, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, { "*": [cfg.block_count, words] }] }
+          body:
+            - call: [sol.in_bits.push, zero]
+            - call: [sol.out_bits.push, zero]
+            - set: [idx, { "+": [idx, 1] }]
+      - decl: [set, list<i64>]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, words] }
+          body:
+            - call: [set.push, zero]
+            - set: [idx, { "+": [idx, 1] }]
+      # the function's entry: every variable in its entry state
+      - decl: [entry_set, list<i64>]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, words] }
+          body:
+            - call: [entry_set.push, zero]
+            - set: [idx, { "+": [idx, 1] }]
+      - set: [idx, 0]
+      - while:
+          condition: { lt: [idx, vars] }
+          body:
+            - call: [bits_put, entry_set, 0, { "+": [sol.def_count, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+      # round robin from the entry (the highest id) down, until nothing changes
+      - decl: [changed, bool, true]
+      - while:
+          condition: changed
+          body:
+            - set: [changed, false]
+            - set: [sol.rounds, { "+": [sol.rounds, 1] }]
+            - decl: [bid, i32, { "-": [cfg.block_count, 1] }]
+            - while:
+                condition: { gte: [bid, 0] }
+                body:
+                  - decl: [base, i32, { "*": [bid, words] }]
+                  - decl: [wix, i32, 0]
+                  - while:
+                      condition: { lt: [wix, words] }
+                      body:
+                        - decl: [acc, i64, 0]
+                        - if: { condition: { eq: [bid, cfg.entry] }, then: [{ set: [acc, { at: [entry_set, wix] }] }] }
+                        - decl: [edge, i32, { at: [cfg.pred_head, bid] }]
+                        - while:
+                            condition: { gte: [edge, 0] }
+                            body:
+                              - set: [acc, { bor: [acc, { at: [sol.out_bits, { "+": [{ "*": [{ at: [cfg.pred_from, edge] }, words] }, wix] }] }] }]
+                              - set: [edge, { at: [cfg.pred_next, edge] }]
+                        - idx: [sol.in_bits, { "+": [base, wix] }, acc]
+                        - idx: [set, wix, acc]
+                        - set: [wix, { "+": [wix, 1] }]
+                  - call: [reaching_block, cfg, sol, set, bid]
+                  - set: [wix, 0]
+                  - while:
+                      condition: { lt: [wix, words] }
+                      body:
+                        - if:
+                            condition: { neq: [{ at: [sol.out_bits, { "+": [base, wix] }] }, { at: [set, wix] }] }
+                            then:
+                              - idx: [sol.out_bits, { "+": [base, wix] }, { at: [set, wix] }]
+                              - set: [changed, true]
+                        - set: [wix, { "+": [wix, 1] }]
+                  - set: [bid, { "-": [bid, 1] }]
+      - return: sol
+
+# The reads of a local that its entry state (no value) may still reach: the
+# event indexes, in block order.  Parameters and escaped variables are left out.
+- def:
+    name: reaching_unset_reads
+    args: [[cfg, ref<FlowCfg>], [sol, ref<ReachingDefs>]]
+    return: list<i32>
+    body:
+      - decl: [hits, list<i32>]
+      - if: { condition: { eq: [sol.words, 0] }, then: [{ return: hits }] }
+      - decl: [words, i32, sol.words]
+      - decl: [zero, i64, 0]
+      - decl: [set, list<i64>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, words] }
+          body:
+            - call: [set.push, zero]
+            - set: [idx, { "+": [idx, 1] }]
+      - decl: [bid, i32, { "-": [cfg.block_count, 1] }]
+      - while:
+          condition: { gte: [bid, 0] }
+          body:
+            - decl: [wix, i32, 0]
+            - while:
+                condition: { lt: [wix, words] }
+                body:
+                  - idx: [set, wix, { at: [sol.in_bits, { "+": [{ "*": [bid, words] }, wix] }] }]
+                  - set: [wix, { "+": [wix, 1] }]
+            - decl: [eix, i32, { at: [cfg.ev_first, bid] }]
+            - decl: [end, i32, { at: [cfg.ev_end, bid] }]
+            - while:
+                condition: { lt: [eix, end] }
+                body:
+                  - decl: [var, i32, { at: [cfg.ev_var, eix] }]
+                  - decl: [def, i32, { at: [sol.event_def, eix] }]
+                  - if:
+                      condition: { gte: [def, 0] }
+                      then:
+                        - call: [reaching_define, sol, set, 0, var, def]
+                  - if:
+                      condition: { "&&": [{ eq: [{ at: [cfg.ev_kind, eix] }, 1] }, { gte: [var, 0] }, { lt: [var, cfg.var_decl.len] }] }
+                      then:
+                        - if:
+                            condition: { "&&": [{ eq: [{ at: [cfg.var_param, var] }, 0] }, { eq: [{ at: [sol.escaped, var] }, 0] }, { call: [bits_has, set, 0, { "+": [sol.def_count, var] }] }] }
+                            then:
+                              - call: [hits.push, eix]
+                  - set: [eix, { "+": [eix, 1] }]
+            - set: [bid, { "-": [bid, 1] }]
+      - return: hits
+
+# The flow analyses of one function, for callers that hold an object.
+- class:
+    name: FlowAnalysis
+    methods:
+      - def:
+          name: reaching
+          args: [[cfg, ref<FlowCfg>]]
+          return: ReachingDefs
+          body:
+            - return: { call: [reaching_solve, cfg] }
+
+      - def:
+          name: unset_reads
+          args: [[cfg, ref<FlowCfg>], [sol, ref<ReachingDefs>]]
+          return: list<i32>
+          body:
+            - return: { call: [reaching_unset_reads, cfg, sol] }

@@ -1,0 +1,5 @@
+bad_data_global.cpp:8:18
+bad_data_local.cpp:7:16
+bad_form_lambda.cpp:5:36
+bad_form_method.cpp:5:22
+bad_form_tmpl.cpp:6:19

@@ -50,7 +50,9 @@ to be defined; do not treat anything below as a spec.
   database, planner, scanner; `src/frontend` the `Frontend` interface (only a stub
   so far); `src/ir` the own IR; `src/metrics` metric providers; `src/rules` the
   `Rule` interface, registry and rules; `src/report` findings and output formats;
-  `src/fix` automatic fixes (`--fix`, doc/autofix.md); `src/format` the formatter
+  `src/flow` the flow analyses on the control flow
+  graph the frontend exports (`IrDecl.cfg`, doc/ir.md section 6; `oculus flow-stats`
+  measures them); `src/fix` automatic fixes (`--fix`, doc/autofix.md); `src/format` the formatter
   (`oculus format`, our own lexer and layout, doc/autofix.md section 5); `src/testgen`
   unit test generation (`oculus testgen`, prototype on a branch, doc/testgen.md).
 - Imports are written relative to the repository root.
@@ -73,7 +75,9 @@ to be defined; do not treat anything below as a spec.
   the end-to-end checks against `tests/e2e/` and `tests/run_catalog.sh` for both
   frontends (`inproc`, `json`): the bad and good
   examples of each implemented rule, copied from coding-rules into `tests/catalog/` with
-  `tools/sync_catalog_tests.sh`.
+  `tools/sync_catalog_tests.sh`. Variants Oculus does not find yet are listed in
+  `expected_missing.txt`, its false findings in `known_false.txt` of the test case;
+  recall and precision per rule, Juliet and the clang-tidy comparison: `doc/bench/README.md`.
 - Helper tools: no Python. A helper is an `oculus` subcommand when it belongs to
   the product (`oculus split-db`), otherwise an AIML script run through the JIT
   (`aiml tools/gen_shim_header.aiml -- ARGS`); shell scripts only as thin drivers.

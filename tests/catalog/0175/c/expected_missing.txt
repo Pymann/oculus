@@ -1,0 +1,5 @@
+bad_call_fptr.c:8:30
+bad_call_helper.c:12:23
+bad_data_alias.c:8:30
+bad_data_field.c:12:52
+bad_data_global.c:5:19

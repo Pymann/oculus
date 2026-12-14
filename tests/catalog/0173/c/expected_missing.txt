@@ -1,0 +1,9 @@
+bad_call_helper.c:15:10
+bad_call_xfile.c:13:10
+bad_call_xfile_impl.c:14:10
+bad_data_alias.c:10:10
+bad_data_elem.c:10:10
+bad_data_field.c:14:10
+bad_flow_branch.c:18:10
+bad_flow_loop.c:13:10
+bad_flow_switch.c:21:10

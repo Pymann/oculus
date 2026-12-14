@@ -1,3 +1,15 @@
 bad.c:6:24
 bad_shapes.c:7:25
 bad_shapes.c:13:29
+bad_flow_branch.c:10:25
+bad_flow_loop.c:8:28
+bad_flow_early.c:10:34
+bad_call_helper.c:11:20
+bad_call_wrap.c:12:30
+bad_call_xfile.c:9:30
+bad_call_xfile_impl.c:9:33
+bad_data_field.c:10:30
+bad_data_global.c:7:40
+bad_data_param.c:5:24
+bad_data_source.c:7:32
+bad_form_macro.c:8:24

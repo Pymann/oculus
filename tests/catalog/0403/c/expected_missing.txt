@@ -1,0 +1,10 @@
+bad_call_fptr.c:9:34
+bad_call_helper.c:13:33
+bad_call_wrap.c:19:31
+bad_data_elem.c:10:39
+bad_data_field.c:13:50
+bad_data_local.c:9:32
+bad_flow_branch.c:9:36
+bad_flow_line.c:10:31
+bad_flow_line2.c:13:5
+bad_form_macro.c:10:35

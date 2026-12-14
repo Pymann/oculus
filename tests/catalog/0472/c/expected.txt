@@ -1,1 +1,12 @@
 bad.c:4:5
+bad_flow_branch.c:5:9
+bad_flow_loop.c:7:9
+bad_call_direct.c:6:18
+bad_call_memset.c:6:18
+bad_call_helper.c:3:5
+bad_call_xfile.c:3:5
+bad_data_global.c:5:5
+bad_data_field.c:9:5
+bad_data_elem.c:6:9
+bad_data_alias.c:5:5
+bad_call_strtok.c:6:32

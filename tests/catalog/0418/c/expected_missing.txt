@@ -1,0 +1,2 @@
+bad_data_alias.c:6:5
+bad_form_macro.c:7:20

@@ -3,3 +3,15 @@ bad_forms.c:13:12
 bad_forms.c:19:10
 bad_forms.c:25:13
 bad_forms.c:31:12
+bad_flow_branch.c:13:16
+bad_flow_loop.c:11:44
+bad_flow_switch.c:17:12
+bad_flow_goto.c:19:51
+bad_flow_corr.c:10:17
+bad_call_helper.c:17:12
+bad_call_xfile.c:13:12
+bad_call_xfile_impl.c:13:12
+bad_call_direct.c:7:16
+bad_data_field.c:12:5
+bad_data_global.c:8:12
+bad_data_alias.c:9:18

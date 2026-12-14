@@ -1,1 +1,12 @@
 bad.c:7:18
+bad_form_float.c:9:18
+bad_form_short.c:7:19
+bad_form_uchar.c:9:22
+bad_form_bool.c:10:13
+bad_form_alias.c:9:24
+bad_form_macro.c:9:20
+bad_flow_switch.c:11:27
+bad_flow_branch.c:9:18
+bad_call_helper.c:5:12
+bad_data_field.c:13:17
+bad_data_field.c:14:19

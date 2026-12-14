@@ -1,1 +1,14 @@
 bad.c:7:21
+bad_data_param.c:5:26
+bad_data_elem.c:7:21
+bad_data_field.c:10:20
+bad_data_signed.c:5:20
+bad_data_int.c:7:20
+bad_flow_loop.c:6:33
+bad_flow_branch.c:10:20
+bad_call_helper.c:10:20
+bad_call_getc.c:11:21
+bad_call_xfile.c:12:20
+bad_call_xfile_impl.c:12:20
+bad_form_macro.c:7:25
+bad_form_macro.c:7:50

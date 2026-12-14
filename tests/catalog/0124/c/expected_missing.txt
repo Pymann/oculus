@@ -1,0 +1,6 @@
+bad_call_fptr.c:7:19
+bad_call_xfile.c:7:17
+bad_data_alias.c:7:17
+bad_data_elem.c:6:17
+bad_flow_branch.c:13:17
+bad_flow_loop.c:9:23

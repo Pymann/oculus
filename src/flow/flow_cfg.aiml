@@ -1,0 +1,295 @@
+# The control flow graph of one function as the flow analyses read it
+# (doc/ir.md section 6).  The frontend writes it as text into IrDecl.cfg
+# (worker/cfg_export.h describes the lines); `cfg_parse` turns that text into flat
+# integer lists, so an analysis works on indexes only.
+#
+# Blocks are named by their id (0 .. block_count - 1).  The successors of block
+# `bid` are the chain `succ_head[bid]`, `succ_next[...]` over `succ_to`; its
+# predecessors the same over `pred_head`, `pred_next`, `pred_from`.  Its events
+# are the range `ev_first[bid]` .. `ev_end[bid]` - 1 of the event lists, in the
+# order they are evaluated.  Variables are named by their index in the function
+# (0 .. var_decl.len - 1); `var_decl` is the declaration's uid in the unit.
+#
+# Event kinds (ev_kind): 0 a definition (ev_one its class, ev_two the argument of
+# the class), 1 a read, 2 an escape, 3 a dereference, 4 the variable is an
+# argument (ev_one the callee's declaration, ev_two the argument's index), 5
+# memory may change (ev_var is 1 for a call into the project, else 0), 6 the
+# pointer is the operand of delete, 7 its value goes where the events do not
+# follow it, 8 the function returns (ev_var the returned variable or -1).  A dereference has the place where the
+# variable is named in ev_one (line) and ev_two (column).
+#
+# A block that ends in a branch on a condition has cond_form > 0: cond_true and
+# cond_false are the successors when the condition holds and when not (-1 dead);
+# form 1 variable cond_ref is not zero, 2 it equals cond_value, 3 it is less, 4 it
+# is greater, 5 the expression with key cond_ref holds.  key_purity is 1 for an
+# expression that reads only variables (the pairs keyvar_key, keyvar_var), 2 when
+# it reads other memory too; when it compares two variables key_op is 1 <, 2 <=,
+# 3 >, 4 >=, 5 ==, 6 != and key_left, key_right are the variables.
+#
+# Form 6 says that any member of group cond_ref holds, form 7 that all do; the
+# members are the rows of group_id, each a condition of form 1 to 5
+# (group_form, group_ref, group_value), negated when group_not is 1.
+#
+# A block that ends in a switch on a variable has switch_var >= 0: the triples
+# case_block, case_target, case_value give the successor of each case constant,
+# switch_other[bid] the successor of every other value (-1 none).
+
+- model:
+    name: FlowCfg
+    fields:
+      - [block_count, i32, 0]
+      - [entry, i32, -1]
+      - [exit, i32, -1]
+      - [var_decl, list<i32>]
+      - [var_param, list<i32>]
+      # 1 a pointer, 2 an integer, 0 another scalar
+      - [var_type, list<i32>]
+      - [succ_head, list<i32>]
+      - [succ_next, list<i32>]
+      - [succ_to, list<i32>]
+      - [pred_head, list<i32>]
+      - [pred_next, list<i32>]
+      - [pred_from, list<i32>]
+      - [ev_first, list<i32>]
+      - [ev_end, list<i32>]
+      - [ev_kind, list<i32>]
+      - [ev_var, list<i32>]
+      - [ev_line, list<i32>]
+      - [ev_col, list<i32>]
+      - [ev_one, list<i32>]
+      - [ev_two, list<i32>]
+      - [cond_form, list<i32>]
+      - [cond_true, list<i32>]
+      - [cond_false, list<i32>]
+      - [cond_ref, list<i32>]
+      - [cond_value, list<i32>]
+      - [key_purity, list<i32>]
+      - [keyvar_key, list<i32>]
+      - [keyvar_var, list<i32>]
+      - [key_op, list<i32>]
+      - [key_left, list<i32>]
+      - [key_right, list<i32>]
+      - [group_id, list<i32>]
+      - [group_form, list<i32>]
+      - [group_ref, list<i32>]
+      - [group_value, list<i32>]
+      - [group_not, list<i32>]
+      - [switch_var, list<i32>]
+      - [switch_other, list<i32>]
+      - [case_block, list<i32>]
+      - [case_target, list<i32>]
+      - [case_value, list<i32>]
+
+- def:
+    name: cfg_number
+    args: [[text, string]]
+    return: i32
+    body:
+      - return: { call: [text.parse_i32] }
+
+# Field `pos` of a line as a number, `fallback` when the line is shorter.
+- def:
+    name: cfg_field
+    args: [[parts, list<string>], [pos, i32], [fallback, i32]]
+    return: i32
+    body:
+      - if: { condition: { gte: [pos, parts.len] }, then: [{ return: fallback }] }
+      - decl: [text, string, { at: [parts, pos] }]
+      - if: { condition: { eq: [text.len, 0] }, then: [{ return: fallback }] }
+      - return: { call: [text.parse_i32] }
+
+- def:
+    name: cfg_add_edge
+    args: [[cfg, ref<FlowCfg>], [source, i32], [target, i32]]
+    return: void
+    body:
+      - if: { condition: { "||": [{ lt: [source, 0] }, { gte: [source, cfg.block_count] }, { lt: [target, 0] }, { gte: [target, cfg.block_count] }] }, then: [{ return: null }] }
+      - call: [cfg.succ_to.push, target]
+      - call: [cfg.succ_next.push, { at: [cfg.succ_head, source] }]
+      - idx: [cfg.succ_head, source, { "-": [cfg.succ_to.len, 1] }]
+      - call: [cfg.pred_from.push, source]
+      - call: [cfg.pred_next.push, { at: [cfg.pred_head, target] }]
+      - idx: [cfg.pred_head, target, { "-": [cfg.pred_from.len, 1] }]
+
+# The lists of a C line: `blocks` empty blocks.
+- def:
+    name: cfg_start
+    args: [[cfg, ref<FlowCfg>], [parts, list<string>]]
+    return: void
+    body:
+      - set: [cfg.block_count, { call: [cfg_field, parts, 1, 0] }]
+      - set: [cfg.entry, { call: [cfg_field, parts, 2, -1] }]
+      - set: [cfg.exit, { call: [cfg_field, parts, 3, -1] }]
+      - decl: [bix, i32, 0]
+      - while:
+          condition: { lt: [bix, cfg.block_count] }
+          body:
+            - call: [cfg.succ_head.push, -1]
+            - call: [cfg.pred_head.push, -1]
+            - call: [cfg.ev_first.push, 0]
+            - call: [cfg.ev_end.push, 0]
+            - call: [cfg.cond_form.push, 0]
+            - call: [cfg.cond_true.push, -1]
+            - call: [cfg.cond_false.push, -1]
+            - call: [cfg.cond_ref.push, 0]
+            - call: [cfg.cond_value.push, 0]
+            - call: [cfg.switch_var.push, -1]
+            - call: [cfg.switch_other.push, -1]
+            - set: [bix, { "+": [bix, 1] }]
+
+# A V line and an X line.
+- def:
+    name: cfg_names
+    args: [[cfg, ref<FlowCfg>], [parts, list<string>], [tag, i32]]
+    return: void
+    body:
+      - if:
+          condition: { "&&": [{ eq: [tag, 1] }, { gte: [parts.len, 4] }] }
+          then:
+            - call: [cfg.var_decl.push, { call: [cfg_field, parts, 2, -1] }]
+            - decl: [kinds, string, "lp"]
+            - call: [cfg.var_param.push, { call: [kinds.index_of, { at: [parts, 3] }] }]
+            - decl: [type, i32, 0]
+            - decl: [types, string, "fpi"]
+            - if: { condition: { gte: [parts.len, 5] }, then: [{ set: [type, { call: [types.index_of, { at: [parts, 4] }] }] }] }
+            - if: { condition: { lt: [type, 0] }, then: [{ set: [type, 0] }] }
+            - call: [cfg.var_type.push, type]
+      - if:
+          condition: { "&&": [{ eq: [tag, 10] }, { gte: [parts.len, 3] }] }
+          then:
+            - decl: [key, i32, { call: [cfg_field, parts, 1, -1] }]
+            - while:
+                condition: { lte: [cfg.key_purity.len, key] }
+                body:
+                  - call: [cfg.key_purity.push, 0]
+                  - call: [cfg.key_op.push, 0]
+                  - call: [cfg.key_left.push, -1]
+                  - call: [cfg.key_right.push, -1]
+            - if:
+                condition: { gte: [key, 0] }
+                then:
+                  - idx: [cfg.key_purity, key, { call: [cfg_field, parts, 2, 0] }]
+                  - idx: [cfg.key_op, key, { call: [cfg_field, parts, 4, 0] }]
+                  - idx: [cfg.key_left, key, { call: [cfg_field, parts, 5, -1] }]
+                  - idx: [cfg.key_right, key, { call: [cfg_field, parts, 6, -1] }]
+            - decl: [reads, string, ""]
+            - if: { condition: { gte: [parts.len, 4] }, then: [{ set: [reads, { at: [parts, 3] }] }] }
+            - if:
+                condition: { "&&": [{ gte: [key, 0] }, { gt: [reads.len, 0] }] }
+                then:
+                  - decl: [names, list<string>, { call: [reads.split, ","] }]
+                  - decl: [nix, i32, 0]
+                  - while:
+                      condition: { lt: [nix, names.len] }
+                      body:
+                        - call: [cfg.keyvar_key.push, key]
+                        - call: [cfg.keyvar_var.push, { call: [cfg_number, { at: [names, nix] }] }]
+                        - set: [nix, { "+": [nix, 1] }]
+
+# A B line: the block and its successors; the block's id, -1 when out of range.
+- def:
+    name: cfg_block
+    args: [[cfg, ref<FlowCfg>], [parts, list<string>]]
+    return: i32
+    body:
+      - decl: [current, i32, { call: [cfg_field, parts, 1, -1] }]
+      - if: { condition: { "||": [{ lt: [current, 0] }, { gte: [current, cfg.block_count] }] }, then: [{ return: -1 }] }
+      - idx: [cfg.ev_first, current, cfg.ev_kind.len]
+      - idx: [cfg.ev_end, current, cfg.ev_kind.len]
+      - decl: [targets, string, ""]
+      - if: { condition: { gte: [parts.len, 3] }, then: [{ set: [targets, { at: [parts, 2] }] }] }
+      - if:
+          condition: { gt: [targets.len, 0] }
+          then:
+            - decl: [nexts, list<string>, { call: [targets.split, ","] }]
+            - decl: [nix, i32, 0]
+            - while:
+                condition: { lt: [nix, nexts.len] }
+                body:
+                  - call: [cfg_add_edge, cfg, current, { call: [cfg_number, { at: [nexts, nix] }] }]
+                  - set: [nix, { "+": [nix, 1] }]
+      - return: current
+
+# A W line of block `bid`.
+- def:
+    name: cfg_switch
+    args: [[cfg, ref<FlowCfg>], [parts, list<string>], [bid, i32]]
+    return: void
+    body:
+      - idx: [cfg.switch_var, bid, { call: [cfg_field, parts, 1, -1] }]
+      - idx: [cfg.switch_other, bid, { call: [cfg_field, parts, 3, -1] }]
+      - decl: [listed, string, { at: [parts, 2] }]
+      - if: { condition: { eq: [listed.len, 0] }, then: [{ return: null }] }
+      - decl: [cases, list<string>, { call: [listed.split, ","] }]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, cases.len] }
+          body:
+            - decl: [one, string, { at: [cases, idx] }]
+            - decl: [pair, list<string>, { call: [one.split, ":"] }]
+            - if:
+                condition: { eq: [pair.len, 2] }
+                then:
+                  - call: [cfg.case_block.push, bid]
+                  - call: [cfg.case_target.push, { call: [cfg_number, { at: [pair, 0] }] }]
+                  - call: [cfg.case_value.push, { call: [cfg_number, { at: [pair, 1] }] }]
+            - set: [idx, { "+": [idx, 1] }]
+
+# The graph of one IrDecl.cfg text; block_count 0 when the text holds none.
+- def:
+    name: cfg_parse
+    args: [[text, string]]
+    return: FlowCfg
+    body:
+      - decl: [cfg, FlowCfg]
+      - if: { condition: { eq: [text.len, 0] }, then: [{ return: cfg }] }
+      - decl: [lines, list<string>, { call: [text.split, "\n"] }]
+      - decl: [current, i32, -1]
+      # the event tags in the order of their kinds, and the other line tags
+      - decl: [events, string, "DUARPHFEQ"]
+      - decl: [tags, string, "CVBTXWG"]
+      - decl: [lix, i32, 0]
+      - while:
+          condition: { lt: [lix, lines.len] }
+          body:
+            - decl: [line, string, { at: [lines, lix] }]
+            - set: [lix, { "+": [lix, 1] }]
+            - if:
+                condition: { gt: [line.len, 1] }
+                then:
+                  - decl: [parts, list<string>, { call: [line.split, ";"] }]
+                  - decl: [kind, i32, { call: [events.index_of, { at: [parts, 0] }] }]
+                  - decl: [tag, i32, -1]
+                  - if: { condition: { lt: [kind, 0] }, then: [{ set: [tag, { call: [tags.index_of, { at: [parts, 0] }] }] }] }
+                  - if: { condition: { "&&": [{ eq: [tag, 0] }, { gte: [parts.len, 4] }] }, then: [{ call: [cfg_start, cfg, parts] }] }
+                  - if: { condition: { eq: [tag, 1] }, then: [{ call: [cfg_names, cfg, parts, 1] }] }
+                  - if: { condition: { eq: [tag, 4] }, then: [{ call: [cfg_names, cfg, parts, 10] }] }
+                  - if: { condition: { "&&": [{ eq: [tag, 2] }, { gte: [parts.len, 2] }] }, then: [{ set: [current, { call: [cfg_block, cfg, parts] }] }] }
+                  - if:
+                      condition: { "&&": [{ gte: [kind, 0] }, { gte: [current, 0] }, { gte: [parts.len, 4] }] }
+                      then:
+                        - call: [cfg.ev_kind.push, kind]
+                        - call: [cfg.ev_var.push, { call: [cfg_field, parts, 1, -1] }]
+                        - call: [cfg.ev_line.push, { call: [cfg_field, parts, 2, 0] }]
+                        - call: [cfg.ev_col.push, { call: [cfg_field, parts, 3, 0] }]
+                        - call: [cfg.ev_one.push, { call: [cfg_field, parts, 4, 0] }]
+                        - call: [cfg.ev_two.push, { call: [cfg_field, parts, 5, 0] }]
+                        - idx: [cfg.ev_end, current, cfg.ev_kind.len]
+                  - if:
+                      condition: { "&&": [{ eq: [tag, 3] }, { gte: [current, 0] }, { gte: [parts.len, 6] }] }
+                      then:
+                        - idx: [cfg.cond_true, current, { call: [cfg_field, parts, 1, -1] }]
+                        - idx: [cfg.cond_false, current, { call: [cfg_field, parts, 2, -1] }]
+                        - idx: [cfg.cond_form, current, { call: [cfg_field, parts, 3, 0] }]
+                        - idx: [cfg.cond_ref, current, { call: [cfg_field, parts, 4, 0] }]
+                        - idx: [cfg.cond_value, current, { call: [cfg_field, parts, 5, 0] }]
+                  - if: { condition: { "&&": [{ eq: [tag, 5] }, { gte: [current, 0] }, { gte: [parts.len, 4] }] }, then: [{ call: [cfg_switch, cfg, parts, current] }] }
+                  - if:
+                      condition: { "&&": [{ eq: [tag, 6] }, { gte: [parts.len, 6] }] }
+                      then:
+                        - call: [cfg.group_id.push, { call: [cfg_field, parts, 1, -1] }]
+                        - call: [cfg.group_form.push, { call: [cfg_field, parts, 2, 0] }]
+                        - call: [cfg.group_ref.push, { call: [cfg_field, parts, 3, 0] }]
+                        - call: [cfg.group_value.push, { call: [cfg_field, parts, 4, 0] }]
+                        - call: [cfg.group_not.push, { call: [cfg_field, parts, 5, 0] }]
+      - return: cfg

@@ -1,1 +1,10 @@
 bad.cpp:8:13
+bad_flow_do.cpp:7:13
+bad_flow_for_body.cpp:7:13
+bad_flow_for_two.cpp:6:13
+bad_flow_for_step.cpp:6:13
+bad_flow_nested.cpp:10:17
+bad_form_method.cpp:11:17
+bad_form_lambda.cpp:9:17
+bad_form_tmpl.cpp:9:13
+bad_form_iterator_while.cpp:11:13

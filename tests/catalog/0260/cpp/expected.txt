@@ -1,1 +1,11 @@
 bad.cpp:3:9
+bad_data_global.cpp:2:5
+bad_data_string.cpp:5:17
+bad_data_pointer.cpp:3:10
+bad_flow_branch.cpp:3:9
+bad_flow_loop.cpp:3:9
+bad_form_auto.cpp:3:10
+bad_form_alias.cpp:5:11
+bad_form_method.cpp:5:13
+bad_form_tmpl.cpp:4:7
+bad_form_lambda.cpp:4:13

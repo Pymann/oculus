@@ -1,2 +1,11 @@
 bad.c:6:9
 bad_two_counters.c:3:24
+bad_flow_branch.c:6:13
+bad_flow_switch.c:7:13
+bad_data_cond_side.c:4:21
+bad_data_cond_modified.c:7:13
+bad_data_step_var.c:7:9
+bad_data_alias.c:8:13
+bad_call_helper.c:12:9
+bad_form_init_other.c:5:19
+bad_form_macro.c:8:13

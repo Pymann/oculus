@@ -1,2 +1,12 @@
 bad.cpp:3:14
 bad_array.cpp:3:5
+bad_flow_branch.cpp:3:14
+bad_flow_switch.cpp:3:14
+bad_flow_early.cpp:3:5
+bad_flow_loop.cpp:3:5
+bad_data_pointer.cpp:3:14
+bad_data_aggregate.cpp:3:14
+bad_form_default.cpp:3:5
+bad_form_second.cpp:4:14
+bad_call_helper.cpp:3:5
+bad_form_tmpl.cpp:4:14

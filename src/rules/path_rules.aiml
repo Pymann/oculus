@@ -1,0 +1,132 @@
+# OC-0422 no_null_dereference, OC-0447 no_use_after_free and OC-0172
+# release_resources (catalogue in
+# Pymann/coding-rules): the path engine (src/flow/path_engine.aiml) on the control
+# flow graph of every function of the unit; what the library functions do comes
+# from src/flow/library_model.aiml.
+
+- import: "src/ir/ir.aiml"
+- import: "src/report/finding.aiml"
+- import: "src/rules/rule.aiml"
+- import: "src/rules/rule_kit.aiml"
+- import: "src/flow/path_engine.aiml"
+- import: "src/flow/library_model.aiml"
+
+# The messages of the engine's hits by reason (1 .. 6); "" for another reason.
+- def:
+    name: path_message
+    args: [[reason, i32]]
+    return: string
+    body:
+      - decl: [texts, list<string>, ["", "this pointer may be null here: it was set to null on a path that reaches this point without a test", "this pointer may be null here: a test before found it null, and that path reaches this point", "this pointer may be null here: it holds a value that is null in some cases (a result that is null on failure, a failed cast), without a test on this path", "the memory behind this pointer was released on a path that reaches this access", "this pointer was already released on a path that reaches this point; it is released a second time", "the function leaves here while it still holds memory or a stream it obtained; release it or hand it to the caller"]]
+      - if: { condition: { "||": [{ lt: [reason, 0] }, { gte: [reason, texts.len] }] }, then: [{ return: "" }] }
+      - return: { at: [texts, reason] }
+
+# The hits of the path engine in the unit's functions whose reason lies in
+# first .. last, as findings of rule `rule_id`.
+- def:
+    name: path_findings
+    args: [[unit, IrUnit], [rule_id, i32], [first, i32], [last, i32], [out, list<Finding>]]
+    return: void
+    body:
+      - decl: [engine, ptr<PathEngine>, { new: PathEngine }]
+      - decl: [facts, list<i32>]
+      - decl: [deref, list<i32>]
+      - decl: [release, list<i32>]
+      - call: [library_facts, unit, facts, deref, release]
+      - set: [engine.callee_facts, facts]
+      - set: [engine.callee_deref, deref]
+      - set: [engine.callee_release, release]
+      - decl: [seen, map<string:i32>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { lt: [idx, unit.info.decls.len] }
+          body:
+            - decl: [rec, ref<IrDecl>, { at: [unit.info.decls, idx] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - decl: [file_uid, i32, rec.name_pos.file_uid]
+            - decl: [user, bool, false]
+            - if:
+                condition: { "&&": [{ gt: [rec.cfg.len, 0] }, { gte: [file_uid, 0] }, { lt: [file_uid, unit.info.files.len] }] }
+                then:
+                  - decl: [file, ref<IrFile>, { at: [unit.info.files, file_uid] }]
+                  - set: [user, { eq: [{ call: [regex.search, "^(source|header)$", file.kind] }, 0] }]
+            - if:
+                condition: user
+                then:
+                  - decl: [cfg, FlowCfg, { call: [cfg_parse, rec.cfg] }]
+                  - call: [engine.run, cfg]
+                  - decl: [hid, i32, 0]
+                  - while:
+                      condition: { lt: [hid, engine.hit_event.len] }
+                      body:
+                        - decl: [event, i32, { at: [engine.hit_event, hid] }]
+                        - decl: [reason, i32, { at: [engine.hit_reason, hid] }]
+                        - set: [hid, { "+": [hid, 1] }]
+                        - decl: [where, IrPos]
+                        - set: [where.file_uid, file_uid]
+                        - set: [where.line, { at: [cfg.ev_line, event] }]
+                        - set: [where.column, { at: [cfg.ev_col, event] }]
+                        # a released pointer is reported where it is named
+                        - if:
+                            condition: { "&&": [{ gte: [reason, 4] }, { eq: [{ at: [cfg.ev_kind, event] }, 3] }, { gt: [{ at: [cfg.ev_one, event] }, 0] }] }
+                            then:
+                              - set: [where.line, { at: [cfg.ev_one, event] }]
+                              - set: [where.column, { at: [cfg.ev_two, event] }]
+                        - decl: [key, string, "${file_uid}:${where.line}:${where.column}"]
+                        - if:
+                            condition: { "&&": [{ gte: [reason, first] }, { lte: [reason, last] }, { gt: [where.line, 0] }, { eq: [{ call: [seen.has, key] }, false] }] }
+                            then:
+                              - call: [seen.set, key, 1]
+                              - call: [out.push, { call: [pos_finding, unit, where, rule_id, { call: [path_message, reason] }] }]
+      - free: [engine]
+
+- class:
+    name: NullDereferenceRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 422, "security.c90-.10.3.no_null_dereference", "A pointer is not dereferenced while it may be null", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [path_findings, unit, 422, 1, 3, out]
+
+- class:
+    name: UseAfterFreeRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 447, "security.c90-.14.1.no_use_after_free", "Memory is not accessed after it has been freed", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [path_findings, unit, 447, 4, 5, out]
+
+- class:
+    name: ReleaseResourcesRule
+    implements: [Rule]
+    methods:
+      - def:
+          name: spec
+          args: []
+          return: RuleSpec
+          body:
+            - return: { call: [rule_spec, 172, "safety.c90-.14.1.release_resources", "Every resource obtained from the library is released", "error", "c,c++"] }
+      - def:
+          name: check_unit
+          args: [[unit, IrUnit], [metrics, map<string:i32>], [setting, RuleSetting], [out, list<Finding>]]
+          return: void
+          body:
+            - call: [path_findings, unit, 172, 6, 6, out]

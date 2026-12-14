@@ -1,0 +1,4 @@
+bad_call_helper.c:17:5
+bad_call_wrap.c:12:24
+bad_call_xfile.c:6:5
+bad_data_field.c:14:19

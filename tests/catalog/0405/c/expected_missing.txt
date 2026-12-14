@@ -1,0 +1,7 @@
+bad_call_fptr.c:10:5
+bad_call_helper.c:9:5
+bad_data_alias.c:11:5
+bad_data_elem.c:10:5
+bad_data_param.c:8:5
+bad_flow_branch2.c:10:9
+bad_flow_line.c:10:5

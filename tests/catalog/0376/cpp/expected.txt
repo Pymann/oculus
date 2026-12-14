@@ -1,1 +1,10 @@
 bad.cpp:8:47
+bad_form_functor.cpp:9:9
+bad_call_fptr.cpp:8:5
+bad_data_global.cpp:9:16
+bad_data_field.cpp:10:40
+bad_form_io.cpp:8:9
+bad_form_hash.cpp:10:9
+bad_form_set.cpp:9:9
+bad_form_equal.cpp:10:37
+bad_form_tmpl.cpp:10:9

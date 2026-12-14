@@ -305,8 +305,36 @@ Edge     { to: BlockId, kind: normal|true|false|case|default|exception|
            noreturn|back, value: ConstValue? }
 ```
 
-- Built by Oculus from the node tree, not taken from the frontend; so it exists for
-  every frontend and stays valid after the AST is dropped.
+- Decision (2026-12-13): the graph is Clang's own (`clang::CFG`), written by the frontend
+  as text into `IrDecl.cfg` of every function definition (`worker/cfg_export.h`, the same
+  text from both frontends); the analyses on it are AIML (`src/flow`).  Building our own
+  graph from the node tree would repeat what Clang already gets right for C++ (temporaries,
+  destructors, short circuit, exceptions).  Nothing of Clang reaches the AIML side: the
+  text names blocks, variables (by `DeclId`) and events only.
+- State (2026-12-13): the text carries blocks, reachable successors and the events of
+  scalar automatic variables (definition, read, escape).  `src/flow/flow_cfg.aiml` reads
+  it, `src/flow/reaching_defs.aiml` solves reaching definitions on it.  Measured with
+  `oculus flow-stats` on a 16,000 line unit (7,491 functions, 32,608 blocks): export
+  0.9 s of 23 s frontend time, reading the graphs 65 ms, solving 7 ms.  The structure
+  below (elements as `NodeId`, edge kinds) is the target, not yet exported.
+- State (2026-12-13, path engine): the text also carries what a path analysis needs: the
+  class of every assigned value (constant, call result, copy, address, sometimes null),
+  dereferences, call arguments, points where memory may change, the condition each block
+  branches on (a variable against a constant, two variables, a keyed expression, groups
+  for the value of `&&` and `||` chains), switches with their case constants, and the
+  arms of a conditional as separate definitions.  `src/flow/path_engine.aiml` follows the
+  paths with up to 8 states per block; a condition drops the states it contradicts.
+  OC-0422 runs on it (`src/rules/path_rules.aiml`, with OC-0447 and OC-0172); the library facts it needs are
+  a table in `src/flow/library_model.aiml` until section 7 makes them data.  Open on
+  purpose until function summaries exist: a pointer passed to a project function is not
+  followed, and a null known from a test ends at a call into the project.  Fields of
+  records are not followed yet.  The engine also follows released pointers (free, delete,
+  a realloc that succeeded; copies share a symbol) and what a variable still holds of the
+  memory and streams a call obtained, up to every return.  The three former analyses of
+  the worker and their marks (`null_dereference`, `use_after_free`, `double_free`,
+  `unreleased_resource`; batches 88, 104 and 108 below) are gone: OC-0422, OC-0447 and
+  OC-0172 are computed by the engine.
+- A unit with compile errors gets no graphs.
 - `exception` edges from calls that may throw (by `ExceptSpec` and the library model)
   to the handlers, for chapter 17. `noreturn` edges for `abort`, `exit` and functions
   declared `noreturn`.

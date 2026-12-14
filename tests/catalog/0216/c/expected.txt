@@ -1,1 +1,9 @@
 bad.c:8:12
+bad_flow_branch.c:14:12
+bad_flow_loop.c:19:13
+bad_flow_early.c:12:17
+bad_flow_switch.c:18:13
+bad_flow_goto.c:21:9
+bad_form_macro.c:12:13
+bad_call_direct.c:9:17
+bad_form_not.c:10:13
