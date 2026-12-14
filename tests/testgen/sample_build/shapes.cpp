@@ -228,6 +228,31 @@ int run_command(const Command *cmd) {
     return cmd->code > 10 ? 2 : 0;
 }
 
+// a switch on a static_cast of a field: its case values are the field leaf's
+// branches
+enum NodeKind { NODE_INT = 3, NODE_TEXT = 9, NODE_LIST = 17 };
+struct TypeNode {
+    int kind;
+    int size;
+};
+
+int node_width(const TypeNode *nodes, int count, int idx) {
+    if (nodes == nullptr || idx < 0 || idx >= count) {
+        return -1;
+    }
+    const TypeNode &node = nodes[idx];
+    switch (static_cast<NodeKind>(node.kind)) {
+    case NODE_INT:
+        return 4;
+    case NODE_TEXT:
+        return 8;
+    case NODE_LIST:
+        return 16;
+    default:
+        return 0;
+    }
+}
+
 // a member the function casts: its kind leaf puts an object of each subclass
 // cast to there (stmt.head.kind: given, Word, Number)
 class Token {

@@ -402,7 +402,7 @@
                   - set: [cur, { call: [<.next_sibling.get, "${here}", 0] }]
             - return: out
 
-      # The node under parentheses and casts.
+      # The node under parentheses and casts (C casts, static_cast, T(x)).
       - def:
           name: strip
           args: [[uid, i32]]
@@ -413,7 +413,7 @@
                 condition: { gte: [cur, 0] }
                 body:
                   - decl: [one, ref<IrNode>, { at: [<.info.nodes, cur] }]
-                  - decl: [wrapper, bool, { eq: [{ call: [regex.search, "^(ParenExpr|ImplicitCastExpr|CStyleCastExpr|ConstantExpr)$", one.kind] }, 0] }]
+                  - decl: [wrapper, bool, { eq: [{ call: [regex.search, "^(ParenExpr|ImplicitCastExpr|CStyleCastExpr|CXXStaticCastExpr|CXXFunctionalCastExpr|ConstantExpr)$", one.kind] }, 0] }]
                   - if: { condition: { eq: [wrapper, false] }, then: [{ return: cur }] }
                   - decl: [kids, list<i32>, { call: [<.children_of, cur] }]
                   - if: { condition: { neq: [kids.len, 1] }, then: [{ return: cur }] }

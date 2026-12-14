@@ -394,6 +394,8 @@ sed -n '/^  classify:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'val
 sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'cmd.verb: { strings: \[.*"stop"\] }' || fail "shapes: no field leaves on the fixture of Command"
 sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 1 }' || fail "shapes: run_command never sees the verb stop"
 sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 2 }' || fail "shapes: run_command never sees a code above 10"
+# the cases of a switch on static_cast<NodeKind>(node.kind) are branches of nodes.kind
+sed -n '/^  node_width:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'nodes.kind: { .*branches: \[2, 3, 4, 8, 9, 10, 16, 17, 18\]' || fail "shapes: no case values for nodes.kind"
 # a member the function casts: a kind leaf with the subclasses it casts to
 sed -n '/^  classify_statement:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'stmt.head.kind: { enum: \[given, Word, Number\] }' || fail "shapes: no kind leaf for Statement::head"
 sed -n '/^  classify_statement:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 1 }' || fail "shapes: classify_statement never sees a Word"
