@@ -2,8 +2,3 @@ bad_call_helper.c:11:28
 bad_call_xfile.c:7:28
 bad_data_elem.c:10:43
 bad_data_field.c:13:27
-bad_data_local.c:4:21
-bad_flow_branch.c:11:21
-bad_flow_early.c:8:28
-bad_flow_loop.c:8:33
-bad_flow_switch.c:19:21

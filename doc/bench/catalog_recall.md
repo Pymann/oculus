@@ -4,7 +4,7 @@ Measured with `CATALOG_STATS` of `tests/run_catalog.sh` on 2026-12-13.
 Missing findings are listed per case in `tests/catalog/<id>/<lang>/expected_missing.txt`,
 false findings in `known_false.txt`.
 
-157 cases, 1484 expected findings, 762 found (recall 51 %), 22 false (precision 97 %).
+157 cases, 1484 expected findings, 777 found (recall 52 %), 22 false (precision 97 %).
 13 cases find every variant, 12 find none.
 
 | rule | lang | expected | found | recall | false | precision |
@@ -17,7 +17,7 @@ false findings in `known_false.txt`.
 | OC-0058 | cpp | 4 | 0 | 0 % | 0 | - |
 | OC-0060 | c | 13 | 5 | 38 % | 0 | 100 % |
 | OC-0060 | cpp | 4 | 3 | 75 % | 0 | 100 % |
-| OC-0091 | c | 13 | 4 | 31 % | 0 | 100 % |
+| OC-0091 | c | 13 | 9 | 69 % | 0 | 100 % |
 | OC-0091 | cpp | 4 | 4 | 100 % | 0 | 100 % |
 | OC-0095 | c | 16 | 13 | 81 % | 0 | 100 % |
 | OC-0095 | cpp | 5 | 4 | 80 % | 0 | 100 % |
@@ -35,7 +35,7 @@ false findings in `known_false.txt`.
 | OC-0135 | c | 14 | 5 | 36 % | 0 | 100 % |
 | OC-0135 | cpp | 5 | 2 | 40 % | 0 | 100 % |
 | OC-0138 | c | 12 | 6 | 50 % | 0 | 100 % |
-| OC-0172 | c | 14 | 10 | 71 % | 0 | 100 % |
+| OC-0172 | c | 14 | 12 | 86 % | 0 | 100 % |
 | OC-0172 | cpp | 4 | 4 | 100 % | 0 | 100 % |
 | OC-0173 | c | 13 | 4 | 31 % | 0 | 100 % |
 | OC-0173 | cpp | 4 | 0 | 0 % | 0 | - |
@@ -104,8 +104,8 @@ false findings in `known_false.txt`.
 | OC-0419 | c | 1 | 1 | 100 % | 0 | 100 % |
 | OC-0421 | c | 14 | 11 | 79 % | 0 | 100 % |
 | OC-0421 | cpp | 4 | 4 | 100 % | 0 | 100 % |
-| OC-0422 | c | 14 | 10 | 71 % | 0 | 100 % |
-| OC-0422 | cpp | 4 | 2 | 50 % | 0 | 100 % |
+| OC-0422 | c | 14 | 12 | 86 % | 0 | 100 % |
+| OC-0422 | cpp | 4 | 3 | 75 % | 0 | 100 % |
 | OC-0426 | c | 13 | 9 | 69 % | 0 | 100 % |
 | OC-0426 | cpp | 4 | 3 | 75 % | 0 | 100 % |
 | OC-0427 | c | 13 | 8 | 62 % | 0 | 100 % |
@@ -133,9 +133,9 @@ false findings in `known_false.txt`.
 | OC-0443 | cpp | 4 | 1 | 25 % | 0 | 100 % |
 | OC-0444 | c | 13 | 6 | 46 % | 0 | 100 % |
 | OC-0444 | cpp | 4 | 2 | 50 % | 0 | 100 % |
-| OC-0445 | c | 12 | 4 | 33 % | 0 | 100 % |
+| OC-0445 | c | 12 | 8 | 67 % | 0 | 100 % |
 | OC-0445 | cpp | 4 | 1 | 25 % | 0 | 100 % |
-| OC-0447 | c | 17 | 12 | 71 % | 0 | 100 % |
+| OC-0447 | c | 17 | 13 | 76 % | 0 | 100 % |
 | OC-0447 | cpp | 5 | 5 | 100 % | 0 | 100 % |
 | OC-0449 | c | 13 | 7 | 54 % | 0 | 100 % |
 | OC-0449 | cpp | 4 | 2 | 50 % | 0 | 100 % |

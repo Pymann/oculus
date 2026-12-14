@@ -356,6 +356,13 @@ for fe in inproc json; do
     expect "paths-clean/$fe" 0 - "$OCULUS" --frontend "$fe" --single-rule 422 tests/e2e/flow/paths_clean.c
     # released memory that is read (OC-0447) and a return that still holds memory or a stream (OC-0172)
     expect "paths-memory/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_memory.c 2>/dev/null | grep -E 'OC-(0447|0172|0422)' | cut -d: -f2-4 | tr -d ' ' | tr '\\n' ' ' | grep -qx '13:17:OC-0447 23:12:OC-0447 31:16:OC-0447 47:12:OC-0172 57:1:OC-0172 '"
+    # function summaries: helpers that return null, read through or release their argument or hand out memory;
+    # and helpers that do not return, only return for a non-null argument, or keep the pointer
+    expect "paths-calls/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_calls.c 2>/dev/null | grep -E 'OC-(0447|0172|0422)' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '19:5:OC-0422 31:22:OC-0422 43:12:OC-0447 60:12:OC-0172 '"
+    # divisors: zero on a path, behind a test that leaves zero in, after a loop that never ran, after a test that found zero
+    expect "paths-divide/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_divide.c 2>/dev/null | grep -E 'OC-0445' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '10:20:OC-0445 18:20:OC-0445 28:18:OC-0445 37:20:OC-0445 '"
+    # shift amounts: the width on a path, a test that allows the width, a loop that runs one too far
+    expect "paths-shift/$fe" 0 - sh -c "\"$OCULUS\" --frontend $fe tests/e2e/flow/paths_shift.c 2>/dev/null | grep -E 'OC-0091' | cut -d: -f2-4 | tr -d ' ' | sort | tr '\\n' ' ' | grep -qx '12:21:OC-0091 20:18:OC-0091 28:23:OC-0091 '"
 done
 
 # Without its JSON worker oculus must fail the unit, not report it clean.

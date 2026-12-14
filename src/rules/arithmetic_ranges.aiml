@@ -1,11 +1,13 @@
 # OC-0091, OC-0445 (catalogue in Pymann/coding-rules). They read marks that the
-# frontend sets (doc/ir.md): shift_out_of_range, zero_divisor, unchecked_divisor.
+# frontend sets (doc/ir.md): shift_out_of_range, zero_divisor, unchecked_divisor;
+# the path engine (src/rules/path_rules.aiml) adds what only a path shows.
 
 - import: "src/ir/ir.aiml"
 - import: "src/report/finding.aiml"
 - import: "src/rules/rule.aiml"
 - import: "src/rules/rule_kit.aiml"
 - import: "src/rules/lexical_comments.aiml"
+- import: "src/rules/path_rules.aiml"
 
 - class:
     name: ShiftRangeRule
@@ -23,6 +25,7 @@
           return: void
           body:
             - call: [mark_findings, unit, "shift_out_of_range", 91, "this shift amount is negative or not less than the width of the shifted type", out]
+            - call: [path_findings_new, unit, 91, 9, 10, out]
 
 - class:
     name: ZeroDivisorRule
@@ -41,3 +44,5 @@
           body:
             - call: [mark_findings, unit, "zero_divisor", 445, "this divisor is zero", out]
             - call: [mark_findings, unit, "unchecked_divisor", 445, "this divisor is a parameter that is never checked for zero", out]
+            # what the path engine finds, where the marks have nothing
+            - call: [path_findings_new, unit, 445, 7, 8, out]
