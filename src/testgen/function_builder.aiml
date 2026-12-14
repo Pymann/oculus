@@ -129,8 +129,10 @@
                     condition: rec.is_main
                     then:
                       - set: [<.model.has_main, true]
-                      - return: null
+                      # main(argc, argv) is called as oc_unit_main (src/testgen/main_builder.aiml)
+                      - if: { condition: { neq: [rec.param_count, 2] }, then: [{ return: null }] }
                 - decl: [made, TestFunction, { call: [<.build_function, rec] }]
+                - if: { condition: rec.is_main, then: [{ set: [made.callee, "oc_unit_main"] }] }
                 # two keys may give one identifier (`f<void ()>`, `f<void () noexcept>`)
                 - decl: [base_ident, string, made.ident]
                 - decl: [suffix, i32, 1]
@@ -273,6 +275,7 @@
                 - if: { condition: { gte: [{ call: [regex.search, "\\((lambda|unnamed|anonymous) ", canon.name] }, 0] }, then: [{ return: "type ${canon.name} cannot be written (a lambda or unnamed type)" }] }
                 - set: [group.ctype, written.name]
                 - if: { condition: <.model.cplusplus, then: [{ set: [group.ctype, canon.name] }] }
+                - if: { condition: { call: [<.main_parameter, par] }, then: [{ return: { call: [<.add_main_param, func, par, group, canon] } }] }
                 # a parameter without a name (unused): named by its position
                 - if:
                     condition: { eq: [par.name.len, 0] }

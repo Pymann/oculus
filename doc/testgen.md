@@ -388,6 +388,14 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   fake fixtures are what a stub returning a pointer to an abstract class of the
   project returns. A fake of a class in a namespace is declared in that
   namespace, where the types its methods name without qualification are found.
+- **main** (`src/testgen/main_builder.aiml`): the harness compiles the unit
+  with `main` renamed to `oc_unit_main`, and `main(int argc, char **argv)` is
+  tested like a function. `argv` holds the program name `oc_prog` and up to
+  two arguments, one text axis each (`argv1`, `argv2`: null leaves the
+  argument out, and the second with it); `argc` counts them and has no axis.
+  The texts are the usual ones plus every string literal the function compares
+  with anything, at most 40 (its subcommands and options: `"build"`,
+  `"--fast"`). A `main` without parameters is not tested.
 - **Private and protected methods** (and static ones) are tested like public
   ones, called through a pointer to the method: the harness declares a tag
   struct `oc_acc_<function>` with the pointer type and a friend `oc_open`, and

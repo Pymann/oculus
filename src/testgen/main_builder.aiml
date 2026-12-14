@@ -1,0 +1,89 @@
+# The command line of main (doc/testgen.md, "main"): a unit's
+# `main(int argc, char **argv)` is compiled as `oc_unit_main` and tested like
+# a function. argv holds the program name and up to two arguments, one text
+# axis each (null: the argument is left out, and the second with it); argc
+# counts them. The texts are the usual ones plus every string literal the
+# function compares with anything (its subcommands and options).
+
+- import: "src/ir/ir.aiml"
+- import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/type_shapes.aiml"
+
+- groupmethods:
+    group: TestgenBuild
+    instances:
+      - instance: builder
+        methods:
+          # A parameter of the unit's main.
+          - def:
+              name: main_parameter
+              args: [[par, IrDecl]]
+              return: bool
+              body:
+                - if: { condition: { eq: [{ call: [info_has_decl, <.info, par.parent_uid] }, false] }, then: [{ return: false }] }
+                - decl: [owner, ref<IrDecl>, { at: [<.info.decls, par.parent_uid] }]
+                - return: owner.is_main
+
+          # argc: no axis of its own (the count of argv); argv: two text axes.
+          - def:
+              name: add_main_param
+              args: [[func, ref<TestFunction>], [par, IrDecl], [group, TestParam], [canon, IrType]]
+              return: string
+              body:
+                - if:
+                    condition: canon.is_integer
+                    then:
+                      - set: [group.shape, ParamShape.main_count]
+                      - set: [group.count, 0]
+                      - call: [func.groups.push, group]
+                      - return: ""
+                - if: { condition: { eq: [canon.is_pointer, false] }, then: [{ return: "type ${canon.name} is not supported yet as a parameter of main" }] }
+                - decl: [words, TestAxis, { call: [<.text_axis, par] }]
+                - decl: [texts, list<string>, ["null"]]
+                - decl: [wix, i32, 0]
+                - while:
+                    condition: { lt: [wix, words.texts.len] }
+                    body:
+                      - decl: [one, string, { at: [words.texts, wix] }]
+                      - set: [wix, { "+": [wix, 1] }]
+                      - if: { condition: { eq: [{ call: [texts.contains, one] }, false] }, then: [{ call: [texts.push, one] }] }
+                - call: [<.scope_words, texts]
+                - set: [words.texts, texts]
+                - set: [words.name, "${par.name}1"]
+                - call: [func.params.push, words]
+                - decl: [second, TestAxis, { call: [<.text_axis, par] }]
+                - set: [second.texts, texts]
+                - set: [second.name, "${par.name}2"]
+                - call: [func.params.push, second]
+                - set: [group.shape, ParamShape.main_args]
+                - set: [group.count, 2]
+                - call: [func.groups.push, group]
+                - return: ""
+
+          # Adds the string literals of the function's comparisons to `texts`
+          # (at most 40).
+          - def:
+              name: scope_words
+              args: [[texts, list<string>]]
+              return: void
+              body:
+                - decl: [keys, list<string>, { call: [<.fscope.literal_map.keys] }]
+                - decl: [added, i32, 0]
+                - decl: [kix, i32, 0]
+                - while:
+                    condition: { "&&": [{ lt: [kix, keys.len] }, { lt: [added, 40] }] }
+                    body:
+                      - decl: [joined, string, { call: [<.fscope.literal_map.get, { at: [keys, kix] }, ""] }]
+                      - set: [kix, { "+": [kix, 1] }]
+                      - decl: [parts, list<string>, { call: [joined.split, "\n"] }]
+                      - decl: [pix, i32, 0]
+                      - while:
+                          condition: { "&&": [{ lt: [pix, parts.len] }, { lt: [added, 40] }] }
+                          body:
+                            - decl: [lit, string, { at: [parts, pix] }]
+                            - set: [pix, { "+": [pix, 1] }]
+                            - if:
+                                condition: { "&&": [{ gt: [lit.len, 0] }, { eq: [{ call: [texts.contains, lit] }, false] }] }
+                                then:
+                                  - call: [texts.push, lit]
+                                  - set: [added, { "+": [added, 1] }]

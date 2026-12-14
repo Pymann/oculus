@@ -394,6 +394,15 @@ sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q '
 sed -n '/^  run_command:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 2 }' || fail "shapes: run_command never sees a code above 10"
 sed -n '/^  count_spaces:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'len: { length_of: text }' || fail "shapes: count_spaces' len is not the length of text"
 grep -q 'count_spaces(.*strlen(arg\[0\].text)' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: count_spaces' len not from strlen"
+# main(argc, argv) as oc_unit_main: argc counts the arguments that are not null
+"$OCULUS" testgen --std c99 -o "$WORK/cli" "$SAMPLE_BUILD/cli.c" 2>/dev/null || fail "cli: generate: exit $?"
+grep -q 'argv1: { strings: \[null, .*"build", "--fast"\] }' "$WORK/cli/cli.yaml" || fail "cli: no argument axis with build and --fast"
+"$CC" -std=c99 -Wall -Wextra -Werror -c "$WORK/cli/oc_testrt.c" -o "$WORK/cli/oc_testrt.o" &&
+"$CC" -std=c99 -Wall -Wextra -Werror -I"$WORK/cli" -I"$SAMPLE_BUILD" \
+    "$WORK/cli/cli_harness.c" "$WORK/cli/oc_testrt.o" -o "$WORK/cli/cli_test" || fail "cli: build"
+(cd "$WORK/cli" && ./cli_test --suite cli.yaml --record --quiet) || fail "cli: record: exit $?"
+grep -q '^        - \[1, 1, 1, ' "$WORK/cli/cli.yaml" || fail "cli: main without arguments does not return 1"
+grep -q '^        - \[2, 2, 2, .*, 3\]' "$WORK/cli/cli.yaml" || fail "cli: main build / build --fast"
 # the project's own fixture (testgen.fixtures): Station from test_station() of
 # testgen.fixture_header, its null source still filled; base 5
 mkdir -p "$WORK/own"

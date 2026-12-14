@@ -7,7 +7,9 @@
 # constructors with arguments), src/testgen/factory_builder.aiml (structs
 # made by their factory), src/testgen/lambda_builder.aiml (lambdas through
 # their enclosing function) and src/testgen/subclass_builder.aiml (objects of
-# the subclasses of a class that cannot be built).
+# the subclasses of a class that cannot be built), src/testgen/member_fill.aiml
+# (the members of fixtures) and src/testgen/main_builder.aiml (main's
+# command line).
 
 - import: "src/testgen/model_builder.aiml"
 - import: "src/testgen/function_builder.aiml"
@@ -19,6 +21,7 @@
 - import: "src/testgen/lambda_builder.aiml"
 - import: "src/testgen/subclass_builder.aiml"
 - import: "src/testgen/member_fill.aiml"
+- import: "src/testgen/main_builder.aiml"
 
 - classgroup:
     name: TestgenBuild

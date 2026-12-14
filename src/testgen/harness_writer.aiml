@@ -422,6 +422,18 @@
       - decl: [group, TestParam, { at: [func.groups, gix] }]
       - decl: [first, i32, group.first]
       - decl: [local, string, "oc_p${gix}"]
+      # main's command line: the program name and the arguments that are not null
+      - if: { condition: { eq: [group.shape, ParamShape.main_count] }, then: [{ return: "oc_argc" }] }
+      - if:
+          condition: { eq: [group.shape, ParamShape.main_args] }
+          then:
+            - call: [decls.push, "    char *oc_argv[4] = { (char *)\"oc_prog\", 0, 0, 0 };"]
+            - call: [decls.push, "    int oc_argc = 1;"]
+            - call: [fills.push, "    if (arg[${first}].text != 0) {"]
+            - call: [fills.push, "        oc_argv[oc_argc++] = (char *)arg[${first}].text;"]
+            - call: [fills.push, "        if (arg[${first} + 1].text != 0) { oc_argv[oc_argc++] = (char *)arg[${first} + 1].text; }"]
+            - call: [fills.push, "    }"]
+            - return: "oc_argv"
       - if:
           condition: { eq: [group.shape, ParamShape.factory] }
           then:

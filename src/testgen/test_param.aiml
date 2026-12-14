@@ -61,7 +61,7 @@
 #                   class `inner`; through a pointer a null pointer leaf first
 - enum:
     name: ParamShape
-    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake, fixture, factory, std_text, std_vector, pointer_array, std_smart, std_optional, std_map, null_pointer, text_ref, std_words, std_pointers, subclass, pointer_ref]
+    values: [scalar, text, buffer, length, record, record_pointer, out_pointer, callback, global, scalar_ref, fake, fixture, factory, std_text, std_vector, pointer_array, std_smart, std_optional, std_map, null_pointer, text_ref, std_words, std_pointers, subclass, pointer_ref, main_count, main_args]
 
 # `ctype` is the type of the local the adapter builds (the struct, the pointed-to
 # scalar), `fields` the member path of each field leaf (".mode", ".sub.a").
