@@ -469,7 +469,7 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   subclass (`node.kind: { enum: [Literal, Variable] }`), each object comes from
   the subclass's fixture. At most 8 subclasses (24 tried), in declaration
   order; the subclasses the function `dynamic_cast`s to come first, even when
-  declared later (`op.kind: { enum: [StepLast, StepOne, ...] }`). The generator does not see the access of a base: a subclass that does
+  declared later, up to 16 of them (`op.kind: { enum: [StepLast, StepOne, ...] }`). The generator does not see the access of a base: a subclass that does
   not derive publicly gives a null pointer (`oc_upcast` of the runtime).
   A pointer to a class for which no fixture can be made is passed as null
   only (`pointer: [null]`) when the function tests it for null; otherwise the

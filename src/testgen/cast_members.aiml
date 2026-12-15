@@ -18,7 +18,7 @@
       - instance: builder
         methods:
           # The class definitions the current function casts to with
-          # dynamic_cast (each once, at most 8).
+          # dynamic_cast (each once, at most 16).
           - def:
               name: cast_classes
               args: []
@@ -27,7 +27,7 @@
                 - decl: [out, list<i32>]
                 - decl: [idx, i32, 0]
                 - while:
-                    condition: { "&&": [{ lt: [idx, <.fscope.scope.len] }, { lt: [out.len, 8] }] }
+                    condition: { "&&": [{ lt: [idx, <.fscope.scope.len] }, { lt: [out.len, 16] }] }
                     body:
                       - decl: [one, ref<IrNode>, { at: [<.fscope.info.nodes, { at: [<.fscope.scope, idx] }] }]
                       - set: [idx, { "+": [idx, 1] }]

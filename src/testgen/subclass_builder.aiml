@@ -51,7 +51,7 @@
 
           # The subclass fixtures `usual` of class `class_uid`, those the current
           # function dynamic_casts to first (src/testgen/cast_members.aiml, at
-          # most 8), then all of `usual`, whose fixtures are already written: a
+          # most 16), then all of `usual`, whose fixtures are already written: a
           # function that casts to a subclass declared late still gets its object.
           - def:
               name: cast_first
@@ -62,7 +62,7 @@
                 - decl: [casts, list<i32>, { call: [<.cast_classes] }]
                 - decl: [cix, i32, 0]
                 - while:
-                    condition: { "&&": [{ lt: [cix, casts.len] }, { lt: [out.len, 8] }] }
+                    condition: { "&&": [{ lt: [cix, casts.len] }, { lt: [out.len, 16] }] }
                     body:
                       - decl: [sub, i32, { at: [casts, cix] }]
                       - set: [cix, { "+": [cix, 1] }]
