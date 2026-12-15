@@ -552,11 +552,16 @@ public:
         if (speed == Speed::fast) {
             return 4;
         }
+        if (mode_ == Mode::strict) {
+            return 5;
+        }
         return 0;
     }
     Speed speed = Speed::slow;
 
 private:
+    enum class Mode { plain, strict };
+    Mode mode_ = Mode::plain;
     std::string kind_;
     bool active_ = false;
     int depth_;

@@ -54,11 +54,11 @@
                 - if: { condition: { eq: [{ call: [info_has_type, <.info, field.type_uid] }, false] }, then: [{ return: false }] }
                 - decl: [written, IrType, { at: [<.info.types, field.type_uid] }]
                 - if: { condition: { gte: [{ call: [regex.search, "^const |&$|\\*|\\[", written.name] }, 0] }, then: [{ return: false }] }
-                # a type of the class itself may be private: not spelled
-                - if: { condition: { gte: [{ call: [written.name.index_of, "${func.receiver}::"] }, 0] }, then: [{ return: false }] }
                 - decl: [canon_uid, i32, { call: [shape_canonical, <.info, field.type_uid] }]
                 - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: false }] }
                 - decl: [ftype, IrType, { at: [<.info.types, canon_uid] }]
+                # a type of the class itself may be private: spelled through decltype
+                - decl: [nested, bool, { "||": [{ gte: [{ call: [written.name.index_of, "${func.receiver}::"] }, 0] }, { gte: [{ call: [ftype.name.index_of, "${func.receiver}::"] }, 0] }] }]
                 - decl: [target, string, "this->${field.name}"]
                 - decl: [leaf, TestAxis]
                 - decl: [ctype, string, written.name]
@@ -96,11 +96,19 @@
                     then:
                       - decl: [tag, string, "oc_acc_OC_TAG_${field.name}"]
                       - call: [func.openers.push, "struct ${tag} {"]
-                      - call: [func.openers.push, "    using type = ${written.name} ${func.receiver}::*;"]
-                      - call: [func.openers.push, "    friend type oc_open(${tag});"]
-                      - call: [func.openers.push, "};"]
-                      - call: [func.openers.push, "template struct oc_opener<${tag}, &${func.receiver}::${field.name}>;"]
+                      - if:
+                          condition: nested
+                          then:
+                            - call: [func.openers.push, "    friend auto oc_open(${tag});"]
+                            - call: [func.openers.push, "};"]
+                            - call: [func.openers.push, "template struct oc_opener_auto<${tag}, &${func.receiver}::${field.name}>;"]
+                          else:
+                            - call: [func.openers.push, "    using type = ${written.name} ${func.receiver}::*;"]
+                            - call: [func.openers.push, "    friend type oc_open(${tag});"]
+                            - call: [func.openers.push, "};"]
+                            - call: [func.openers.push, "template struct oc_opener<${tag}, &${func.receiver}::${field.name}>;"]
                       - set: [place, "(oc_obj.*oc_open(${tag}()))"]
+                - if: { condition: { "&&": [nested, { neq: [ctype, "std::string"] }] }, then: [{ set: [ctype, "std::remove_reference_t<decltype(${place})>"] }] }
                 - decl: [group, TestParam]
                 - set: [group.name, place]
                 - set: [group.shape, ParamShape.global]

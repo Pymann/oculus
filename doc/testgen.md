@@ -366,7 +366,10 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   constant (its limits and those values). A private or protected field is
   reached through a member pointer from an explicit instantiation of
   `oc_opener`, as a private method is (`src/testgen/object_state.aiml`, at
-  most 8 per method; the leaves do not change the combination).
+  most 8 per method; the leaves do not change the combination). A field whose
+  type is declared inside the class (a private nested enum) uses
+  `oc_opener_auto`, whose `oc_open` has a deduced return type, and the value
+  is cast to `std::remove_reference_t<decltype(..)>` of the field.
 - **Exceptions**: a function with `throw T(..)` in its body has the output
   `throws`, an enum of `none`, the thrown types and `other`; the harness calls
   it in `try` and catches each type. An exception from a function that does

@@ -207,6 +207,15 @@ template <class Tag, typename Tag::type Member> struct oc_opener {
     friend typename Tag::type oc_open(Tag) { return Member; }
 };
 
+/* The same for a member whose type cannot be spelled outside its class (a
+ * private nested enum): the tag declares `friend auto oc_open(tag);` and the
+ * explicit instantiation of oc_opener_auto defines it. */
+#if __cplusplus >= 201703L
+template <class Tag, auto Member> struct oc_opener_auto {
+    friend auto oc_open(Tag) { return Member; }
+};
+#endif
+
 #define OC_LAMBDA_NOT_MADE 125 /* exit code: these values did not make the lambda */
 
 #if defined(__GNUC__) && !defined(__clang__)
