@@ -389,3 +389,22 @@ int step_cost(const Step &op) {
     }
     return op.cost();
 }
+
+// a node with a list of children: slot leaves call.args[0].kind and
+// call.args[1].kind put the subclass objects into the list
+class Call {
+public:
+    explicit Call(const char *callee) : name(callee) {}
+    const char *name;
+    std::vector<std::unique_ptr<Token>> args;
+};
+
+int count_numbers(const Call *call) {
+    int found = 0;
+    for (const auto &arg : call->args) {
+        if (dynamic_cast<const Number *>(arg.get()) != nullptr) {
+            found += 1;
+        }
+    }
+    return call->args.size() == 2 ? found + 10 : found;
+}

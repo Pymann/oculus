@@ -25,6 +25,7 @@
 - import: "src/testgen/main_builder.aiml"
 - import: "src/testgen/cast_members.aiml"
 - import: "src/testgen/text_factory.aiml"
+- import: "src/testgen/list_members.aiml"
 
 - classgroup:
     name: TestgenBuild

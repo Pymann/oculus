@@ -403,6 +403,15 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   keeps the member's object, every other value puts the fixture object of one
   of those subclasses there (`stmt.head.kind: { enum: [given, Word, Number] }`),
   so the branch behind each cast is reached.
+- **List members** (`src/testgen/list_members.aiml`): a public
+  `std::vector<std::unique_ptr<T>>` member of such an object (the children of
+  a syntax tree node) gets two enum leaves `<param>.<member>[0].kind` and
+  `[1].kind`: `none` leaves the slot out, every other value puts the fixture
+  object of `T` or of one of its concrete subclasses there (those the function
+  casts to first; at most 8; never the object's own class), so the list holds
+  0, 1 or 2 objects (`call.args[1].kind: { enum: [none, Token, Number, Word]
+  }`). The objects in the list stay owned by their fixtures (released before
+  the list is emptied).
   Other members of the class's own type or of a related class stay null, and an
   object already given to one `unique_ptr` member is not given to a second one
   (it would be deleted twice). The same
@@ -437,7 +446,8 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   (`src/testgen/subclass_builder.aiml`): the enum leaf `<param>.kind` names the
   subclass (`node.kind: { enum: [Literal, Variable] }`), each object comes from
   the subclass's fixture. At most 8 subclasses (24 tried), in declaration
-  order. The generator does not see the access of a base: a subclass that does
+  order; the subclasses the function `dynamic_cast`s to come first, even when
+  declared later (`op.kind: { enum: [StepLast, StepOne, ...] }`). The generator does not see the access of a base: a subclass that does
   not derive publicly gives a null pointer (`oc_upcast` of the runtime).
   A pointer to a class for which no fixture can be made is passed as null
   only (`pointer: [null]`) when the function tests it for null; otherwise the

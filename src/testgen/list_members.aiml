@@ -1,0 +1,116 @@
+# List members in the test model builder (doc/testgen.md section 4.3): a
+# fixture's object passed through a pointer gets, for each public member that
+# is a std::vector of std::unique_ptr to a class of the project (the children
+# of a syntax tree node, `std::vector<std::unique_ptr<Expr>> args`), two enum
+# leaves `<param>.<member>[0].kind` and `<param>.<member>[1].kind`: `none`
+# leaves the slot out, each other value puts the fixture object of the class
+# or of one of its concrete subclasses there (those the function casts to
+# first, src/testgen/subclass_builder.aiml).  The list then holds 0, 1 or 2
+# objects.  The object's own class is left out, so that a node never holds
+# itself.  Methods of the builder instance of TestgenBuild
+# (src/testgen/build_group.aiml).
+
+- import: "src/ir/ir.aiml"
+- import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/type_shapes.aiml"
+- import: "src/testgen/cxx_names.aiml"
+
+- groupmethods:
+    group: TestgenBuild
+    instances:
+      - instance: builder
+        methods:
+          # The slot leaves of the list members of class `record_uid`
+          # (parameter `par_name`): each leaf is pushed to `leaves`, its
+          # member path, "@list|.<member>|<element class>|<slot>", to `paths`.
+          - def:
+              name: list_member_leaves
+              args: [[record_uid, i32], [par_name, string], [leaves, list<TestAxis>], [paths, list<string>]]
+              return: void
+              body:
+                - if: { condition: { eq: [<.model.cplusplus, false] }, then: [{ return: null }] }
+                - decl: [fields, list<i32>, { call: [shape_fields, <.info, record_uid] }]
+                - decl: [fix, i32, 0]
+                - while:
+                    condition: { lt: [fix, fields.len] }
+                    body:
+                      - decl: [field, IrDecl, { at: [<.info.decls, { at: [fields, fix] }] }]
+                      - set: [fix, { "+": [fix, 1] }]
+                      - decl: [usable, bool, { "&&": [{ gt: [field.name.len, 0] }, { eq: [{ call: [regex.search, "^(private|protected)$", field.access] }, -1] }] }]
+                      - decl: [elem, i32, -1]
+                      - if: { condition: usable, then: [{ set: [elem, { call: [<.owned_list_element, field.type_uid] }] }] }
+                      - if: { condition: { gte: [elem, 0] }, then: [{ call: [<.list_member_slots, field, elem, record_uid, par_name, leaves, paths] }] }
+
+          # The class definition of the elements of a std::vector of
+          # std::unique_ptr; -1 for any other type.
+          - def:
+              name: owned_list_element
+              args: [[type_uid, i32]]
+              return: i32
+              body:
+                - decl: [canon_uid, i32, { call: [shape_canonical, <.info, type_uid] }]
+                - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: -1 }] }
+                - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+                - if: { condition: { neq: [{ call: [cxx_std_kind, canon.name] }, 3] }, then: [{ return: -1 }] }
+                - decl: [elem_name, string, { call: [cxx_vector_element, canon.name] }]
+                - if: { condition: { neq: [{ call: [cxx_std_kind, elem_name] }, 4] }, then: [{ return: -1 }] }
+                - decl: [elem_uid, i32, { call: [<.type_named, elem_name] }]
+                - if: { condition: { lt: [elem_uid, 0] }, then: [{ return: -1 }] }
+                - return: { call: [<.pointee_record, elem_uid] }
+
+          - def:
+              name: list_member_slots
+              args: [[field, IrDecl], [elem, i32], [owner, i32], [par_name, string], [leaves, list<TestAxis>], [paths, list<string>]]
+              return: void
+              body:
+                - decl: [canon, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, field.type_uid] }] }]
+                - if: { condition: { gte: [{ call: [regex.search, "^const ", canon.name] }, 0] }, then: [{ return: null }] }
+                - decl: [own, string, { call: [<.fixture_of, owner, 1] }]
+                - decl: [makers, list<string>]
+                - decl: [pures, list<i32>, { call: [cxx_pure_methods, <.info, elem] }]
+                - if:
+                    condition: { eq: [pures.len, 0] }
+                    then:
+                      - decl: [self_made, string, { call: [<.fixture_of, elem, 1] }]
+                      - if: { condition: { gt: [self_made.len, 0] }, then: [{ call: [makers.push, self_made] }] }
+                - decl: [subs, list<string>, { call: [<.cast_first, elem, { call: [<.subclass_fixtures, elem] }] }]
+                - decl: [six, i32, 0]
+                - while:
+                    condition: { "&&": [{ lt: [six, subs.len] }, { lt: [makers.len, 8] }] }
+                    body:
+                      - decl: [one, string, { at: [subs, six] }]
+                      - set: [six, { "+": [six, 1] }]
+                      - if: { condition: { eq: [{ call: [makers.contains, one] }, false] }, then: [{ call: [makers.push, one] }] }
+                - decl: [entry, TestEnum]
+                - set: [entry.table, "oc_slots_${<.model.enums.len}"]
+                - call: [entry.names.push, "none"]
+                - call: [entry.values.push, "0"]
+                - decl: [shorts, list<string>, ["none"]]
+                - decl: [mix, i32, 0]
+                - while:
+                    condition: { lt: [mix, makers.len] }
+                    body:
+                      - decl: [made, string, { at: [makers, mix] }]
+                      - set: [mix, { "+": [mix, 1] }]
+                      - if:
+                          condition: { "&&": [{ call: [made.starts_with, "oc_fix_"] }, { neq: [made, own] }] }
+                          then:
+                            - decl: [short, string, { call: [regex.replace, "^oc_fix_", made, ""] }]
+                            - call: [entry.names.push, short]
+                            - call: [entry.values.push, "${shorts.len}"]
+                            - call: [shorts.push, short]
+                - if: { condition: { lt: [shorts.len, 2] }, then: [{ return: null }] }
+                - call: [<.model.enums.push, entry]
+                - decl: [slot, i32, 0]
+                - while:
+                    condition: { lt: [slot, 2] }
+                    body:
+                      - decl: [kind, TestAxis]
+                      - set: [kind.name, "${par_name}.${field.name}[${slot}].kind"]
+                      - set: [kind.kind, AxisKind.enumeration]
+                      - set: [kind.ctype, "int"]
+                      - set: [kind.enum_table, entry.table]
+                      - set: [kind.enumerators, shorts]
+                      - call: [leaves.push, kind]
+                      - call: [paths.push, "@list|.${field.name}|${{ call: [cxx_qualified, <.info, elem] }}|${slot}"]
+                      - set: [slot, { "+": [slot, 1] }]

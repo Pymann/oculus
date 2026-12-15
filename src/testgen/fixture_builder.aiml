@@ -394,7 +394,11 @@
                     then:
                       - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
                       - decl: [record_uid, i32, { call: [shape_record_definition, <.info, canon.decl_uid] }]
-                      - if: { condition: { gte: [record_uid, 0] }, then: [{ call: [<.cast_member_leaves, record_uid, par_name, func.params, paths] }] }
+                      - if:
+                          condition: { gte: [record_uid, 0] }
+                          then:
+                            - call: [<.cast_member_leaves, record_uid, par_name, func.params, paths]
+                            - call: [<.list_member_leaves, record_uid, par_name, func.params, paths]
                 - if: { condition: { eq: [paths.len, 0] }, then: [{ return: null }] }
                 - set: [group.fields, paths]
                 - set: [group.count, { "-": [func.params.len, group.first] }]

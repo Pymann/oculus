@@ -335,15 +335,19 @@
       - if: { condition: { lt: [parts.len, 3] }, then: [{ return: null }] }
       - decl: [member, string, "${fixture}()${{ at: [parts, 1] }}"]
       - decl: [base, string, { at: [parts, 2] }]
+      # a list member (src/testgen/list_members.aiml): emptied at slot 0, its
+      # objects released (they belong to their fixtures), then one per slot
+      - decl: [listed, bool, { eq: [{ call: [regex.search, "^@list$", { at: [parts, 0] }] }, 0] }]
+      - if: { condition: { "&&": [listed, { call: [field_path.ends_with, "|0"] }] }, then: [{ call: [fills.push, "        for (auto &oc_e : ${member}) { (void)oc_e.release(); } ${member}.clear();"] }] }
       - decl: [eix, i32, 1]
       - while:
           condition: { lt: [eix, leaf.enumerators.len] }
           body:
             - decl: [made, string, "oc_upcast<${base}>(&oc_fix_${{ at: [leaf.enumerators, eix] }}())"]
-            - if:
-                condition: { eq: [{ call: [regex.search, "^@owned$", { at: [parts, 0] }] }, 0] }
-                then: [{ call: [fills.push, "        if (arg[${at_leaf}].value == ${eix}) { (void)${member}.release(); ${member}.reset(${made}); }"] }]
-                else: [{ call: [fills.push, "        if (arg[${at_leaf}].value == ${eix}) { ${member} = ${made}; }"] }]
+            - decl: [fill, string, "${member} = ${made};"]
+            - if: { condition: { eq: [{ call: [regex.search, "^@owned$", { at: [parts, 0] }] }, 0] }, then: [{ set: [fill, "(void)${member}.release(); ${member}.reset(${made});"] }] }
+            - if: { condition: listed, then: [{ set: [fill, "${member}.emplace_back(${made});"] }] }
+            - call: [fills.push, "        if (arg[${at_leaf}].value == ${eix}) { ${fill} }"]
             - set: [eix, { "+": [eix, 1] }]
 
 # The tables of the runtime for one function: its leaves and its outputs.
