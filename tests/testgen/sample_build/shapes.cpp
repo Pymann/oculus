@@ -347,3 +347,45 @@ int count_spaces(const char *text, unsigned long len) {
 int is_readme(const std::filesystem::path &file) {
     return file.string() == "README.md" ? 1 : 0;
 }
+
+// a function that casts to a subclass declared after eight others: that
+// subclass comes first among the values of op.kind
+class StepBase {
+public:
+    virtual ~StepBase() = default;
+    virtual int cost() const = 0;
+};
+
+class Step : public StepBase {
+public:
+    Step() = default;
+};
+
+class StepOne : public Step { public: int cost() const override { return 1; } };
+class StepTwo : public Step { public: int cost() const override { return 2; } };
+class StepThree : public Step { public: int cost() const override { return 3; } };
+class StepFour : public Step { public: int cost() const override { return 4; } };
+class StepFive : public Step { public: int cost() const override { return 5; } };
+class StepSix : public Step { public: int cost() const override { return 6; } };
+class StepSeven : public Step { public: int cost() const override { return 7; } };
+class StepEight : public Step { public: int cost() const override { return 8; } };
+class StepLast : public Step {
+public:
+    int cost() const override { return 9; }
+    int extra() const { return 90; }
+};
+
+int step_total(const StepOne &one, const StepTwo &two, const StepThree &three, const StepFour &four) {
+    return one.cost() + two.cost() + three.cost() + four.cost();
+}
+
+int step_more(const StepFive &five, const StepSix &six, const StepSeven &seven, const StepEight &eight) {
+    return five.cost() + six.cost() + seven.cost() + eight.cost();
+}
+
+int step_cost(const Step &op) {
+    if (const StepLast *last = dynamic_cast<const StepLast *>(&op)) {
+        return last->extra();
+    }
+    return op.cost();
+}

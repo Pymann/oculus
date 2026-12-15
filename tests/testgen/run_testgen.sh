@@ -402,6 +402,8 @@ sed -n '/^  document_size:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q
 sed -n '/^  node_width:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'nodes.kind: { .*branches: \[2, 3, 4, 8, 9, 10, 16, 17, 18\]' || fail "shapes: no case values for nodes.kind"
 # a member the function casts: a kind leaf with the subclasses it casts to
 sed -n '/^  classify_statement:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'stmt.head.kind: { enum: \[given, Word, Number\] }' || fail "shapes: no kind leaf for Statement::head"
+# a subclass the function casts to comes first, even when declared ninth
+sed -n '/^  step_cost:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'op.kind: { enum: \[StepLast, StepOne,' || fail "shapes: cast subclass not first for step_cost"
 sed -n '/^  classify_statement:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 1 }' || fail "shapes: classify_statement never sees a Word"
 sed -n '/^  classify_statement:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 2 }' || fail "shapes: classify_statement never sees a Number"
 sed -n '/^  count_spaces:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'len: { length_of: text }' || fail "shapes: count_spaces' len is not the length of text"

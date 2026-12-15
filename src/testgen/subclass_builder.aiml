@@ -49,6 +49,37 @@
                 - if: { condition: { gt: [out.len, 0] }, then: [{ call: [<.subclass_memo.set, memo_key, { call: [out.join, "|"] }] }] }
                 - return: out
 
+          # The subclass fixtures `usual` of class `class_uid`, those the current
+          # function dynamic_casts to first (src/testgen/cast_members.aiml, at
+          # most 8), then all of `usual`, whose fixtures are already written: a
+          # function that casts to a subclass declared late still gets its object.
+          - def:
+              name: cast_first
+              args: [[class_uid, i32], [usual, list<string>]]
+              return: list<string>
+              body:
+                - decl: [out, list<string>]
+                - decl: [casts, list<i32>, { call: [<.cast_classes] }]
+                - decl: [cix, i32, 0]
+                - while:
+                    condition: { "&&": [{ lt: [cix, casts.len] }, { lt: [out.len, 8] }] }
+                    body:
+                      - decl: [sub, i32, { at: [casts, cix] }]
+                      - set: [cix, { "+": [cix, 1] }]
+                      - if:
+                          condition: { "&&": [{ neq: [sub, class_uid] }, { call: [<.derives_from, sub, class_uid, 0] }] }
+                          then:
+                            - decl: [name, string, { call: [<.fixture_of, sub, 1] }]
+                            - if: { condition: { "&&": [{ gt: [name.len, 0] }, { eq: [{ call: [out.contains, name] }, false] }] }, then: [{ call: [out.push, name] }] }
+                - decl: [uix, i32, 0]
+                - while:
+                    condition: { lt: [uix, usual.len] }
+                    body:
+                      - decl: [one, string, { at: [usual, uix] }]
+                      - set: [uix, { "+": [uix, 1] }]
+                      - if: { condition: { eq: [{ call: [out.contains, one] }, false] }, then: [{ call: [out.push, one] }] }
+                - return: out
+
           # A parameter of class `class_uid` that has no fixture of its own: the
           # object of one of its subclasses, by an enum leaf (after the pointer
           # leaf of a pointer).  `failed`, the reason, when it has none.
@@ -57,9 +88,11 @@
               args: [[func, ref<TestFunction>], [group, TestParam], [class_uid, i32], [failed, string]]
               return: string
               body:
-                - decl: [fixtures, list<string>, { call: [<.subclass_fixtures, class_uid] }]
+                - decl: [fixtures, list<string>, { call: [<.cast_first, class_uid, { call: [<.subclass_fixtures, class_uid] }] }]
                 - if: { condition: { eq: [fixtures.len, 0] }, then: [{ return: failed }] }
                 - decl: [table, string, "oc_kinds_${class_uid}"]
+                # another choice than the class's usual one: a table of its own
+                - if: { condition: { neq: [{ call: [fixtures.join, "|"] }, { call: [<.subclass_memo.get, "${class_uid}", ""] }] }, then: [{ set: [table, "oc_kinds_${class_uid}_${<.model.enums.len}"] }] }
                 - decl: [entry, TestEnum]
                 - set: [entry.table, table]
                 - decl: [kind, TestAxis]
