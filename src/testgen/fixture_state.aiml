@@ -27,6 +27,8 @@
               return: void
               body:
                 - if: { condition: { eq: [<.model.cplusplus, false] }, then: [{ return: null }] }
+                - decl: [returned, list<i32>, { call: [<.returned_classes] }]
+                - if: { condition: { eq: [returned.len, 0] }, then: [{ return: null }] }
                 - decl: [seen, list<i32>]
                 - decl: [added, i32, 0]
                 - decl: [idx, i32, 0]
@@ -39,7 +41,7 @@
                           condition: { "&&": [{ eq: [{ call: [regex.search, "^MemberExpr$", one.kind] }, 0] }, { call: [info_has_decl, <.info, one.ref_uid] }, { eq: [{ call: [seen.contains, one.ref_uid] }, false] }] }
                           then:
                             - call: [seen.push, one.ref_uid]
-                            - if: { condition: { call: [<.add_state_field, func, one.ref_uid] }, then: [{ set: [added, { "+": [added, 1] }] }] }
+                            - if: { condition: { call: [<.add_state_field, func, one.ref_uid, returned] }, then: [{ set: [added, { "+": [added, 1] }] }] }
 
           # The leaf of field `field_uid` when it is a public std::string the
           # function compares with a text, or a bool or enum, of a class whose
@@ -47,19 +49,20 @@
           # it was added.
           - def:
               name: add_state_field
-              args: [[func, ref<TestFunction>], [field_uid, i32]]
+              args: [[func, ref<TestFunction>], [field_uid, i32], [returned, list<i32>]]
               return: bool
               body:
                 - decl: [field, IrDecl, { at: [<.info.decls, field_uid] }]
                 - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^Field$", field.kind] }, 0] }, { neq: [{ call: [regex.search, "^public$", field.access] }, 0] }, { eq: [field.name.len, 0] }] }, then: [{ return: false }] }
+                - if: { condition: { eq: [{ call: [returned.contains, field.parent_uid] }, false] }, then: [{ return: false }] }
+                - decl: [owner, string, { call: [<.fixture_of, field.parent_uid, 1] }]
+                - if: { condition: { eq: [owner.len, 0] }, then: [{ return: false }] }
                 - decl: [canon_uid, i32, { call: [shape_canonical, <.info, field.type_uid] }]
                 - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: false }] }
                 - decl: [ftype, IrType, { at: [<.info.types, canon_uid] }]
                 - decl: [is_text, bool, { eq: [{ call: [cxx_std_kind, ftype.name] }, 1] }]
                 - decl: [compared, list<string>, { call: [<.fscope.text_literals, field.uid] }]
                 - if: { condition: { "&&": [is_text, { eq: [compared.len, 0] }] }, then: [{ return: false }] }
-                - decl: [owner, string, { call: [<.known_fixture, field.parent_uid] }]
-                - if: { condition: { eq: [owner.len, 0] }, then: [{ return: false }] }
                 - decl: [gix, i32, 0]
                 - while:
                     condition: { lt: [gix, func.groups.len] }
@@ -121,13 +124,14 @@
                 - call: [func.groups.push, group]
                 - return: true
 
-          # The fixture of class `class_uid` when a call of the function
-          # returns a pointer or reference to it (made when needed), else "".
+          # The classes that the calls of the function return a pointer or
+          # reference to (their objects come from the fixtures).
           - def:
-              name: known_fixture
-              args: [[class_uid, i32]]
-              return: string
+              name: returned_classes
+              args: []
+              return: list<i32>
               body:
+                - decl: [out, list<i32>]
                 - decl: [idx, i32, 0]
                 - while:
                     condition: { lt: [idx, <.fscope.scope.len] }
@@ -139,8 +143,8 @@
                           then:
                             - decl: [target, i32, { call: [<.pointee_record, one.type_uid] }]
                             - if: { condition: { lt: [target, 0] }, then: [{ set: [target, { call: [<.value_record, one.type_uid] }] }] }
-                            - if: { condition: { eq: [target, class_uid] }, then: [{ return: { call: [<.fixture_of, class_uid, 1] } }] }
-                - return: ""
+                            - if: { condition: { "&&": [{ gte: [target, 0] }, { eq: [{ call: [out.contains, target] }, false] }] }, then: [{ call: [out.push, target] }] }
+                - return: out
 
           # The class definition of a record type (a call returning a
           # reference has the record's type); -1 when it is none.
