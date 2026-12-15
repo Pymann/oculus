@@ -26,8 +26,10 @@
       # holds the most words of the function's string literals (at least 2)
       - [corpus, list<string>]
       - [corpus_pick, i32, 2]
-      # filled by oculus testgen: the contents of the corpus files
+      # filled by oculus testgen: the contents of the corpus files, and for
+      # each word in them the indices of the files that hold it ("0,4,7")
       - [corpus_texts, list<string>]
+      - [corpus_index, map<string:string>]
 
 # What an axis (or a return value) is: a signed or unsigned integer, a bool, an
 # enum, a buffer of integers, the length of a buffer, nothing (void), floating

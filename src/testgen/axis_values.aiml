@@ -275,19 +275,39 @@
       - decl: [out, list<string>]
       - decl: [scores, list<i32>]
       - if: { condition: { "||": [{ eq: [words.len, 0] }, { eq: [settings.corpus_texts.len, 0] }] }, then: [{ return: out }] }
+      # the score of each text: how many of the words it holds
+      - decl: [counts, list<i32>]
       - decl: [tix, i32, 0]
       - while:
           condition: { lt: [tix, settings.corpus_texts.len] }
           body:
-            - decl: [text, string, { at: [settings.corpus_texts, tix] }]
+            - call: [counts.push, 0]
             - set: [tix, { "+": [tix, 1] }]
-            - decl: [score, i32, 0]
-            - decl: [wix, i32, 0]
-            - while:
-                condition: { lt: [wix, words.len] }
-                body:
-                  - if: { condition: { gte: [{ call: [text.index_of, { at: [words, wix] }] }, 0] }, then: [{ set: [score, { "+": [score, 1] }] }] }
-                  - set: [wix, { "+": [wix, 1] }]
+      - decl: [wix, i32, 0]
+      - while:
+          condition: { lt: [wix, words.len] }
+          body:
+            - decl: [holders, string, { call: [settings.corpus_index.get, { at: [words, wix] }, ""] }]
+            - set: [wix, { "+": [wix, 1] }]
+            - if:
+                condition: { gt: [holders.len, 0] }
+                then:
+                  - decl: [held, list<string>, { call: [holders.split, ","] }]
+                  - decl: [hix, i32, 0]
+                  - while:
+                      condition: { lt: [hix, held.len] }
+                      body:
+                        - decl: [held_one, string, { at: [held, hix] }]
+                        - decl: [which, i32, { call: [held_one.parse_i32] }]
+                        - set: [hix, { "+": [hix, 1] }]
+                        - if: { condition: { "&&": [{ gte: [which, 0] }, { lt: [which, counts.len] }] }, then: [{ idx: [counts, which, { "+": [{ at: [counts, which] }, 1] }] }] }
+      - set: [tix, 0]
+      - while:
+          condition: { lt: [tix, settings.corpus_texts.len] }
+          body:
+            - decl: [text, string, { at: [settings.corpus_texts, tix] }]
+            - decl: [score, i32, { at: [counts, tix] }]
+            - set: [tix, { "+": [tix, 1] }]
             # kept sorted, best first, at most corpus_pick
             - if:
                 condition: { gte: [score, 2] }

@@ -291,6 +291,35 @@
       - return: out
 
 - def:
+    name: corpus_word_index
+    # For each word (3 or more letters, digits, `_` and `-`) of the corpus
+    # texts, the indices of the texts that hold it, joined by commas.
+    args: [[texts, list<string>]]
+    return: map<string:string>
+    body:
+      - decl: [out, map<string:string>]
+      - decl: [tix, i32, 0]
+      - while:
+          condition: { lt: [tix, texts.len] }
+          body:
+            - decl: [spaced, string, { call: [regex.replace, "[^A-Za-z0-9_-]+", { at: [texts, tix] }, " "] }]
+            - decl: [words, list<string>, { call: [spaced.split, " "] }]
+            - decl: [wix, i32, 0]
+            - while:
+                condition: { lt: [wix, words.len] }
+                body:
+                  - decl: [word, string, { at: [words, wix] }]
+                  - set: [wix, { "+": [wix, 1] }]
+                  - if:
+                      condition: { gte: [word.len, 3] }
+                      then:
+                        - decl: [have, string, { call: [out.get, word, ""] }]
+                        - if: { condition: { eq: [have.len, 0] }, then: [{ call: [out.set, word, "${tix}"] }] }
+                        - if: { condition: { "&&": [{ gt: [have.len, 0] }, { eq: [{ call: [have.ends_with, ",${tix}"] }, false] }, { neq: [have, "${tix}"] }] }, then: [{ call: [out.set, word, "${have},${tix}"] }] }
+            - set: [tix, { "+": [tix, 1] }]
+      - return: out
+
+- def:
     name: testgen_command
     args: [[cli, CliArgs]]
     return: i32
@@ -310,6 +339,7 @@
       - if: { condition: { gt: [cli.output.len, 0] }, then: [{ set: [out_dir, cli.output] }] }
       - set: [settings.text_files, { call: [testgen_text_files, settings, cfg_name, out_dir, problem] }]
       - set: [settings.corpus_texts, { call: [testgen_corpus, settings, cfg_name, problem] }]
+      - set: [settings.corpus_index, { call: [corpus_word_index, settings.corpus_texts] }]
       - if: { condition: { "&&": [{ eq: [cli.build_dir.len, 0] }, { lt: [cli.positional.len, 2] }] }, then: [{ call: [problem.push, "usage: oculus testgen (-p BUILD_DIR [PATHS ...] | [-I DIR] [-D NAME[=VALUE]] [--std STD] FILES ...) [-o OUT_DIR]"] }] }
       - if:
           condition: { gt: [problem.len, 0] }
