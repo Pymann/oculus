@@ -280,3 +280,22 @@
                         - if: { condition: { eq: [{ call: [regex.search, "^>$", one] }, 0] }, then: [{ set: [pos, name.len] }] }
             - set: [pos, { "+": [pos, 1] }]
       - return: out
+
+# A project function the test binary links for real (testgen.real, regular
+# expressions on the qualified name, `real`): no stub, neither an axis nor a
+# link stub.
+- def:
+    name: linked_real
+    args: [[info, RuleInformation], [real, list<string>], [rec, IrDecl]]
+    return: bool
+    body:
+      - if: { condition: { eq: [real.len, 0] }, then: [{ return: false }] }
+      - decl: [qualified, string, { call: [cxx_qualified, info, rec.uid] }]
+      - if: { condition: { eq: [qualified.len, 0] }, then: [{ set: [qualified, rec.name] }] }
+      - decl: [rix, i32, 0]
+      - while:
+          condition: { lt: [rix, real.len] }
+          body:
+            - if: { condition: { gte: [{ call: [regex.search, { at: [real, rix] }, qualified] }, 0] }, then: [{ return: true }] }
+            - set: [rix, { "+": [rix, 1] }]
+      - return: false

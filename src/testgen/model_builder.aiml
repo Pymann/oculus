@@ -720,7 +720,7 @@
             - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^(Function|CXXMethod)$", callee.kind] }, 0] }, callee.origin.in_system_header, { eq: [{ call: [regex.search, "^__builtin", callee.name] }, 0] }] }, then: [{ return: null }] }
             - if: { condition: { call: [<.defined_here, callee] }, then: [{ return: null }] }
             # a library's functions outside the project come from the library
-            - if: { condition: { "&&": [{ eq: [{ call: [<.in_main_file, callee.pos.expansion.file_uid] }, false] }, { eq: [{ call: [<.in_project, callee.pos.expansion.file_uid] }, false] }] }, then: [{ return: null }] }
+            - if: { condition: { "||": [{ call: [linked_real, <.info, <.settings.real, callee] }, { "&&": [{ eq: [{ call: [<.in_main_file, callee.pos.expansion.file_uid] }, false] }, { eq: [{ call: [<.in_project, callee.pos.expansion.file_uid] }, false] }] }] }, then: [{ return: null }] }
             - decl: [stub_idx, i32, { call: [<.ensure_stub, callee] }]
             - decl: [stub, TestStub, { at: [<.model.stubs, stub_idx] }]
             - if: { condition: { call: [name_listed, func.calls, stub.name] }, then: [{ return: null }] }

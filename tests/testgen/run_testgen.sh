@@ -470,6 +470,19 @@ sed -n '/^  count_keys:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q 'retu
 sed -n '/^  Holder::pick:/,/^  Holder::peek:/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[1, 2, 1\]' || fail "shapes: Holder::pick"
 sed -n '/^  Holder::peek:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'skipped: "a private method with a private type of its class' || fail "shapes: Holder::peek not skipped"
 
+# testgen.real: a function of another unit is not stubbed; the test binary
+# links its real definition
+mkdir -p "$WORK/real"
+printf '{ "testgen": { "real": ["^real_twice$"] } }\n' > "$WORK/real/oculus.json"
+"$OCULUS" testgen --std c99 --config "$WORK/real/oculus.json" -I "$SAMPLE_BUILD" -o "$WORK/real" "$SAMPLE_BUILD/real_a.c" 2>/dev/null || fail "real: generate: exit $?"
+grep -q 'real_twice' "$WORK/real/real_a.yaml" && fail "real: real_twice is still a stub"
+"$CC" -std=c99 -Wall -Wextra -Werror -I"$WORK/real" -I"$SAMPLE_BUILD" \
+    "$WORK/real/real_a_harness.c" "$SAMPLE_BUILD/real_b.c" "$WORK/real/oc_testrt.c" -o "$WORK/real/real_test" || fail "real: build with real_b.c"
+(cd "$WORK/real" && ./real_test --suite real_a.yaml --record --quiet) || fail "real: record: exit $?"
+sed -n '/^  real_sum:/,/^  [A-Za-z]/p' "$WORK/real/real_a.yaml" | grep -q 'returns: \[7, 7, 7' || fail "real: real_sum does not run the real real_twice"
+"$OCULUS" testgen --std c99 -I "$SAMPLE_BUILD" -o "$WORK/real_stub" "$SAMPLE_BUILD/real_a.c" 2>/dev/null || fail "real: generate without: exit $?"
+grep -q 'real_twice' "$WORK/real_stub/real_a.yaml" || fail "real: real_twice is not a stub without testgen.real"
+
 # 12. The memory mode: linked with oc_memrt.c, --memory finds the overflow, the
 # double free and the leak of heap.c; --fail-alloc 1 lets the first allocation
 # of each call fail: heap_checked returns -1, heap_unchecked crashes.

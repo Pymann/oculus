@@ -67,6 +67,8 @@
                 # the project's own declarations only: a library's functions come
                 # from the library
                 - if: { condition: { "&&": [{ eq: [{ call: [<.in_main_file, rec.pos.expansion.file_uid] }, false] }, { eq: [{ call: [<.in_project, rec.pos.expansion.file_uid] }, false] }] }, then: [{ return: false }] }
+                # testgen.real: the real definition is linked
+                - if: { condition: { call: [linked_real, <.info, <.settings.real, rec] }, then: [{ return: false }] }
                 - if: { condition: { call: [cxx_instantiation, <.info, rec] }, then: [{ return: false }] }
                 - if:
                     condition: { call: [info_has_decl, <.info, rec.parent_uid] }

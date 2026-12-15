@@ -21,6 +21,10 @@
       # files whose content is one more sample text each (a small input file
       # of the project); relative to the directory of oculus.json
       - [text_files, list<string>]
+      # regular expressions on qualified names: project functions defined in
+      # other units that are not stubbed; the test binary links their real
+      # definitions (an archive of the project's other units)
+      - [real, list<string>]
       # a corpus of sample files (glob patterns, relative to the directory of
       # oculus.json): a text axis gets the `corpus_pick` files whose content
       # holds the most words of the function's string literals (at least 2)

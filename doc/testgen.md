@@ -700,7 +700,8 @@ range; only a specified tensor does.
     "texts": ["{\"name\": [1, 2.5, true, null]}", "--verbose -o out.txt"],
     "text_files": ["tests/data/small_config.yaml"],
     "corpus": ["tests/samples/*.yaml"],
-    "corpus_pick": 2
+    "corpus_pick": 2,
+    "real": ["^parser::"]
   }
 }
 ```
@@ -736,6 +737,14 @@ of its function (words of 3 or more letters, digits, `_` and `-`; at least 2
 of them): a function that looks for `"pipeline"`, `"stages"` and `"timeout"`
 gets the file that has those keys. At most 4096 bytes a file (larger ones
 are left out) and 512 files.
+
+`real`: regular expressions on qualified names (`parser::read_config`, or
+the name in C). A function of the project that another unit defines and that
+one of them matches gets no stub, neither an axis nor a link stub: the test
+binary is linked with its real definition (the objects or an archive of the
+project's other units, given to the build of the harness). Useful where the
+stubbed results cut a function short, such as a compiler driver whose parser
+and rewriting steps are other units.
 
 Everything else lives in the suite, which is the place to edit axes, combine
 mode, `calls`, properties and the oracle per function.
