@@ -124,7 +124,7 @@
                 - call: [func.groups.push, group]
                 - return: true
 
-          # The classes that the calls of the function return a pointer or
+          # The classes that the stubs the function calls return a pointer or
           # reference to (their objects come from the fixtures).
           - def:
               name: returned_classes
@@ -139,12 +139,32 @@
                       - decl: [one, ref<IrNode>, { at: [<.info.nodes, { at: [<.fscope.scope, idx] }] }]
                       - set: [idx, { "+": [idx, 1] }]
                       - if:
-                          condition: { eq: [{ call: [regex.search, "^(CallExpr|CXXMemberCallExpr)$", one.kind] }, 0] }
+                          condition: { "&&": [{ eq: [{ call: [regex.search, "^(CallExpr|CXXMemberCallExpr)$", one.kind] }, 0] }, { call: [<.stub_called, { at: [<.fscope.scope, { "-": [idx, 1] }] }] }] }
                           then:
                             - decl: [target, i32, { call: [<.pointee_record, one.type_uid] }]
                             - if: { condition: { lt: [target, 0] }, then: [{ set: [target, { call: [<.value_record, one.type_uid] }] }] }
                             - if: { condition: { "&&": [{ gte: [target, 0] }, { eq: [{ call: [out.contains, target] }, false] }] }, then: [{ call: [out.push, target] }] }
                 - return: out
+
+          # Whether call node `at_idx` calls a stub: a function of the project
+          # that the unit does not define (std::make_unique and the like do not
+          # return fixture objects).
+          - def:
+              name: stub_called
+              args: [[at_idx, i32]]
+              return: bool
+              body:
+                - decl: [one, ref<IrNode>, { at: [<.info.nodes, at_idx] }]
+                - decl: [callee_uid, i32, one.ref_uid]
+                - if:
+                    condition: { "&&": [{ lt: [callee_uid, 0] }, { eq: [{ call: [regex.search, "^CXXMemberCallExpr$", one.kind] }, 0] }] }
+                    then:
+                      - decl: [kids, list<i32>, { call: [<.fscope.children_of, at_idx] }]
+                      - if: { condition: { gt: [kids.len, 0] }, then: [{ set: [callee_uid, { call: [<.fscope.names_decl, { at: [kids, 0] }] }] }] }
+                - if: { condition: { eq: [{ call: [info_has_decl, <.info, callee_uid] }, false] }, then: [{ return: false }] }
+                - decl: [callee, ref<IrDecl>, { at: [<.info.decls, callee_uid] }]
+                - if: { condition: callee.origin.in_system_header, then: [{ return: false }] }
+                - return: { eq: [{ call: [<.defined_here, callee] }, false] }
 
           # The class definition of a record type (a call returning a
           # reference has the record's type); -1 when it is none.
