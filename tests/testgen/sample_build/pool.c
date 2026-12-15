@@ -67,3 +67,24 @@ int reader_next(reader *r)
     }
     return (unsigned char)r->text[r->at++];
 }
+
+store_db *store_db_open(const char *name, long val_size)
+{
+    store_db *db = (store_db *)malloc(sizeof(store_db));
+    if (db == NULL) {
+        return NULL;
+    }
+    db->val_size = name != NULL ? val_size : 0;
+    db->opened = 1;
+    return db;
+}
+
+void store_db_close(store_db *db)
+{
+    free(db);
+}
+
+long store_db_value_size(store_db *db)
+{
+    return db != NULL ? db->val_size : -1;
+}

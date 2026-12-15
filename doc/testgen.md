@@ -240,9 +240,10 @@ taken first gets the object of the factory of the function's name stem
 (`aiml_hashmap_put(void *h, ...)`: `aiml_hashmap_new`, released by
 `aiml_hashmap_free`; the longest stem wins). Factory arguments are fixed: 8 for
 an integer (a small capacity, not 0), 1.0, for a text the first of
-`testgen.texts` (`"oc"` without), and for a length right after it (a name ending
-in `len`, `length` or `size`) that text's length (`reader_new(text, len)`), a
-null pointer, the enum value 0. A factory with a struct passed by value is not
+`testgen.texts` (`"oc"` without, and for a name, path or key, since a file of
+that name may be made), and for a length right after it (`n`, `size`, a name
+ending in `len` or `length`, `buf_size`; not `val_size`) that text's length
+(`reader_new(text, len)`), a null pointer, the enum value 0. A factory with a struct passed by value is not
 used.
 
 ### 4.3 C++

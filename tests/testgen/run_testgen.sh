@@ -243,6 +243,7 @@ SAMPLE_BUILD="$HERE/sample_build"
 grep -q 'oc_p0 = pool_new(8);' "$WORK/pool/pool_harness.c" || fail "pool: the pool is not made by pool_new"
 grep -q '        pool_free(oc_p0);' "$WORK/pool/pool_harness.c" || fail "pool: the pool is not released by pool_free"
 grep -q 'oc_p0 = reader_new((char \*)"oc", (sizeof("oc") - 1));' "$WORK/pool/pool_harness.c" || fail "pool: the reader's factory does not get a text and its length"
+grep -q 'oc_p0 = store_db_open((char \*)"oc", 8);' "$WORK/pool/pool_harness.c" || fail "pool: a name and a value size are not a text and its length"
 build_pool() { # build_pool OUT_DIR SOURCE_DIR
     "$CC" -std=c99 -Wall -Wextra -Werror -I"$1" -I"$2" "${cover[@]}" \
         "$1/pool_harness.c" "$1/oc_testrt.c" -o "$1/pool_test"
