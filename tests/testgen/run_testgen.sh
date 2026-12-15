@@ -413,6 +413,7 @@ sed -n '/^  base_cost:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'op
 # a std::string field of an object a stub returns: a leaf on its fixture
 sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'oc_fix_Binding().type_name: { strings: \[.*"process"' || fail "shapes: no fixture state leaf for Binding::type_name"
 grep -q 'oc_fix_Binding().type_name = std::string(' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: the fixture state is not set"
+grep -q 'oc_fix_Resolver_Entry' "$WORK/shapes/shapes_harness.cpp" && fail "shapes: a fixture for a private nested class"
 # a list of children: two slot leaves, and two Numbers give 12
 sed -n '/^  count_numbers:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'call.args\[1\].kind: { enum: \[none, Token, Number, Word\] }' || fail "shapes: no slot leaves for Call::args"
 sed -n '/^  count_numbers:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 12 }' || fail "shapes: count_numbers never sees two Numbers"

@@ -492,3 +492,20 @@ int binding_kind(const std::string &name) {
     }
     return 1;
 }
+
+// a private nested class cannot be named by the harness: no fixture state
+class Resolver {
+    struct Entry {
+        std::string kind;
+    };
+    Entry *lookup(const std::string &name);
+
+public:
+    int classify(const std::string &name) {
+        Entry *found = lookup(name);
+        if (found != nullptr && found->kind == "fn") {
+            return 1;
+        }
+        return 0;
+    }
+};

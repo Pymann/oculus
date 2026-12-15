@@ -126,3 +126,21 @@
                 - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
                 - if: { condition: { eq: [canon.is_record, false] }, then: [{ return: -1 }] }
                 - return: { call: [shape_record_definition, <.info, canon.decl_uid] }
+
+          # Whether class `class_uid`, or a class it is nested in, is a
+          # private or protected member: the harness cannot name it.
+          - def:
+              name: hidden_class
+              args: [[class_uid, i32]]
+              return: bool
+              body:
+                - decl: [uid, i32, class_uid]
+                - decl: [depth, i32, 0]
+                - while:
+                    condition: { "&&": [{ call: [info_has_decl, <.info, uid] }, { lt: [depth, 8] }] }
+                    body:
+                      - decl: [record, ref<IrDecl>, { at: [<.info.decls, uid] }]
+                      - if: { condition: { eq: [{ call: [regex.search, "^(private|protected)$", record.access] }, 0] }, then: [{ return: true }] }
+                      - set: [uid, record.parent_uid]
+                      - set: [depth, { "+": [depth, 1] }]
+                - return: false

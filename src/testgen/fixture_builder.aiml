@@ -28,6 +28,8 @@
                 - decl: [qualified, string, { call: [cxx_qualified, <.info, class_uid] }]
                 - if: { condition: { "||": [{ eq: [qualified.len, 0] }, { gte: [{ call: [regex.search, "\\(anonymous|\\(unnamed|\\(lambda", qualified] }, 0] }] }, then: [{ return: "" }] }
                 - decl: [name, string, "oc_fix_${{ call: [cxx_ident, qualified] }}"]
+                # a private or protected nested class cannot be named by the harness
+                - if: { condition: { call: [<.hidden_class, class_uid] }, then: [{ return: "" }] }
                 - decl: [fix, i32, 0]
                 - while:
                     condition: { lt: [fix, <.model.fixtures.len] }
