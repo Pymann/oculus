@@ -255,8 +255,9 @@
                 - call: [<.throws_output, func]
                 # the stubs it calls, and their return values as axes
                 - call: [<.collect_calls, func]
-                - call: [<.add_fixture_state, func]
                 - set: [func.combine, { call: [<.choose_combine, func] }]
+                # after the choice: the leaves add values, not a cross product
+                - call: [<.add_fixture_state, func]
                 - return: func
 
           # Adds the group and leaves of one parameter; the reason when its type is
