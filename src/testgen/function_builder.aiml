@@ -385,6 +385,7 @@
                       - set: [group.fields, paths]
                       - set: [group.count, { "-": [func.params.len, group.first] }]
                       - if: { condition: group.writable, then: [{ call: [<.field_outputs, func, group, guard] }] }
+                      - call: [<.add_list_leaves, func, group, class_uid, par.name]
                       - call: [func.groups.push, group]
                       - return: ""
                 # T **: an array {object, NULL, NULL, NULL}; its first pointer is an output

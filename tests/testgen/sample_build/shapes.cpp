@@ -408,3 +408,18 @@ int count_numbers(const Call *call) {
     }
     return call->args.size() == 2 ? found + 10 : found;
 }
+
+// the same for an object the harness makes itself (a reference to a struct
+// whose fields are set per case)
+struct Block {
+    int depth;
+    std::vector<std::unique_ptr<Token>> items;
+};
+
+int block_weight(const Block &block) {
+    int sum = block.depth > 3 ? 1 : 0;
+    for (const auto &item : block.items) {
+        sum += item->weight();
+    }
+    return sum;
+}

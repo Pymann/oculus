@@ -407,6 +407,9 @@ sed -n '/^  step_cost:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'op
 # a list of children: two slot leaves, and two Numbers give 12
 sed -n '/^  count_numbers:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'call.args\[1\].kind: { enum: \[none, Token, Number, Word\] }' || fail "shapes: no slot leaves for Call::args"
 sed -n '/^  count_numbers:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 12 }' || fail "shapes: count_numbers never sees two Numbers"
+# ... also in a local object, whose list is released after the call
+sed -n '/^  block_weight:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'block.items\[0\].kind: { enum: \[none, Token, Word, Number\] }' || fail "shapes: no slot leaves for Block::items"
+grep -q '^    for (auto &oc_e : oc_p0.items) { (void)oc_e.release(); }$' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: Block::items not released after the call"
 sed -n '/^  classify_statement:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 1 }' || fail "shapes: classify_statement never sees a Word"
 sed -n '/^  classify_statement:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 2 }' || fail "shapes: classify_statement never sees a Number"
 sed -n '/^  count_spaces:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'len: { length_of: text }' || fail "shapes: count_spaces' len is not the length of text"

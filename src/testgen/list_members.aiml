@@ -65,7 +65,8 @@
               body:
                 - decl: [canon, IrType, { at: [<.info.types, { call: [shape_canonical, <.info, field.type_uid] }] }]
                 - if: { condition: { gte: [{ call: [regex.search, "^const ", canon.name] }, 0] }, then: [{ return: null }] }
-                - decl: [own, string, { call: [<.fixture_of, owner, 1] }]
+                # the name of the owner's fixture, without making one
+                - decl: [own, string, "oc_fix_${{ call: [cxx_ident, { call: [cxx_qualified, <.info, owner] }] }}"]
                 - decl: [makers, list<string>]
                 - decl: [pures, list<i32>, { call: [cxx_pure_methods, <.info, elem] }]
                 - if:
@@ -114,3 +115,20 @@
                       - call: [leaves.push, kind]
                       - call: [paths.push, "@list|.${field.name}|${{ call: [cxx_qualified, <.info, elem] }}|${slot}"]
                       - set: [slot, { "+": [slot, 1] }]
+
+          # The slot leaves of the list members of a parameter's local object
+          # (a struct pointer or reference whose fields are set per case),
+          # after its field leaves; `group` gets their paths and count.
+          - def:
+              name: add_list_leaves
+              args: [[func, ref<TestFunction>], [group, ref<TestParam>], [class_uid, i32], [par_name, string]]
+              return: void
+              body:
+                - decl: [paths, list<string>, group.fields]
+                - decl: [before, i32, paths.len]
+                - if: { condition: { gte: [class_uid, 0] }, then: [{ call: [<.list_member_leaves, class_uid, par_name, func.params, paths] }] }
+                - if:
+                    condition: { gt: [paths.len, before] }
+                    then:
+                      - set: [group.fields, paths]
+                      - set: [group.count, { "-": [func.params.len, group.first] }]

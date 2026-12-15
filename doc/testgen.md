@@ -410,8 +410,10 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   object of `T` or of one of its concrete subclasses there (those the function
   casts to first; at most 8; never the object's own class), so the list holds
   0, 1 or 2 objects (`call.args[1].kind: { enum: [none, Token, Number, Word]
-  }`). The objects in the list stay owned by their fixtures (released before
-  the list is emptied).
+  }`). The same holds for a struct the harness makes itself (a pointer or
+  reference whose fields are set per case, `block.items[0].kind`). The objects
+  in the list stay owned by their fixtures (released before the list is
+  emptied, and after the call for a struct of the harness).
   Other members of the class's own type or of a related class stay null, and an
   object already given to one `unique_ptr` member is not given to a second one
   (it would be deleted twice). The same

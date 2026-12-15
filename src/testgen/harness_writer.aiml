@@ -328,12 +328,12 @@
 # each other value puts the object of the fixture its enumerator names there.
 - def:
     name: harness_cast_member
-    args: [[fixture, string], [field_path, string], [leaf, TestAxis], [at_leaf, i32], [fills, list<string>]]
+    args: [[owner, string], [field_path, string], [leaf, TestAxis], [at_leaf, i32], [fills, list<string>]]
     return: void
     body:
       - decl: [parts, list<string>, { call: [field_path.split, "|"] }]
       - if: { condition: { lt: [parts.len, 3] }, then: [{ return: null }] }
-      - decl: [member, string, "${fixture}()${{ at: [parts, 1] }}"]
+      - decl: [member, string, "${owner}${{ at: [parts, 1] }}"]
       - decl: [base, string, { at: [parts, 2] }]
       # a list member (src/testgen/list_members.aiml): emptied at slot 0, its
       # objects released (they belong to their fixtures), then one per slot
@@ -489,7 +489,7 @@
                         - decl: [field_path, string, { at: [group.fields, fix] }]
                         - if:
                             condition: { call: [field_path.starts_with, "@"] }
-                            then: [{ call: [harness_cast_member, group.ctype, field_path, field_leaf, at_leaf, fills] }]
+                            then: [{ call: [harness_cast_member, "${group.ctype}()", field_path, field_leaf, at_leaf, fills] }]
                             else: [{ call: [fills.push, "        ${group.ctype}()${field_path} = ${{ call: [harness_leaf_value, field_leaf, at_leaf, field_leaf.ctype] }};"] }]
                         - set: [fix, { "+": [fix, 1] }]
                   - call: [fills.push, "    }"]
@@ -659,7 +659,11 @@
           body:
             - decl: [at_leaf, i32, { "+": [{ "+": [first, skip] }, fix] }]
             - decl: [field_leaf, TestAxis, { at: [func.params, at_leaf] }]
-            - call: [fills.push, "    ${local}${{ at: [group.fields, fix] }} = ${{ call: [harness_leaf_value, field_leaf, at_leaf, field_leaf.ctype] }};"]
+            - decl: [field_path, string, { at: [group.fields, fix] }]
+            - if:
+                condition: { call: [field_path.starts_with, "@"] }
+                then: [{ call: [harness_cast_member, local, field_path, field_leaf, at_leaf, fills] }]
+                else: [{ call: [fills.push, "    ${local}${field_path} = ${{ call: [harness_leaf_value, field_leaf, at_leaf, field_leaf.ctype] }};"] }]
             - set: [fix, { "+": [fix, 1] }]
       - if: { condition: { eq: [group.shape, ParamShape.record] }, then: [{ return: local }] }
       - return: "arg[${first}].value ? 0 : &${local}"
@@ -869,6 +873,16 @@
                   - call: [out.push, "    if (oc_p${gix} != 0) {"]
                   - call: [out.push, "        ${{ at: [made.fields, 0] }}(oc_p${gix});"]
                   - call: [out.push, "    }"]
+            # a list member of a local filled with fixture objects
+            # (src/testgen/list_members.aiml): they are not the local's to delete
+            - decl: [lix, i32, 0]
+            - while:
+                condition: { "&&": [{ lt: [lix, made.fields.len] }, { neq: [made.shape, ParamShape.fixture] }] }
+                body:
+                  - decl: [lpath, string, { at: [made.fields, lix] }]
+                  - set: [lix, { "+": [lix, 1] }]
+                  - decl: [lparts, list<string>, { call: [lpath.split, "|"] }]
+                  - if: { condition: { "&&": [{ call: [lpath.starts_with, "@list|"] }, { call: [lpath.ends_with, "|0"] }] }, then: [{ call: [out.push, "    for (auto &oc_e : oc_p${gix}${{ at: [lparts, 1] }}) { (void)oc_e.release(); }"] }] }
             - set: [gix, { "+": [gix, 1] }]
       - call: [out.push, "}"]
       - call: [out.push, ""]
