@@ -423,3 +423,21 @@ int block_weight(const Block &block) {
     }
     return sum;
 }
+
+// a dispatch on the two parts of a name: "sys.exe" and "gl.draw" are texts
+// of name, joined from the comparisons of its parts
+int dispatch_call(const std::string &name) {
+    const std::size_t dot = name.find('.');
+    if (dot == std::string::npos) {
+        return -1;
+    }
+    const std::string base = name.substr(0, dot);
+    const std::string method = name.substr(dot + 1);
+    if (base == "sys" && method == "exe") {
+        return 1;
+    }
+    if (method == "draw" && base == "gl") {
+        return 2;
+    }
+    return 0;
+}

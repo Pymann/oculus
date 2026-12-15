@@ -289,7 +289,11 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   record, it is a text output.
   Two additions apply to every text axis. A local copy of a parameter or member
   (`std::string base = sym->type_name;`) passes on what it is compared with:
-  `base == "list"` adds `"list"` to `sym.type_name`. A literal that ends in
+  `base == "list"` adds `"list"` to `sym.type_name`. The two parts of a
+  text split at the character a `find` or `rfind` looks for
+  (`base = name.substr(0, dot)`, `method = name.substr(dot + 1)`) are joined
+  again where one condition compares both (`base == "sys" && method == "exe"`
+  adds `"sys.exe"` to `name`; at most 32 per function). A literal that ends in
   `<` or `:` is a template prefix and comes a second time as a whole type,
   completed with the word literal that the function compares with the most
   variables (`"dyn_array<string>"`; `int` when there is no such word), so a

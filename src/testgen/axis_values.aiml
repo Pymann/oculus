@@ -214,3 +214,27 @@
             - decl: [literal, string, { call: [c_text_literal, { at: [texts, tix] }] }]
             - set: [tix, { "+": [tix, 1] }]
             - if: { condition: { eq: [{ call: [all.contains, literal] }, false] }, then: [{ call: [all.push, literal] }] }
+
+# The text a dispatch on two parts names: [origin, "\"sys.exe\""] from
+# [P<origin>, "\"sys\""] and [S<origin>, "\"exe\""] (in either order) and the
+# separator; empty when the parts are not the two of one origin.
+- def:
+    name: joined_part_texts
+    args: [[left, list<string>], [right, list<string>], [sep, string]]
+    return: list<string>
+    body:
+      - decl: [out, list<string>]
+      - decl: [first, list<string>, left]
+      - decl: [second, list<string>, right]
+      - decl: [right_part, string, { at: [right, 0] }]
+      - if: { condition: { call: [right_part.starts_with, "P"] }, then: [{ set: [first, right] }, { set: [second, left] }] }
+      - decl: [head, string, { at: [first, 0] }]
+      - decl: [tail, string, { at: [second, 0] }]
+      - if: { condition: { "||": [{ eq: [{ call: [head.starts_with, "P"] }, false] }, { eq: [{ call: [tail.starts_with, "S"] }, false] }] }, then: [{ return: out }] }
+      - decl: [origin, string, { call: [regex.replace, "^P", head, ""] }]
+      - if: { condition: { neq: [origin, { call: [regex.replace, "^S", tail, ""] }] }, then: [{ return: out }] }
+      - decl: [before, string, { call: [regex.replace, "\"$", { at: [first, 1] }, ""] }]
+      - decl: [after, string, { call: [regex.replace, "^\"", { at: [second, 1] }, ""] }]
+      - call: [out.push, origin]
+      - call: [out.push, "${before}${sep}${after}"]
+      - return: out

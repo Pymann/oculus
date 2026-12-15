@@ -134,6 +134,7 @@
                         - if: { condition: { eq: [{ call: [regex.search, "^str(n)?(case)?cmp$", callee.name] }, 0] }, then: [{ set: [fits, true] }] }
                   - if: { condition: fits, then: [{ call: [<.call_literals, at_idx, found_map] }] }
             - call: [<.alias_literals, found_map]
+            - call: [<.joined_literals, found_map]
             - set: [<.literal_map, found_map]
             - set: [<.literal_inner, { call: [common_word, found_map] }]
 
@@ -180,6 +181,189 @@
                             then:
                               - decl: [origin, i32, { call: [<.copy_source, { at: [kids, 0] }] }]
                               - if: { condition: { "&&": [{ gte: [origin, 0] }, { neq: [origin, local] }] }, then: [{ call: [merge_literals, found_map, "${local}", "${origin}"] }] }
+
+      # A dispatch on the two parts of a text (`base == "sys" && method ==
+      # "exe"`, where base and method are substr calls on `name` before and
+      # after the character a find call looks for): the joined text "sys.exe"
+      # is a literal of `name` too (at most 32 per function).
+      - def:
+          name: joined_literals
+          args: [[found_map, map<string:string>]]
+          return: void
+          body:
+            - decl: [sep, string, { call: [<.find_separator] }]
+            - if: { condition: { eq: [sep.len, 0] }, then: [{ return: null }] }
+            - decl: [parts, map<string:string>, { call: [<.substr_locals] }]
+            - decl: [added, i32, 0]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { "&&": [{ lt: [idx, <.scope.len] }, { lt: [added, 32] }] }
+                body:
+                  - decl: [at_idx, i32, { at: [<.scope, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, at_idx] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^BinaryOperator$", one.kind] }, 0] }, { eq: [{ call: [regex.search, "^&&$", one.detail] }, 0] }] }
+                      then:
+                        - decl: [kids, list<i32>, { call: [<.children_of, at_idx] }]
+                        - if:
+                            condition: { eq: [kids.len, 2] }
+                            then:
+                              - decl: [left, list<string>, { call: [<.part_compare, { at: [kids, 0] }, parts] }]
+                              - decl: [right, list<string>, { call: [<.part_compare, { at: [kids, 1] }, parts] }]
+                              - if:
+                                  condition: { "&&": [{ eq: [left.len, 2] }, { eq: [right.len, 2] }] }
+                                  then:
+                                    - decl: [joined, list<string>, { call: [joined_part_texts, left, right, sep] }]
+                                    - if:
+                                        condition: { eq: [joined.len, 2] }
+                                        then:
+                                          - decl: [lit, string, { at: [joined, 1] }]
+                                          - decl: [key, string, { at: [joined, 0] }]
+                                          - decl: [have, string, { call: [found_map.get, key, ""] }]
+                                          - if: { condition: { eq: [have.len, 0] }, then: [{ set: [have, lit] }], else: [{ set: [have, "${have}\n${lit}"] }] }
+                                          - call: [found_map.set, key, have]
+                                          - set: [added, { "+": [added, 1] }]
+
+      # A comparison of a part of a text with a string literal: [part, literal],
+      # the part as substr_locals names it ("P12" or "S12"); empty otherwise.
+      - def:
+          name: part_compare
+          args: [[uid, i32], [parts, map<string:string>]]
+          return: list<string>
+          body:
+            - decl: [out, list<string>]
+            - decl: [part, string, ""]
+            - decl: [lit, string, ""]
+            - decl: [kids, list<i32>, { call: [<.children_of, { call: [<.strip, uid] }] }]
+            - decl: [kix, i32, 0]
+            - while:
+                condition: { lt: [kix, kids.len] }
+                body:
+                  - decl: [plain, i32, { call: [<.strip, { at: [kids, kix] }] }]
+                  - set: [kix, { "+": [kix, 1] }]
+                  - decl: [named, i32, { call: [<.names_decl, plain] }]
+                  - if: { condition: { gte: [named, 0] }, then: [{ set: [part, { call: [parts.get, "${named}", part] }] }] }
+                  - decl: [arg, ref<IrNode>, { at: [<.info.nodes, { call: [<.single_below, plain] }] }]
+                  - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^StringLiteral$", arg.kind] }, 0] }, { gt: [arg.spelling.len, 1] }] }, then: [{ set: [lit, arg.spelling] }] }
+            - if: { condition: { "&&": [{ gt: [part.len, 0] }, { gt: [lit.len, 0] }] }, then: [{ call: [out.push, part] }, { call: [out.push, lit] }] }
+            - return: out
+
+      # The locals made by substr on a declaration: local uid -> "P<origin>"
+      # for the part before (`substr(0, dot)`), "S<origin>" for the part after.
+      # A local is found by the line of its declaration (alias_literals).
+      - def:
+          name: substr_locals
+          args: []
+          return: map<string:string>
+          body:
+            - decl: [out, map<string:string>]
+            - decl: [lines, map<string:i32>]
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.scope.len] }
+                body:
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, { at: [<.scope, idx] }] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^DeclRefExpr$", one.kind] }, 0] }, { call: [info_has_decl, <.info, one.ref_uid] }] }
+                      then:
+                        - decl: [var, ref<IrDecl>, { at: [<.info.decls, one.ref_uid] }]
+                        - decl: [where, string, "${var.pos.expansion.file_uid}:${var.pos.expansion.line}"]
+                        - decl: [seen, i32, { call: [lines.get, where, -1] }]
+                        - if:
+                            condition: { "&&": [var.is_local, { eq: [var.is_param, false] }] }
+                            then:
+                              - if: { condition: { eq: [seen, -1] }, then: [{ call: [lines.set, where, var.uid] }] }
+                              - if: { condition: { "&&": [{ gte: [seen, 0] }, { neq: [seen, var.uid] }] }, then: [{ call: [lines.set, where, -2] }] }
+            - set: [idx, 0]
+            - while:
+                condition: { lt: [idx, <.scope.len] }
+                body:
+                  - decl: [at_idx, i32, { at: [<.scope, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, at_idx] }]
+                  - if:
+                      condition: { "&&": [{ eq: [{ call: [regex.search, "^DeclStmt$", one.kind] }, 0] }, { eq: [one.child_count, 1] }] }
+                      then:
+                        - decl: [local, i32, { call: [lines.get, "${one.pos.expansion.file_uid}:${one.pos.expansion.line}", -1] }]
+                        - decl: [kids, list<i32>, { call: [<.children_of, at_idx] }]
+                        - if:
+                            condition: { "&&": [{ gte: [local, 0] }, { eq: [kids.len, 1] }] }
+                            then:
+                              - decl: [made, string, { call: [<.substr_part, { at: [kids, 0] }] }]
+                              - if: { condition: { gt: [made.len, 0] }, then: [{ call: [out.set, "${local}", made] }] }
+            - return: out
+
+      # "P<origin>" or "S<origin>" for an initializer that is a substr call on
+      # a declaration (under temporaries and copies), "" otherwise.
+      - def:
+          name: substr_part
+          args: [[uid, i32]]
+          return: string
+          body:
+            - decl: [cur, i32, uid]
+            - decl: [depth, i32, 0]
+            - while:
+                condition: { "&&": [{ gte: [cur, 0] }, { lt: [depth, 8] }] }
+                body:
+                  - set: [depth, { "+": [depth, 1] }]
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, cur] }]
+                  - decl: [kids, list<i32>, { call: [<.children_of, cur] }]
+                  - if:
+                      condition: { eq: [{ call: [regex.search, "^CXXMemberCallExpr$", one.kind] }, 0] }
+                      then:
+                        - if: { condition: { lt: [kids.len, 2] }, then: [{ return: "" }] }
+                        - if: { condition: { neq: [{ call: [regex.search, "^substr$", { call: [<.method_name, { at: [kids, 0] }] }] }, 0] }, then: [{ return: "" }] }
+                        - decl: [member_kids, list<i32>, { call: [<.children_of, { at: [kids, 0] }] }]
+                        - if: { condition: { neq: [member_kids.len, 1] }, then: [{ return: "" }] }
+                        - decl: [origin, i32, { call: [<.copy_source, { at: [member_kids, 0] }] }]
+                        - if: { condition: { lt: [origin, 0] }, then: [{ return: "" }] }
+                        - decl: [first, ref<IrNode>, { at: [<.info.nodes, { call: [<.strip, { at: [kids, 1] }] }] }]
+                        - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^IntegerLiteral$", first.kind] }, 0] }, { eq: [{ call: [regex.search, "^0$", first.detail] }, 0] }] }, then: [{ return: "P${origin}" }] }
+                        - return: "S${origin}"
+                  - decl: [wrapper, bool, { eq: [{ call: [regex.search, "^(ParenExpr|ImplicitCastExpr|CXXConstructExpr|MaterializeTemporaryExpr|CXXBindTemporaryExpr|ExprWithCleanups|CXXFunctionalCastExpr)$", one.kind] }, 0] }]
+                  - if: { condition: { "||": [{ eq: [wrapper, false] }, { eq: [kids.len, 0] }] }, then: [{ return: "" }] }
+                  - set: [cur, { at: [kids, 0] }]
+            - return: ""
+
+      # The name of the method a member node names, "" otherwise.
+      - def:
+          name: method_name
+          args: [[uid, i32]]
+          return: string
+          body:
+            - decl: [one, ref<IrNode>, { at: [<.info.nodes, uid] }]
+            - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^MemberExpr$", one.kind] }, 0] }, { eq: [{ call: [info_has_decl, <.info, one.ref_uid] }, false] }] }, then: [{ return: "" }] }
+            - decl: [callee, ref<IrDecl>, { at: [<.info.decls, one.ref_uid] }]
+            - return: callee.name
+
+      # The character the function looks for with find or rfind ("." of
+      # `name.find('.')`), "" when there is none.
+      - def:
+          name: find_separator
+          args: []
+          return: string
+          body:
+            - decl: [idx, i32, 0]
+            - while:
+                condition: { lt: [idx, <.scope.len] }
+                body:
+                  - decl: [at_idx, i32, { at: [<.scope, idx] }]
+                  - set: [idx, { "+": [idx, 1] }]
+                  - decl: [one, ref<IrNode>, { at: [<.info.nodes, at_idx] }]
+                  - if:
+                      condition: { eq: [{ call: [regex.search, "^CXXMemberCallExpr$", one.kind] }, 0] }
+                      then:
+                        - decl: [kids, list<i32>, { call: [<.children_of, at_idx] }]
+                        - if:
+                            condition: { "&&": [{ gte: [kids.len, 2] }, { eq: [{ call: [regex.search, "^r?find$", { call: [<.method_name, { at: [kids, 0] }] }] }, 0] }] }
+                            then:
+                              - decl: [arg, ref<IrNode>, { at: [<.info.nodes, { call: [<.strip, { at: [kids, 1] }] }] }]
+                              - if:
+                                  condition: { "&&": [{ eq: [{ call: [regex.search, "^CharacterLiteral$", arg.kind] }, 0] }, { eq: [{ call: [regex.search, "^'[^'\\\\]'$", arg.spelling] }, 0] }] }
+                                  then: [{ return: { call: [regex.replace, "'", arg.spelling, ""] } }]
+            - return: ""
 
       # The declaration an initializer copies: a name or a member under
       # parentheses, casts, copies and temporaries, else -1.
@@ -798,3 +982,4 @@
                               - set: [best_count, count]
                               - set: [best, { call: [lit.substr, 1, { "-": [lit.len, 2] }] }]
       - return: best
+
