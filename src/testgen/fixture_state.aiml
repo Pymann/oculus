@@ -161,8 +161,8 @@
                 - return: { call: [shape_record_definition, <.info, canon.decl_uid] }
 
           # Whether class `class_uid`, or a class it is nested in, is a
-          # private or protected member or local to a function: the harness
-          # cannot name it.
+          # private or protected member or local to a function, or the class
+          # is of a system header: the harness cannot name it (or need not).
           - def:
               name: hidden_class
               args: [[class_uid, i32]]
@@ -175,6 +175,8 @@
                     body:
                       - decl: [record, ref<IrDecl>, { at: [<.info.decls, uid] }]
                       - if: { condition: { eq: [{ call: [regex.search, "^(private|protected)$", record.access] }, 0] }, then: [{ return: true }] }
+                      # a class of a system header (struct mallinfo2, named like its function)
+                      - if: { condition: { "&&": [{ eq: [depth, 0] }, record.origin.in_system_header] }, then: [{ return: true }] }
                       # a class local to a function body
                       - if: { condition: { eq: [{ call: [regex.search, "^(Function|CXXMethod|CXXConstructor|CXXDestructor|CXXConversion)$", record.kind] }, 0] }, then: [{ return: true }] }
                       - set: [uid, record.parent_uid]
