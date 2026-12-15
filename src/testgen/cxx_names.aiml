@@ -117,7 +117,8 @@
                 condition: { "&&": [{ eq: [ctor.parent_uid, class_uid] }, { eq: [{ call: [regex.search, "^CXXConstructor$", ctor.kind] }, 0] }] }
                 then:
                   - set: [declared, true]
-                  - decl: [usable, bool, { "&&": [{ eq: [{ call: [regex.search, "^public$", ctor.access] }, 0] }, { eq: [ctor.copy_or_move, false] }, { eq: [ctor.is_deleted, false] }] }]
+                  # a constructor template's instance takes arguments of its deduced types only
+                  - decl: [usable, bool, { "&&": [{ eq: [{ call: [regex.search, "^public$", ctor.access] }, 0] }, { eq: [ctor.copy_or_move, false] }, { eq: [ctor.is_deleted, false] }, { eq: [ctor.template_args.len, 0] }, { eq: [ctor.template_specialization, false] }] }]
                   - if: { condition: { "&&": [usable, { lt: [chosen, 0] }] }, then: [{ set: [chosen, ctor.uid] }] }
                   - if:
                       condition: { "&&": [usable, ctor.is_definition, { gte: [chosen, 0] }] }

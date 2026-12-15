@@ -103,7 +103,8 @@
                       - decl: [ctor, ref<IrDecl>, { at: [<.info.decls, idx] }]
                       - set: [idx, { "+": [idx, 1] }]
                       - if:
-                          condition: { "&&": [{ eq: [ctor.parent_uid, class_uid] }, { eq: [{ call: [regex.search, "^CXXConstructor$", ctor.kind] }, 0] }, { eq: [ctor.copy_or_move, false] }, { eq: [ctor.is_deleted, false] }, { eq: [{ call: [regex.search, "^public$", ctor.access] }, 0] }] }
+                          # not an instance of a constructor template: `{}` deduces no type
+                          condition: { "&&": [{ eq: [ctor.parent_uid, class_uid] }, { eq: [{ call: [regex.search, "^CXXConstructor$", ctor.kind] }, 0] }, { eq: [ctor.copy_or_move, false] }, { eq: [ctor.is_deleted, false] }, { eq: [{ call: [regex.search, "^public$", ctor.access] }, 0] }, { eq: [ctor.template_args.len, 0] }] }
                           then:
                             - decl: [args, string, { call: [<.fixture_arguments, ctor.uid, ctor.min_args, depth] }]
                             - if: { condition: { lt: [{ call: [args.index_of, "?"] }, 0] }, then: [{ return: "${kept}(${args});\n    return oc_obj;" }] }
@@ -299,6 +300,13 @@
                 - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: "?" }] }
                 - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
                 - if: { condition: { gte: [{ call: [regex.search, "&&$", canon.name] }, 0] }, then: [{ return: "?" }] }
+                # a parameter of a constructor template (`const Key &`): no argument fits all
+                - if: { condition: { "||": [canon.is_dependent, { gte: [{ call: [regex.search, "type-parameter-", canon.name] }, 0] }] }, then: [{ return: "?" }] }
+                - if:
+                    condition: { call: [info_has_type, <.info, type_uid] }
+                    then:
+                      - decl: [written, ref<IrType>, { at: [<.info.types, type_uid] }]
+                      - if: { condition: written.is_dependent, then: [{ return: "?" }] }
                 - if:
                     condition: { gte: [{ call: [regex.search, "Reference$", canon.kind] }, 0] }
                     then:
