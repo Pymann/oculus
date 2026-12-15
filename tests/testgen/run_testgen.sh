@@ -415,6 +415,11 @@ sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 
 grep -q 'oc_fix_Binding().type_name = std::string(' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: the fixture state is not set"
 grep -q 'oc_fix_Resolver_Entry' "$WORK/shapes/shapes_harness.cpp" && fail "shapes: a fixture for a private nested class"
 grep -q 'oc_fix_Kid' "$WORK/shapes/shapes_harness.cpp" && fail "shapes: a fixture for a class local to a function"
+# the fields a method reads of its own object: leaves this-><field>, private ones opened
+sed -n '/^  Builder::finish:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'this->kind_: { strings: \["", "a", "let"\] }' || fail "shapes: no object state leaf for Builder::kind_"
+sed -n '/^  Builder::finish:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'this->speed: { enum: \[slow, fast' || fail "shapes: no object state leaf for Builder::speed"
+grep -q 'template struct oc_opener<oc_acc_Builder_finish_kind_, &Builder::kind_>;' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: the private field Builder::kind_ is not opened"
+sed -n '/^  Builder::finish:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -c 'value: [1234] }' | grep -q '^4$' || fail "shapes: Builder::finish does not reach all its branches"
 sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'oc_fix_Binding().owned: { bounds: \[0, 1\] }' || fail "shapes: no fixture state leaf for the bool Binding::owned"
 sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'oc_fix_Binding().where: { enum: \[local, global' || fail "shapes: no fixture state leaf for the enum Binding::where"
 sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -c 'value: [45] }' | grep -q '^2$' || fail "shapes: binding_kind never returns 4 and 5"

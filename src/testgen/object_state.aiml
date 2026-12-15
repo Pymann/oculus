@@ -1,0 +1,112 @@
+# Object state in the test model builder (doc/testgen.md section 4.3): the
+# object a method is called on is built by a constructor, and its fields keep
+# what the constructor gave them, so a method that branches on a field of
+# its own (`if (type == "let")`, `if (args.empty() && is_const)`) reaches
+# only the first branch.  Each field of the method's class that the method
+# reads, a std::string it compares with a text literal, a bool, an enum or
+# an integer it compares with a constant, gets a leaf `this-><field>` under `globals:`, set on the object
+# after it is built; a private or protected field through a member pointer
+# that an explicit instantiation of oc_opener hands out (as for private
+# methods, src/testgen/cxx_builder.aiml open_member).  Methods of the builder
+# instance of TestgenBuild (src/testgen/build_group.aiml).
+
+- import: "src/ir/ir.aiml"
+- import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/type_shapes.aiml"
+- import: "src/testgen/cxx_names.aiml"
+
+- groupmethods:
+    group: TestgenBuild
+    instances:
+      - instance: builder
+        methods:
+          # The leaves of the fields of class `class_uid` that method `func`
+          # reads, at most 8.
+          - def:
+              name: add_object_state
+              args: [[func, ref<TestFunction>], [class_uid, i32]]
+              return: void
+              body:
+                - if: { condition: { "||": [{ eq: [<.model.cplusplus, false] }, { gte: [func.lambda_id, 0] }, { eq: [func.receiver.len, 0] }] }, then: [{ return: null }] }
+                - decl: [seen, list<i32>]
+                - decl: [added, i32, 0]
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { "&&": [{ lt: [idx, <.fscope.scope.len] }, { lt: [added, 8] }] }
+                    body:
+                      - decl: [one, ref<IrNode>, { at: [<.info.nodes, { at: [<.fscope.scope, idx] }] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - if:
+                          condition: { "&&": [{ eq: [{ call: [regex.search, "^MemberExpr$", one.kind] }, 0] }, { call: [info_has_decl, <.info, one.ref_uid] }, { eq: [{ call: [seen.contains, one.ref_uid] }, false] }] }
+                          then:
+                            - call: [seen.push, one.ref_uid]
+                            - if: { condition: { call: [<.add_object_field, func, one.ref_uid, class_uid] }, then: [{ set: [added, { "+": [added, 1] }] }] }
+
+          # The leaf of field `field_uid` of class `class_uid`; whether it was
+          # added.
+          - def:
+              name: add_object_field
+              args: [[func, ref<TestFunction>], [field_uid, i32], [class_uid, i32]]
+              return: bool
+              body:
+                - decl: [field, IrDecl, { at: [<.info.decls, field_uid] }]
+                - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^Field$", field.kind] }, 0] }, { neq: [field.parent_uid, class_uid] }, { eq: [field.name.len, 0] }] }, then: [{ return: false }] }
+                - if: { condition: { eq: [{ call: [info_has_type, <.info, field.type_uid] }, false] }, then: [{ return: false }] }
+                - decl: [written, IrType, { at: [<.info.types, field.type_uid] }]
+                - if: { condition: { gte: [{ call: [regex.search, "^const |&$|\\*|\\[", written.name] }, 0] }, then: [{ return: false }] }
+                # a type of the class itself may be private: not spelled
+                - if: { condition: { gte: [{ call: [written.name.index_of, "${func.receiver}::"] }, 0] }, then: [{ return: false }] }
+                - decl: [canon_uid, i32, { call: [shape_canonical, <.info, field.type_uid] }]
+                - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: false }] }
+                - decl: [ftype, IrType, { at: [<.info.types, canon_uid] }]
+                - decl: [target, string, "this->${field.name}"]
+                - decl: [leaf, TestAxis]
+                - decl: [ctype, string, written.name]
+                - if:
+                    condition: { eq: [{ call: [cxx_std_kind, ftype.name] }, 1] }
+                    then:
+                      - decl: [compared, list<string>, { call: [<.fscope.text_literals, field.uid] }]
+                      - if: { condition: { eq: [compared.len, 0] }, then: [{ return: false }] }
+                      - set: [leaf, { call: [<.text_axis, field] }]
+                      - decl: [kept, list<string>, ["\"\"", "\"a\""]]
+                      - decl: [cix, i32, 0]
+                      - while:
+                          condition: { lt: [cix, compared.len] }
+                          body:
+                            - decl: [text, string, { at: [compared, cix] }]
+                            - if: { condition: { "&&": [{ neq: [{ call: [regex.search, "^null$", text] }, 0] }, { eq: [{ call: [kept.contains, text] }, false] }] }, then: [{ call: [kept.push, text] }] }
+                            - set: [cix, { "+": [cix, 1] }]
+                      - set: [leaf.texts, kept]
+                      - set: [leaf.ctype, "std::string"]
+                      - set: [leaf.nullable, false]
+                      - set: [ctype, "std::string"]
+                    else:
+                      - set: [leaf, { call: [<.value_axis, field.type_uid, field.uid, target, "${func.name}.${target}"] }]
+                      - if: { condition: { "&&": [{ neq: [leaf.kind, AxisKind.boolean] }, { neq: [leaf.kind, AxisKind.enumeration] }, { neq: [leaf.kind, AxisKind.signed_int] }, { neq: [leaf.kind, AxisKind.unsigned_int] }] }, then: [{ return: false }] }
+                      # an integer only when the method compares it with a constant: its
+                      # limits and those values, no random values
+                      - decl: [integer, bool, { "||": [{ eq: [leaf.kind, AxisKind.signed_int] }, { eq: [leaf.kind, AxisKind.unsigned_int] }] }]
+                      - if: { condition: { "&&": [integer, { eq: [leaf.branches.len, 0] }] }, then: [{ return: false }] }
+                      - set: [leaf.random_count, 0]
+                - set: [leaf.name, target]
+                - set: [leaf.section, 1]
+                - decl: [place, string, "oc_obj.${field.name}"]
+                - if:
+                    condition: { "&&": [{ gt: [field.access.len, 0] }, { neq: [{ call: [regex.search, "^public$", field.access] }, 0] }] }
+                    then:
+                      - decl: [tag, string, "oc_acc_OC_TAG_${field.name}"]
+                      - call: [func.openers.push, "struct ${tag} {"]
+                      - call: [func.openers.push, "    using type = ${written.name} ${func.receiver}::*;"]
+                      - call: [func.openers.push, "    friend type oc_open(${tag});"]
+                      - call: [func.openers.push, "};"]
+                      - call: [func.openers.push, "template struct oc_opener<${tag}, &${func.receiver}::${field.name}>;"]
+                      - set: [place, "(oc_obj.*oc_open(${tag}()))"]
+                - decl: [group, TestParam]
+                - set: [group.name, place]
+                - set: [group.shape, ParamShape.global]
+                - set: [group.ctype, ctype]
+                - set: [group.first, func.params.len]
+                - set: [group.count, 1]
+                - call: [func.params.push, leaf]
+                - call: [func.groups.push, group]
+                - return: true

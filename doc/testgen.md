@@ -359,6 +359,14 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   constructor is value-initialised. After a method that is not `const`, every
   public `const` getter without parameters is an output (`object.count()`).
   A static method is called without an object.
+  A field of the class that the method reads (`if (kind_ == "let")`) is a
+  leaf `this-><field>` under `globals:`, set on the object once it is built:
+  a `std::string` the method compares with a text literal (the empty text,
+  `"a"` and those texts), a `bool`, an enum, an integer it compares with a
+  constant (its limits and those values). A private or protected field is
+  reached through a member pointer from an explicit instantiation of
+  `oc_opener`, as a private method is (`src/testgen/object_state.aiml`, at
+  most 8 per method; the leaves do not change the combination).
 - **Exceptions**: a function with `throw T(..)` in its body has the output
   `throws`, an enum of `none`, the thrown types and `other`; the harness calls
   it in `try` and catches each type. An exception from a function that does

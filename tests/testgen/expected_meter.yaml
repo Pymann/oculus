@@ -65,6 +65,8 @@ functions:
       object.low: { bounds: [-2147483648, 0, 2147483647], random: { count: 20, seed: 654557605 } }
       object.high: { bounds: [-2147483648, 0, 2147483647], random: { count: 20, seed: 4141722613 } }
       sample: { bounds: [-2147483648, 0, 2147483647], random: { count: 20, seed: 2427354236 } }
+    globals:
+      this->used_: { bounds: [-2147483648, 0, 2147483647], branches: [15, 16, 17] }
     combine: pairwise
   meter::Gauge::span:
     line: 93

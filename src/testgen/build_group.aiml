@@ -28,6 +28,7 @@
 - import: "src/testgen/list_members.aiml"
 - import: "src/testgen/seed_calls.aiml"
 - import: "src/testgen/fixture_state.aiml"
+- import: "src/testgen/object_state.aiml"
 
 - classgroup:
     name: TestgenBuild

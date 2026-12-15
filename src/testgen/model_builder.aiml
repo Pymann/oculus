@@ -966,9 +966,9 @@
                 body:
                   - decl: [axis, TestAxis, { at: [func.params, idx] }]
                   - set: [idx, { "+": [idx, 1] }]
-                  # a fixture state leaf (src/testgen/fixture_state.aiml) does not count
+                  # a fixture or object state leaf (src/testgen/fixture_state.aiml) does not count
                   - if:
-                      condition: { "&&": [{ neq: [axis.kind, AxisKind.length] }, { lt: [{ call: [regex.search, "oc_fix_[A-Za-z0-9_]*\\(\\)\\.", axis.name] }, 0] }] }
+                      condition: { "&&": [{ neq: [axis.kind, AxisKind.length] }, { lt: [{ call: [regex.search, "oc_fix_[A-Za-z0-9_]*\\(\\)\\.|this->", axis.name] }, 0] }] }
                       then:
                         - set: [axes, { "+": [axes, 1] }]
                         - if: { condition: { gt: [axis.random_count, 0] }, then: [{ set: [small, false] }] }

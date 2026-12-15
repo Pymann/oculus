@@ -534,3 +534,30 @@ int child_kinds(const std::vector<std::string> &types) {
     }
     return 0;
 }
+
+// the fields a method reads of its own object, private ones too, are leaves
+// this-><field> set on the object once it is built
+enum class Speed { slow, fast };
+
+class Builder {
+public:
+    explicit Builder(int start) : depth_(start) {}
+    int finish() const {
+        if (kind_ == "let") {
+            return active_ ? 2 : 1;
+        }
+        if (depth_ > 3) {
+            return 3;
+        }
+        if (speed == Speed::fast) {
+            return 4;
+        }
+        return 0;
+    }
+    Speed speed = Speed::slow;
+
+private:
+    std::string kind_;
+    bool active_ = false;
+    int depth_;
+};

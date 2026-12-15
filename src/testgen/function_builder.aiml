@@ -258,6 +258,7 @@
                 - set: [func.combine, { call: [<.choose_combine, func] }]
                 # after the choice: the leaves add values, not a cross product
                 - call: [<.add_fixture_state, func]
+                - if: { condition: is_method, then: [{ call: [<.add_object_state, func, rec.parent_uid] }] }
                 - return: func
 
           # Adds the group and leaves of one parameter; the reason when its type is
