@@ -464,8 +464,9 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   above; for an abstract class the fake fixture), else a pointer to zeroed static memory.
   A public `std::string` field of such a class that the function compares
   with a text literal (`found->type_name == "process"`) is a text leaf under
-  `globals:` (`oc_fix_Binding().type_name: { strings: [..., "process",
-  "list<"] }`), set on the fixture's object before the call, so the branches
+  `globals:` with the empty text and the compared texts only
+  (`oc_fix_Binding().type_name: { strings: ["", "process", "list<"] }`), set
+  on the fixture's object before the call, so the branches
   behind the comparison are reached (`src/testgen/fixture_state.aiml`, at
   most 8 per function).
 - **Subclasses**: a reference or pointer to a class that has no fixture (it

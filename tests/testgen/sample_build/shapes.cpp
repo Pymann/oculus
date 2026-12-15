@@ -509,3 +509,18 @@ public:
         return 0;
     }
 };
+
+// a class local to a function cannot be named by the harness either
+int child_kinds(const std::vector<std::string> &types) {
+    struct Kid {
+        std::string type;
+    };
+    std::vector<Kid> kids;
+    for (const auto &one : types) {
+        kids.push_back(Kid{one});
+    }
+    if (!kids.empty() && kids.back().type == "bar") {
+        return 1;
+    }
+    return 0;
+}

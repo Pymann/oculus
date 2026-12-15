@@ -72,14 +72,15 @@
                 - set: [words.ctype, "std::string"]
                 - set: [words.nullable, false]
                 - set: [words.section, 1]
-                - decl: [kept, list<string>]
-                - decl: [given, list<string>, words.texts]
+                # only the empty text and the texts it is compared with: the
+                # leaf multiplies the cells of every function that reads it
+                - decl: [kept, list<string>, ["\"\""]]
                 - decl: [wix, i32, 0]
                 - while:
-                    condition: { lt: [wix, given.len] }
+                    condition: { lt: [wix, compared.len] }
                     body:
-                      - decl: [text, string, { at: [given, wix] }]
-                      - if: { condition: { neq: [{ call: [regex.search, "^null$", text] }, 0] }, then: [{ call: [kept.push, text] }] }
+                      - decl: [text, string, { at: [compared, wix] }]
+                      - if: { condition: { "&&": [{ neq: [{ call: [regex.search, "^null$", text] }, 0] }, { eq: [{ call: [kept.contains, text] }, false] }] }, then: [{ call: [kept.push, text] }] }
                       - set: [wix, { "+": [wix, 1] }]
                 - set: [words.texts, kept]
                 - decl: [group, TestParam]
@@ -128,7 +129,8 @@
                 - return: { call: [shape_record_definition, <.info, canon.decl_uid] }
 
           # Whether class `class_uid`, or a class it is nested in, is a
-          # private or protected member: the harness cannot name it.
+          # private or protected member or local to a function: the harness
+          # cannot name it.
           - def:
               name: hidden_class
               args: [[class_uid, i32]]
@@ -141,6 +143,8 @@
                     body:
                       - decl: [record, ref<IrDecl>, { at: [<.info.decls, uid] }]
                       - if: { condition: { eq: [{ call: [regex.search, "^(private|protected)$", record.access] }, 0] }, then: [{ return: true }] }
+                      # a class local to a function body
+                      - if: { condition: { eq: [{ call: [regex.search, "^(Function|CXXMethod|CXXConstructor|CXXDestructor|CXXConversion)$", record.kind] }, 0] }, then: [{ return: true }] }
                       - set: [uid, record.parent_uid]
                       - set: [depth, { "+": [depth, 1] }]
                 - return: false
