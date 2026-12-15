@@ -472,9 +472,13 @@ int count_keys(const std::string &text) {
 
 // an object a stub returns comes from its class's fixture: the std::string
 // field the function compares is a leaf oc_fix_Binding().type_name
+enum class BindKind { local, global };
+
 struct Binding {
     std::string type_name;
     int slot = 0;
+    bool owned = false;
+    BindKind where = BindKind::local;
 };
 
 Binding *find_binding(const std::string &name);
@@ -489,6 +493,12 @@ int binding_kind(const std::string &name) {
     }
     if (found->type_name.rfind("list<", 0) == 0) {
         return 3;
+    }
+    if (found->owned) {
+        return 4;
+    }
+    if (found->where == BindKind::global) {
+        return 5;
     }
     return 1;
 }

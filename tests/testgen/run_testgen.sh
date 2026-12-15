@@ -415,7 +415,10 @@ sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 
 grep -q 'oc_fix_Binding().type_name = std::string(' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: the fixture state is not set"
 grep -q 'oc_fix_Resolver_Entry' "$WORK/shapes/shapes_harness.cpp" && fail "shapes: a fixture for a private nested class"
 grep -q 'oc_fix_Kid' "$WORK/shapes/shapes_harness.cpp" && fail "shapes: a fixture for a class local to a function"
-sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'oc_fix_Binding().type_name: { strings: \["", "process", "list<"' || fail "shapes: the fixture state leaf holds more than the compared texts"
+sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'oc_fix_Binding().owned: { bounds: \[0, 1\] }' || fail "shapes: no fixture state leaf for the bool Binding::owned"
+sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'oc_fix_Binding().where: { enum: \[local, global' || fail "shapes: no fixture state leaf for the enum Binding::where"
+sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -c 'value: [45] }' | grep -q '^2$' || fail "shapes: binding_kind never returns 4 and 5"
+sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'oc_fix_Binding().type_name: { strings: \["", "a", "process", "list<"' || fail "shapes: the fixture state leaf holds more than the compared texts"
 # a list of children: two slot leaves, and two Numbers give 12
 sed -n '/^  count_numbers:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'call.args\[1\].kind: { enum: \[none, Token, Number, Word\] }' || fail "shapes: no slot leaves for Call::args"
 sed -n '/^  count_numbers:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 12 }' || fail "shapes: count_numbers never sees two Numbers"

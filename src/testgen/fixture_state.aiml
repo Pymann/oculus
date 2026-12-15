@@ -42,8 +42,9 @@
                             - if: { condition: { call: [<.add_state_field, func, one.ref_uid] }, then: [{ set: [added, { "+": [added, 1] }] }] }
 
           # The leaf of field `field_uid` when it is a public std::string the
-          # function compares with a text, of a class whose fixture the unit
-          # has and that is no parameter's fixture; whether it was added.
+          # function compares with a text, or a bool or enum, of a class whose
+          # fixture the unit has and that is no parameter's fixture; whether
+          # it was added.
           - def:
               name: add_state_field
               args: [[func, ref<TestFunction>], [field_uid, i32]]
@@ -54,9 +55,9 @@
                 - decl: [canon_uid, i32, { call: [shape_canonical, <.info, field.type_uid] }]
                 - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: false }] }
                 - decl: [ftype, IrType, { at: [<.info.types, canon_uid] }]
-                - if: { condition: { neq: [{ call: [cxx_std_kind, ftype.name] }, 1] }, then: [{ return: false }] }
+                - decl: [is_text, bool, { eq: [{ call: [cxx_std_kind, ftype.name] }, 1] }]
                 - decl: [compared, list<string>, { call: [<.fscope.text_literals, field.uid] }]
-                - if: { condition: { eq: [compared.len, 0] }, then: [{ return: false }] }
+                - if: { condition: { "&&": [is_text, { eq: [compared.len, 0] }] }, then: [{ return: false }] }
                 - decl: [owner, string, { call: [<.known_fixture, field.parent_uid] }]
                 - if: { condition: { eq: [owner.len, 0] }, then: [{ return: false }] }
                 - decl: [gix, i32, 0]
@@ -66,15 +67,17 @@
                       - decl: [other, ref<TestParam>, { at: [func.groups, gix] }]
                       - set: [gix, { "+": [gix, 1] }]
                       - if: { condition: { eq: [other.ctype, owner] }, then: [{ return: false }] }
+                - if: { condition: { eq: [is_text, false] }, then: [{ return: { call: [<.add_state_scalar, func, field, owner] } }] }
                 - decl: [words, TestAxis, { call: [<.text_axis, field] }]
                 - decl: [target, string, "${owner}().${field.name}"]
                 - set: [words.name, target]
                 - set: [words.ctype, "std::string"]
                 - set: [words.nullable, false]
                 - set: [words.section, 1]
-                # only the empty text and the texts it is compared with: the
-                # leaf multiplies the cells of every function that reads it
-                - decl: [kept, list<string>, ["\"\""]]
+                # only the empty text, "a" (second: the value the other leaves'
+                # cells keep, matching no comparison) and the texts it is
+                # compared with: the leaf adds cells to every function reading it
+                - decl: [kept, list<string>, ["\"\"", "\"a\""]]
                 - decl: [wix, i32, 0]
                 - while:
                     condition: { lt: [wix, compared.len] }
@@ -90,6 +93,31 @@
                 - set: [group.first, func.params.len]
                 - set: [group.count, 1]
                 - call: [func.params.push, words]
+                - call: [func.groups.push, group]
+                - return: true
+
+          # The leaf of a bool or enum field `field` of the object of fixture
+          # `owner`; whether it was added.
+          - def:
+              name: add_state_scalar
+              args: [[func, ref<TestFunction>], [field, IrDecl], [owner, string]]
+              return: bool
+              body:
+                - if: { condition: { eq: [{ call: [info_has_type, <.info, field.type_uid] }, false] }, then: [{ return: false }] }
+                - decl: [written, IrType, { at: [<.info.types, field.type_uid] }]
+                - if: { condition: { gte: [{ call: [regex.search, "^const |&$|\\*", written.name] }, 0] }, then: [{ return: false }] }
+                - decl: [target, string, "${owner}().${field.name}"]
+                - decl: [leaf, TestAxis, { call: [<.value_axis, field.type_uid, field.uid, target, "${func.name}.${target}"] }]
+                - if: { condition: { "&&": [{ neq: [leaf.kind, AxisKind.boolean] }, { neq: [leaf.kind, AxisKind.enumeration] }] }, then: [{ return: false }] }
+                - set: [leaf.name, target]
+                - set: [leaf.section, 1]
+                - decl: [group, TestParam]
+                - set: [group.name, target]
+                - set: [group.shape, ParamShape.global]
+                - set: [group.ctype, written.name]
+                - set: [group.first, func.params.len]
+                - set: [group.count, 1]
+                - call: [func.params.push, leaf]
                 - call: [func.groups.push, group]
                 - return: true
 
