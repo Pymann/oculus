@@ -408,6 +408,8 @@ sed -n '/^  node_width:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'n
 sed -n '/^  classify_statement:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'stmt.head.kind: { enum: \[given, Word, Number\] }' || fail "shapes: no kind leaf for Statement::head"
 # a subclass the function casts to comes first, even when declared ninth
 sed -n '/^  step_cost:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'op.kind: { enum: \[StepLast, StepOne,' || fail "shapes: cast subclass not first for step_cost"
+# an abstract parameter the function casts: its subclasses, not the fake
+sed -n '/^  base_cost:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'op.kind: { enum: \[StepLast, StepOne,' || fail "shapes: abstract parameter not built from its subclasses for base_cost"
 # a list of children: two slot leaves, and two Numbers give 12
 sed -n '/^  count_numbers:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'call.args\[1\].kind: { enum: \[none, Token, Number, Word\] }' || fail "shapes: no slot leaves for Call::args"
 sed -n '/^  count_numbers:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'value: 12 }' || fail "shapes: count_numbers never sees two Numbers"

@@ -356,7 +356,7 @@
                       - call: [func.params.push, { call: [<.pointer_leaf, par] }]
                       - decl: [class_uid, i32, { call: [shape_record_definition, <.info, elem.decl_uid] }]
                       - decl: [pures, list<i32>, { call: [cxx_pure_methods, <.info, class_uid] }]
-                      - if: { condition: { gt: [pures.len, 0] }, then: [{ return: { call: [<.add_fake, func, par, group, class_uid] } }] }
+                      - if: { condition: { gt: [pures.len, 0] }, then: [{ return: { call: [<.add_abstract, func, par, group, class_uid] } }] }
                       - decl: [by_factory, string, { call: [<.add_factory, func, group, class_uid] }]
                       - if: { condition: { neq: [by_factory, "-"] }, then: [{ return: by_factory }] }
                       - if:

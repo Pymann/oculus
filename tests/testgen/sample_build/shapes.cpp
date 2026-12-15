@@ -390,6 +390,18 @@ int step_cost(const Step &op) {
     return op.cost();
 }
 
+// an abstract parameter the function casts: the subclass objects instead of
+// the fake subclass, so that the cast branch is reached
+int base_cost(const StepBase *op) {
+    if (op == nullptr) {
+        return -1;
+    }
+    if (const StepLast *last = dynamic_cast<const StepLast *>(op)) {
+        return last->extra();
+    }
+    return op->cost();
+}
+
 // a node with a list of children: slot leaves call.args[0].kind and
 // call.args[1].kind put the subclass objects into the list
 class Call {

@@ -125,3 +125,28 @@
                 - set: [group.count, { "-": [func.params.len, group.first] }]
                 - call: [func.groups.push, group]
                 - return: ""
+
+          # A parameter of abstract class `class_uid`: the objects of its
+          # subclasses (add_subclass) when the function dynamic_casts to one of
+          # them, so that each branch of the casts gets its object; otherwise
+          # an object of the fake subclass (add_fake).
+          - def:
+              name: add_abstract
+              args: [[func, ref<TestFunction>], [par, IrDecl], [group, TestParam], [class_uid, i32]]
+              return: string
+              body:
+                - decl: [casts, list<i32>, { call: [<.cast_classes] }]
+                - decl: [cast, bool, false]
+                - decl: [cix, i32, 0]
+                - while:
+                    condition: { lt: [cix, casts.len] }
+                    body:
+                      - decl: [sub, i32, { at: [casts, cix] }]
+                      - set: [cix, { "+": [cix, 1] }]
+                      - if: { condition: { "&&": [{ neq: [sub, class_uid] }, { call: [<.derives_from, sub, class_uid, 0] }] }, then: [{ set: [cast, true] }] }
+                - if:
+                    condition: cast
+                    then:
+                      - decl: [made, string, { call: [<.add_subclass, func, group, class_uid, "-"] }]
+                      - if: { condition: { eq: [made.len, 0] }, then: [{ return: made }] }
+                - return: { call: [<.add_fake, func, par, group, class_uid] }

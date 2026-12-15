@@ -371,6 +371,11 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   Each pure virtual method is overridden and forwards to the stub of the
   method (`meter::Sensor::read`), so its return value is an axis like any
   stub's. Pure methods inherited from a base class are not overridden yet.
+  When the function `dynamic_cast`s to a subclass of the abstract class, the
+  parameter gets the objects of its concrete subclasses instead (the enum leaf
+  `p.kind`, the cast targets first, see section 4.3), so that each branch of
+  the casts is reached; the fake is the fallback when no subclass object can
+  be made (`src/testgen/subclass_builder.aiml`, `add_abstract`).
 - **Fixtures**: a class without a public constructor without arguments, passed
   by reference or pointer or as the object of a method, comes from a fixture
   function `oc_fix_<class>()` of the harness (`src/testgen/fixture_builder.aiml`):
