@@ -1,0 +1,128 @@
+# Fixture state in the test model builder (doc/testgen.md section 4.3): an
+# object that a stub returns comes from the fixture of its class
+# (`oc_fix_Symbol()`), and its fields keep their default values, so a
+# function that compares a std::string field of it with texts
+# (`sym->typeName == "process"`) never takes those branches.  Each public
+# std::string field the function reads and compares with a text literal, of a
+# class with a fixture in the unit, gets a text leaf
+# `oc_fix_<class>().<field>` under `globals:`, set on the fixture's object
+# before the call.  Methods of the builder instance of TestgenBuild
+# (src/testgen/build_group.aiml).
+
+- import: "src/ir/ir.aiml"
+- import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/type_shapes.aiml"
+- import: "src/testgen/cxx_names.aiml"
+
+- groupmethods:
+    group: TestgenBuild
+    instances:
+      - instance: builder
+        methods:
+          # The leaves of the fixture fields function `func` compares, at
+          # most 8.
+          - def:
+              name: add_fixture_state
+              args: [[func, ref<TestFunction>]]
+              return: void
+              body:
+                - if: { condition: { eq: [<.model.cplusplus, false] }, then: [{ return: null }] }
+                - decl: [seen, list<i32>]
+                - decl: [added, i32, 0]
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { "&&": [{ lt: [idx, <.fscope.scope.len] }, { lt: [added, 8] }] }
+                    body:
+                      - decl: [one, ref<IrNode>, { at: [<.info.nodes, { at: [<.fscope.scope, idx] }] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - if:
+                          condition: { "&&": [{ eq: [{ call: [regex.search, "^MemberExpr$", one.kind] }, 0] }, { call: [info_has_decl, <.info, one.ref_uid] }, { eq: [{ call: [seen.contains, one.ref_uid] }, false] }] }
+                          then:
+                            - call: [seen.push, one.ref_uid]
+                            - if: { condition: { call: [<.add_state_field, func, one.ref_uid] }, then: [{ set: [added, { "+": [added, 1] }] }] }
+
+          # The leaf of field `field_uid` when it is a public std::string the
+          # function compares with a text, of a class whose fixture the unit
+          # has and that is no parameter's fixture; whether it was added.
+          - def:
+              name: add_state_field
+              args: [[func, ref<TestFunction>], [field_uid, i32]]
+              return: bool
+              body:
+                - decl: [field, IrDecl, { at: [<.info.decls, field_uid] }]
+                - if: { condition: { "||": [{ neq: [{ call: [regex.search, "^Field$", field.kind] }, 0] }, { neq: [{ call: [regex.search, "^public$", field.access] }, 0] }, { eq: [field.name.len, 0] }] }, then: [{ return: false }] }
+                - decl: [canon_uid, i32, { call: [shape_canonical, <.info, field.type_uid] }]
+                - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: false }] }
+                - decl: [ftype, IrType, { at: [<.info.types, canon_uid] }]
+                - if: { condition: { neq: [{ call: [cxx_std_kind, ftype.name] }, 1] }, then: [{ return: false }] }
+                - decl: [compared, list<string>, { call: [<.fscope.text_literals, field.uid] }]
+                - if: { condition: { eq: [compared.len, 0] }, then: [{ return: false }] }
+                - decl: [owner, string, { call: [<.known_fixture, field.parent_uid] }]
+                - if: { condition: { eq: [owner.len, 0] }, then: [{ return: false }] }
+                - decl: [gix, i32, 0]
+                - while:
+                    condition: { lt: [gix, func.groups.len] }
+                    body:
+                      - decl: [other, ref<TestParam>, { at: [func.groups, gix] }]
+                      - set: [gix, { "+": [gix, 1] }]
+                      - if: { condition: { eq: [other.ctype, owner] }, then: [{ return: false }] }
+                - decl: [words, TestAxis, { call: [<.text_axis, field] }]
+                - decl: [target, string, "${owner}().${field.name}"]
+                - set: [words.name, target]
+                - set: [words.ctype, "std::string"]
+                - set: [words.nullable, false]
+                - set: [words.section, 1]
+                - decl: [kept, list<string>]
+                - decl: [given, list<string>, words.texts]
+                - decl: [wix, i32, 0]
+                - while:
+                    condition: { lt: [wix, given.len] }
+                    body:
+                      - decl: [text, string, { at: [given, wix] }]
+                      - if: { condition: { neq: [{ call: [regex.search, "^null$", text] }, 0] }, then: [{ call: [kept.push, text] }] }
+                      - set: [wix, { "+": [wix, 1] }]
+                - set: [words.texts, kept]
+                - decl: [group, TestParam]
+                - set: [group.name, target]
+                - set: [group.shape, ParamShape.global]
+                - set: [group.ctype, "std::string"]
+                - set: [group.first, func.params.len]
+                - set: [group.count, 1]
+                - call: [func.params.push, words]
+                - call: [func.groups.push, group]
+                - return: true
+
+          # The fixture of class `class_uid` when a call of the function
+          # returns a pointer or reference to it (made when needed), else "".
+          - def:
+              name: known_fixture
+              args: [[class_uid, i32]]
+              return: string
+              body:
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { lt: [idx, <.fscope.scope.len] }
+                    body:
+                      - decl: [one, ref<IrNode>, { at: [<.info.nodes, { at: [<.fscope.scope, idx] }] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - if:
+                          condition: { eq: [{ call: [regex.search, "^(CallExpr|CXXMemberCallExpr)$", one.kind] }, 0] }
+                          then:
+                            - decl: [target, i32, { call: [<.pointee_record, one.type_uid] }]
+                            - if: { condition: { lt: [target, 0] }, then: [{ set: [target, { call: [<.value_record, one.type_uid] }] }] }
+                            - if: { condition: { eq: [target, class_uid] }, then: [{ return: { call: [<.fixture_of, class_uid, 1] } }] }
+                - return: ""
+
+          # The class definition of a record type (a call returning a
+          # reference has the record's type); -1 when it is none.
+          - def:
+              name: value_record
+              args: [[type_uid, i32]]
+              return: i32
+              body:
+                - if: { condition: { eq: [{ call: [info_has_type, <.info, type_uid] }, false] }, then: [{ return: -1 }] }
+                - decl: [canon_uid, i32, { call: [shape_canonical, <.info, type_uid] }]
+                - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: -1 }] }
+                - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+                - if: { condition: { eq: [canon.is_record, false] }, then: [{ return: -1 }] }
+                - return: { call: [shape_record_definition, <.info, canon.decl_uid] }

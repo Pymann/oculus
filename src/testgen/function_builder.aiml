@@ -255,6 +255,7 @@
                 - call: [<.throws_output, func]
                 # the stubs it calls, and their return values as axes
                 - call: [<.collect_calls, func]
+                - call: [<.add_fixture_state, func]
                 - set: [func.combine, { call: [<.choose_combine, func] }]
                 - return: func
 

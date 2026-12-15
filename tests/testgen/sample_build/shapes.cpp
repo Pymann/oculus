@@ -469,3 +469,26 @@ int count_keys(const std::string &text) {
     }
     return found;
 }
+
+// an object a stub returns comes from its class's fixture: the std::string
+// field the function compares is a leaf oc_fix_Binding().type_name
+struct Binding {
+    std::string type_name;
+    int slot = 0;
+};
+
+Binding *find_binding(const std::string &name);
+
+int binding_kind(const std::string &name) {
+    Binding *found = find_binding(name);
+    if (found == nullptr) {
+        return -1;
+    }
+    if (found->type_name == "process") {
+        return 2;
+    }
+    if (found->type_name.rfind("list<", 0) == 0) {
+        return 3;
+    }
+    return 1;
+}
