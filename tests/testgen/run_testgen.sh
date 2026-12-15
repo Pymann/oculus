@@ -251,6 +251,10 @@ build_pool() { # build_pool OUT_DIR SOURCE_DIR
 build_pool "$WORK/pool" "$SAMPLE_BUILD" || fail "pool: build"
 (cd "$WORK/pool" && ./pool_test --suite pool.yaml --record --quiet) || fail "pool: record: exit $?"
 sed -n '/^  reader_next:/,/^  [A-Za-z]/p' "$WORK/pool/pool.yaml" | grep -q '111' || fail "pool: reader_next never reads the o of the text"
+# a getter on a handle: the setter of its stem stores the cell's key first
+grep -q 'if (arg\[1\].value == 1 && arg\[2\].text != 0) { (void)dict_put(oc_p0, (char \*)arg\[2\].text, oc_seed_bytes(), 8); }' "$WORK/pool/pool_harness.c" || fail "pool: no seed call for dict_get"
+sed -n '/^  dict_get:/,/^  [A-Za-z]/p' "$WORK/pool/pool.yaml" | grep -q 'handle.seed: { enum: \[none, key\] }' || fail "pool: no seed leaf for dict_get"
+sed -n '/^  dict_get:/,/^  [A-Za-z]/p' "$WORK/pool/pool.yaml" | grep -q '1000' || fail "pool: dict_get never finds its key"
 (cd "$WORK/pool" && ./pool_test --suite pool.yaml --result result.json --quiet) || fail "pool: check: exit $?"
 grep -q '"crashed": [1-9]' "$WORK/pool/result.json" && fail "pool: crashed cells"
 grep -q '"exited": [1-9]' "$WORK/pool/result.json" || fail "pool: no exited cells counted"

@@ -468,6 +468,8 @@
             - call: [decls.push, "    ${mutable} *${local} = 0;"]
             - call: [fills.push, "    if (!arg[${first}].value) {"]
             - call: [fills.push, "        ${local} = ${group.inner};"]
+            - decl: [seeded, string, { call: [regex.replace, "OC_HANDLE", group.seed, local] }]
+            - if: { condition: { gt: [group.seed.len, 0] }, then: [{ call: [fills.push, "        if (${local} != 0) { ${seeded}; }"] }] }
             - call: [fills.push, "    }"]
             - return: local
       # the leaf has the one value null (arg is read so the adapter uses it)

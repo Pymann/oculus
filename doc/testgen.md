@@ -246,6 +246,17 @@ ending in `len` or `length`, `buf_size`; not `val_size`) that text's length
 (`reader_new(text, len)`), a null pointer, the enum value 0. A factory with a struct passed by value is not
 used.
 
+A getter on such a handle (`_get`, `_has`, `_contains`, `_lookup`, `_find`,
+`_remove`, `_delete`, `_del`, with any suffix) whose text key comes second
+would only look into an empty object. When a setter of the same stem
+(`_set`, `_put`, `_add`, `_insert`; the one with the getter's suffix first,
+`get_str` to `put_str`) takes the same key type second, the handle gets the
+leaf `<handle>.seed: { enum: [none, key] }`: with `key` the harness calls the
+setter on the new handle with the cell's key first
+(`dict_put(oc_p0, key, oc_seed_bytes(), 8)`; its other arguments are factory
+arguments, a void pointer the 256 zeroed bytes of the runtime), so the getter
+finds it (`src/testgen/seed_calls.aiml`).
+
 ### 4.3 C++
 
 A C++ unit (from the frontend's language) gets a C++ harness. What changes:

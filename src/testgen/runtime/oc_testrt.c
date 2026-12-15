@@ -570,6 +570,13 @@ static long long oc_scalar(const oc_node *node, const oc_symbol *symbols, const 
     return value;
 }
 
+void *oc_seed_bytes(void)
+{
+    static long double bytes[16];
+    memset(bytes, 0, sizeof(bytes));
+    return bytes;
+}
+
 long long oc_bits(double value)
 {
     long long bits;

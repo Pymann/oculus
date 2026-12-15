@@ -1,0 +1,103 @@
+# Seed calls in the test model builder (doc/testgen.md section 4.2): a getter
+# on a handle made by a factory (`aiml_db_kv_get(void *kv, const char *key)`,
+# also has, contains, lookup, find, remove, delete) would only ever look into
+# an empty object.  When a setter of the same stem takes the same key type
+# second (`aiml_db_kv_set(void *kv, const char *key, const void *val, ...)`,
+# also put, add, insert; one with the getter's suffix first, `get_str` to
+# `put_str`), the harness calls it on the new handle with the cell's key
+# before the call when the leaf `<handle>.seed` is `key`, so the key is found
+# (`none` keeps the empty object); its other arguments are those of a
+# factory call, a void pointer the zeroed bytes of the runtime.  Methods of
+# the builder instance of TestgenBuild (src/testgen/build_group.aiml).
+
+- import: "src/ir/ir.aiml"
+- import: "src/testgen/test_unit.aiml"
+- import: "src/testgen/type_shapes.aiml"
+
+- groupmethods:
+    group: TestgenBuild
+    instances:
+      - instance: builder
+        methods:
+          # The seed call for function `func` on a handle of stem `stem`, its
+          # key the text leaf `key_leaf`; OC_HANDLE stands for the handle.  ""
+          # when `func` is no getter or there is no setter.
+          - def:
+              name: seed_call
+              args: [[func, ref<TestFunction>], [func_uid, i32], [stem, string], [key_leaf, i32]]
+              return: string
+              body:
+                - decl: [verbs, string, "(get|has|contains|lookup|find|remove|delete|del)"]
+                - if: { condition: { neq: [{ call: [regex.search, "^${stem}_${verbs}(_[a-z0-9_]+)?$", func.name] }, 0] }, then: [{ return: "" }] }
+                - decl: [suffix, string, { call: [regex.replace, "^${stem}_${verbs}", func.name, ""] }]
+                - decl: [key_type, string, { call: [<.second_param_type, func_uid] }]
+                - if: { condition: { neq: [{ call: [regex.search, "^(const )?char \\*$", key_type] }, 0] }, then: [{ return: "" }] }
+                - decl: [setter, i32, -1]
+                - decl: [exact, bool, false]
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { "&&": [{ lt: [idx, <.info.decls.len] }, { eq: [exact, false] }] }
+                    body:
+                      - decl: [rec, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - if:
+                          condition: { "&&": [rec.is_definition, { eq: [{ call: [regex.search, "^Function$", rec.kind] }, 0] }, { eq: [{ call: [regex.search, "^${stem}_(set|put|add|insert)(_[a-z0-9_]+)?$", rec.name] }, 0] }] }
+                          then:
+                            - if:
+                                condition: { eq: [{ call: [<.second_param_type, rec.uid] }, key_type] }
+                                then:
+                                  - set: [exact, { eq: [{ call: [regex.search, "^${stem}_(set|put|add|insert)${suffix}$", rec.name] }, 0] }]
+                                  - if: { condition: { "||": [exact, { lt: [setter, 0] }] }, then: [{ set: [setter, rec.uid] }] }
+                - if: { condition: { lt: [setter, 0] }, then: [{ return: "" }] }
+                - decl: [args, list<string>, { call: [<.factory_argument_list, setter, true] }]
+                - if: { condition: { lt: [args.len, 2] }, then: [{ return: "" }] }
+                - decl: [joined, string, { call: [args.join, ", "] }]
+                - if: { condition: { gte: [{ call: [joined.index_of, "?"] }, 0] }, then: [{ return: "" }] }
+                - idx: [args, 0, "OC_HANDLE"]
+                - idx: [args, 1, "(char *)arg[${key_leaf}].text"]
+                - decl: [made, IrDecl, { at: [<.info.decls, setter] }]
+                - set: [joined, { call: [args.join, ", "] }]
+                - decl: [seed_at, i32, { "-": [key_leaf, 1] }]
+                - return: "if (arg[${seed_at}].value == 1 && arg[${key_leaf}].text != 0) { (void)${made.name}(${joined}); }"
+
+          # The leaf `<handle>.seed` of a handle with a seed call: `none` or
+          # `key` (the call is made).
+          - def:
+              name: seed_leaf
+              args: [[par_name, string]]
+              return: TestAxis
+              body:
+                - decl: [entry, TestEnum]
+                - set: [entry.table, "oc_seeds_${<.model.enums.len}"]
+                - set: [entry.names, ["none", "key"]]
+                - set: [entry.values, ["0", "1"]]
+                - call: [<.model.enums.push, entry]
+                - decl: [leaf, TestAxis]
+                - set: [leaf.name, "${par_name}.seed"]
+                - set: [leaf.kind, AxisKind.enumeration]
+                - set: [leaf.ctype, "int"]
+                - set: [leaf.enum_table, entry.table]
+                - set: [leaf.enumerators, ["none", "key"]]
+                - return: leaf
+
+          # The canonical type name of the second parameter of function
+          # `func_uid`; "" when it has none.
+          - def:
+              name: second_param_type
+              args: [[func_uid, i32]]
+              return: string
+              body:
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { lt: [idx, <.info.decls.len] }
+                    body:
+                      - decl: [par, ref<IrDecl>, { at: [<.info.decls, idx] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - if:
+                          condition: { "&&": [par.is_param, { eq: [par.parent_uid, func_uid] }, { eq: [par.field_index, 1] }] }
+                          then:
+                            - decl: [canon_uid, i32, { call: [shape_canonical, <.info, par.type_uid] }]
+                            - if: { condition: { lt: [canon_uid, 0] }, then: [{ return: "" }] }
+                            - decl: [canon, IrType, { at: [<.info.types, canon_uid] }]
+                            - return: canon.name
+                - return: ""

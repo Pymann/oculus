@@ -1,6 +1,7 @@
 #include "pool.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 pool *pool_new(size_t capacity)
 {
@@ -87,4 +88,47 @@ void store_db_close(store_db *db)
 long store_db_value_size(store_db *db)
 {
     return db != NULL ? db->val_size : -1;
+}
+
+typedef struct {
+    char keys[4][16];
+    long used;
+} dict;
+
+void *dict_new(long capacity)
+{
+    dict *made = (dict *)calloc(1, sizeof(dict));
+    (void)capacity;
+    return made;
+}
+
+void dict_free(void *handle)
+{
+    free(handle);
+}
+
+int dict_put(void *handle, const char *key, const void *val, long val_size)
+{
+    dict *own = (dict *)handle;
+    if (own == NULL || key == NULL || val == NULL || val_size < 1 || own->used >= 4 || strlen(key) >= 16) {
+        return -1;
+    }
+    strcpy(own->keys[own->used], key);
+    own->used += 1;
+    return 0;
+}
+
+int dict_get(void *handle, const char *key)
+{
+    const dict *own = (const dict *)handle;
+    long idx;
+    if (own == NULL || key == NULL) {
+        return -1;
+    }
+    for (idx = 0; idx < own->used; idx++) {
+        if (strcmp(own->keys[idx], key) == 0) {
+            return 1000 + (int)idx;
+        }
+    }
+    return 0;
 }

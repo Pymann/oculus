@@ -152,6 +152,10 @@ void oc_mem_call(int in_call);
 /* Called by the adapter with a returned pointer: the caller owns that block. */
 void oc_mem_keep(const void *ptr);
 
+/* 256 zeroed bytes of the runtime: the value a seed call stores
+ * (src/testgen/seed_calls.aiml). */
+void *oc_seed_bytes(void);
+
 /* A double as the bits kept in a long long, and back. */
 long long oc_bits(double value);
 double oc_real(long long bits);

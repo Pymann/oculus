@@ -82,6 +82,9 @@
       - [by_value, bool, false]
       # C++: the type a smart pointer points to, an optional holds, a map's key
       - [inner, string, ""]
+      # a handle made by a factory: the call that stores the function's key in
+      # it first, OC_HANDLE for the handle (src/testgen/seed_calls.aiml)
+      - [seed, string, ""]
 
 # One output: `name` in the suite (returns, returns.mode, res, out.mode, g_count),
 # its AxisKind and width, and the C expression the adapter reads after the

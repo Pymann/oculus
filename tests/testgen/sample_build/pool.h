@@ -41,6 +41,12 @@ int reader_next(reader *r);
 store_db *store_db_open(const char *name, long val_size);
 void store_db_close(store_db *db);
 long store_db_value_size(store_db *db);
+/* a handle without a type of its own: a getter finds the key its setter
+ * stored first (the seed call of the harness) */
+void *dict_new(long capacity);
+void dict_free(void *handle);
+int dict_put(void *handle, const char *key, const void *val, long val_size);
+int dict_get(void *handle, const char *key);
 
 #ifdef __cplusplus
 }

@@ -118,6 +118,16 @@
               args: [[func_uid, i32]]
               return: string
               body:
+                - decl: [args, list<string>, { call: [<.factory_argument_list, func_uid, false] }]
+                - return: { call: [args.join, ", "] }
+
+          # The same as a list; with `seeding`, a void pointer gets the zeroed
+          # bytes of the runtime instead of null (the value a seed call stores).
+          - def:
+              name: factory_argument_list
+              args: [[func_uid, i32], [seeding, bool]]
+              return: list<string>
+              body:
                 - decl: [args, list<string>]
                 - decl: [text, string, "\"oc\""]
                 - if: { condition: { gt: [<.settings.texts.len, 0] }, then: [{ set: [text, { call: [c_text_literal, { at: [<.settings.texts, 0] }] }] }] }
@@ -149,6 +159,7 @@
                                       condition: canon.is_pointer
                                       then:
                                         - set: [given, "0"]
+                                        - if: { condition: { "&&": [seeding, { gte: [{ call: [regex.search, "^(const )?void \\*$", canon.name] }, 0] }] }, then: [{ set: [given, "oc_seed_bytes()"] }] }
                                         - if:
                                             condition: { gte: [{ call: [regex.search, "^(const )?char \\*$", canon.name] }, 0] }
                                             then:
@@ -158,7 +169,7 @@
                                               - set: [given, "(char *)${last_text}"]
                             - set: [after_text, { call: [given.starts_with, "(char *)"] }]
                             - call: [args.push, given]
-                - return: { call: [args.join, ", "] }
+                - return: args
 
           # A pointer parameter to a struct with a factory: its null leaf, the
           # object from the factory otherwise, released after the call unless
@@ -234,5 +245,13 @@
                             - call: [group.fields.push, freer.name]
                 - set: [group.count, 1]
                 - call: [func.params.push, { call: [<.pointer_leaf, par] }]
+                # a getter: its key stored first by the setter of the same stem
+                # when the leaf <handle>.seed says so
+                - set: [group.seed, { call: [<.seed_call, func, par.parent_uid, stem, { "+": [func.params.len, 1] }] }]
+                - if:
+                    condition: { gt: [group.seed.len, 0] }
+                    then:
+                      - call: [func.params.push, { call: [<.seed_leaf, par.name] }]
+                      - set: [group.count, 2]
                 - call: [func.groups.push, group]
                 - return: ""
