@@ -441,3 +441,19 @@ int dispatch_call(const std::string &name) {
     }
     return 0;
 }
+
+// a reader of a small format: a corpus file (testgen.corpus) that holds its
+// keys is one more text of its axis
+int count_keys(const std::string &text) {
+    int found = 0;
+    if (text.find("pipeline") != std::string::npos) {
+        found += 1;
+    }
+    if (text.find("stages") != std::string::npos) {
+        found += 2;
+    }
+    if (text.find("timeout") != std::string::npos) {
+        found += 4;
+    }
+    return found;
+}

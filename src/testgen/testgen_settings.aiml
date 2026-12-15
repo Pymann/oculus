@@ -21,6 +21,13 @@
       # files whose content is one more sample text each (a small input file
       # of the project); relative to the directory of oculus.json
       - [text_files, list<string>]
+      # a corpus of sample files (glob patterns, relative to the directory of
+      # oculus.json): a text axis gets the `corpus_pick` files whose content
+      # holds the most words of the function's string literals (at least 2)
+      - [corpus, list<string>]
+      - [corpus_pick, i32, 2]
+      # filled by oculus testgen: the contents of the corpus files
+      - [corpus_texts, list<string>]
 
 # What an axis (or a return value) is: a signed or unsigned integer, a bool, an
 # enum, a buffer of integers, the length of a buffer, nothing (void), floating

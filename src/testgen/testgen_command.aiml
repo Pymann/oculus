@@ -259,6 +259,38 @@
       - return: copies
 
 - def:
+    name: testgen_corpus
+    # `testgen.corpus`: the contents of the files its glob patterns match
+    # (relative to the directory of the configuration), at most 4096 bytes a
+    # file (larger ones are left out) and 512 files.
+    args: [[settings, TestgenSettings], [cfg_name, string], [problem, list<string>]]
+    return: list<string>
+    body:
+      - decl: [base, string, { call: [regex.replace, "[^/]*$", cfg_name, ""] }]
+      - decl: [out, list<string>]
+      - decl: [pix, i32, 0]
+      - while:
+          condition: { lt: [pix, settings.corpus.len] }
+          body:
+            - decl: [pattern, string, { at: [settings.corpus, pix] }]
+            - set: [pix, { "+": [pix, 1] }]
+            - if: { condition: { lt: [{ call: [regex.search, "^/", pattern] }, 0] }, then: [{ set: [pattern, "${base}${pattern}"] }] }
+            - decl: [found, list<string>, { call: [io.glob, pattern] }]
+            - if: { condition: { eq: [found.len, 0] }, then: [{ call: [problem.push, "testgen.corpus: no file matches ${pattern}"] }] }
+            - decl: [fix, i32, 0]
+            - while:
+                condition: { "&&": [{ lt: [fix, found.len] }, { lt: [out.len, 512] }] }
+                body:
+                  - decl: [file_path, path, { call: [path.from_string, { at: [found, fix] }] }]
+                  - set: [fix, { "+": [fix, 1] }]
+                  - if:
+                      condition: { call: [io.is_file, file_path] }
+                      then:
+                        - decl: [text, string, { call: [io.read_file, file_path] }]
+                        - if: { condition: { "&&": [{ gt: [text.len, 0] }, { lte: [text.len, 4096] }] }, then: [{ call: [out.push, text] }] }
+      - return: out
+
+- def:
     name: testgen_command
     args: [[cli, CliArgs]]
     return: i32
@@ -277,6 +309,7 @@
       - decl: [out_dir, string, settings.output]
       - if: { condition: { gt: [cli.output.len, 0] }, then: [{ set: [out_dir, cli.output] }] }
       - set: [settings.text_files, { call: [testgen_text_files, settings, cfg_name, out_dir, problem] }]
+      - set: [settings.corpus_texts, { call: [testgen_corpus, settings, cfg_name, problem] }]
       - if: { condition: { "&&": [{ eq: [cli.build_dir.len, 0] }, { lt: [cli.positional.len, 2] }] }, then: [{ call: [problem.push, "usage: oculus testgen (-p BUILD_DIR [PATHS ...] | [-I DIR] [-D NAME[=VALUE]] [--std STD] FILES ...) [-o OUT_DIR]"] }] }
       - if:
           condition: { gt: [problem.len, 0] }

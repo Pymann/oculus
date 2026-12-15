@@ -443,8 +443,11 @@ grep -q 'cells not run after 2 timeouts' "$WORK/hangs/record.txt" || fail "hangs
 # testgen.fixture_header, its null source still filled; base 5
 mkdir -p "$WORK/own"
 printf 'inline Station &test_station() { static Station station(5); return station; }\n' > "$WORK/own/own_fixtures.hpp"
-printf '{ "testgen": { "fixtures": { "Station": "test_station()" }, "fixture_header": "own_fixtures.hpp", "texts": ["say \\"hi\\"\\\\n"], "text_files": ["sample_input.txt"] } }\n' > "$WORK/own/oculus.json"
+printf '{ "testgen": { "fixtures": { "Station": "test_station()" }, "fixture_header": "own_fixtures.hpp", "texts": ["say \\"hi\\"\\\\n"], "text_files": ["sample_input.txt"], "corpus": ["corpus/*.txt"] } }\n' > "$WORK/own/oculus.json"
 printf 'from a file\n' > "$WORK/own/sample_input.txt"
+mkdir -p "$WORK/own/corpus"
+printf 'pipeline: build\nstages: 3\ntimeout: 5\n' > "$WORK/own/corpus/a_keys.txt"
+printf 'nothing of the kind\n' > "$WORK/own/corpus/b_other.txt"
 "$OCULUS" testgen --std c++17 --config "$WORK/own/oculus.json" -o "$WORK/own" "$SAMPLE_BUILD/shapes.cpp" 2>/dev/null || fail "own fixtures: generate: exit $?"
 grep -q '^#include "own_fixtures.hpp"' "$WORK/own/shapes_harness.cpp" || fail "own fixtures: header not included"
 grep -q 'static Station &oc_obj = test_station();' "$WORK/own/shapes_harness.cpp" || fail "own fixtures: Station not from test_station()"
@@ -459,6 +462,10 @@ sed -n '/^  station_reading:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q 
 # a parameter naming a file to read gets the copy of each text file
 sed -n '/^  first_line_length:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q '"oc_texts/0_sample_input.txt"' || fail "own text files: no path for first_line_length"
 sed -n '/^  first_line_length:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q 'returns: \[.*, 11\]' || fail "own text files: first_line_length never reads the copy"
+# testgen.corpus: the file that holds the function's words, not the other one
+sed -n '/^  count_keys:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -qF '"pipeline: build\nstages: 3\ntimeout: 5\n"' || fail "own corpus: the matching file is not a text of count_keys"
+sed -n '/^  count_keys:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -qF 'nothing of the kind' && fail "own corpus: an unrelated file is a text of count_keys"
+sed -n '/^  count_keys:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q 'returns: \[.*7.*\]' || fail "own corpus: count_keys never sees all its keys"
 # Holder::pick names the public Holder::Mode, Holder::peek the private Secret
 sed -n '/^  Holder::pick:/,/^  Holder::peek:/p' "$WORK/shapes/shapes.yaml" | grep -q 'returns: \[1, 2, 1\]' || fail "shapes: Holder::pick"
 sed -n '/^  Holder::peek:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'skipped: "a private method with a private type of its class' || fail "shapes: Holder::peek not skipped"

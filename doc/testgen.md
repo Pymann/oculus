@@ -698,7 +698,9 @@ range; only a specified tensor does.
     "fixtures": { "CompilerContext": "test_context()" },
     "fixture_header": "tests/oc_fixtures.hpp",
     "texts": ["{\"name\": [1, 2.5, true, null]}", "--verbose -o out.txt"],
-    "text_files": ["tests/data/small_config.yaml"]
+    "text_files": ["tests/data/small_config.yaml"],
+    "corpus": ["tests/samples/*.yaml"],
+    "corpus_pick": 2
   }
 }
 ```
@@ -725,6 +727,15 @@ parameter whose name says it is a file to read (it contains `file` or `path`
 but not `out`, `dest`, `target`, `write` or `save`, such as `filename`) also
 gets the copies' paths, relative to the suite's directory, where the test
 binary runs: a function that reads its input from a file reads the sample.
+
+`corpus`: glob patterns (relative to the directory of `oculus.json`) of a
+larger set of sample files, such as the test inputs of the project, which
+would make every text axis too long. A text axis gets only the `corpus_pick`
+files (default 2) whose content holds the most words of the string literals
+of its function (words of 3 or more letters, digits, `_` and `-`; at least 2
+of them): a function that looks for `"pipeline"`, `"stages"` and `"timeout"`
+gets the file that has those keys. At most 4096 bytes a file (larger ones
+are left out) and 512 files.
 
 Everything else lives in the suite, which is the place to edit axes, combine
 mode, `calls`, properties and the oracle per function.

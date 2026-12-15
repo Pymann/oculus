@@ -2,6 +2,7 @@
 # type, the fixed seed of an axis, and the branch values c-1, c, c+1 of the
 # constants a function compares a value with.
 
+- import: "src/ir/ir.aiml"
 - import: "src/testgen/test_model.aiml"
 - import: "src/testgen/testgen_settings.aiml"
 
@@ -194,13 +195,16 @@
 # Adds the project's own sample texts (testgen.texts) to the texts of a text
 # axis `all` (C string literals), each once; for a parameter whose name says it
 # is a file to read (`filename`, `config_path`, not `out_file`), also the paths
-# of the copies of testgen.text_files.
+# of the copies of testgen.text_files; and the texts of testgen.corpus that
+# hold the most of `words`, the words of the function's literals.
 - def:
     name: add_user_texts
-    args: [[all, list<string>], [settings, TestgenSettings], [par_name, string]]
+    args: [[all, list<string>], [settings, TestgenSettings], [par_name, string], [words, list<string>]]
     return: void
     body:
       - decl: [texts, list<string>, { copy: settings.texts }]
+      - decl: [chosen, list<string>, { call: [corpus_choice, settings, words] }]
+      - call: [texts.extend, chosen]
       - decl: [lower, string, { call: [par_name.lower] }]
       - if:
           condition: { "&&": [{ gte: [{ call: [regex.search, "file|path", lower] }, 0] }, { lt: [{ call: [regex.search, "out|dest|target|write|save", lower] }, 0] }] }
@@ -237,4 +241,66 @@
       - decl: [after, string, { call: [regex.replace, "^\"", { at: [second, 1] }, ""] }]
       - call: [out.push, origin]
       - call: [out.push, "${before}${sep}${after}"]
+      - return: out
+
+# The words of the string literals among nodes `scope` (each once, letters,
+# digits, `_` and `-`, at least 3 characters): what a text the function reads
+# would hold ("pipeline", "steps").
+- def:
+    name: scope_words
+    args: [[info, ref<RuleInformation>], [scope, list<i32>]]
+    return: list<string>
+    body:
+      - decl: [out, list<string>]
+      - decl: [idx, i32, 0]
+      - while:
+          condition: { "&&": [{ lt: [idx, scope.len] }, { lt: [out.len, 256] }] }
+          body:
+            - decl: [one, ref<IrNode>, { at: [info.nodes, { at: [scope, idx] }] }]
+            - set: [idx, { "+": [idx, 1] }]
+            - if:
+                condition: { "&&": [{ eq: [{ call: [regex.search, "^StringLiteral$", one.kind] }, 0] }, { gt: [one.spelling.len, 4] }] }
+                then:
+                  - decl: [word, string, { call: [regex.replace, "^\"|\"$", one.spelling, ""] }]
+                  - if: { condition: { "&&": [{ eq: [{ call: [regex.search, "^[A-Za-z0-9_-]{3,}$", word] }, 0] }, { eq: [{ call: [out.contains, word] }, false] }] }, then: [{ call: [out.push, word] }] }
+      - return: out
+
+# The `settings.corpus_pick` corpus texts that hold the most of `words` (at
+# least 2 each), best first.
+- def:
+    name: corpus_choice
+    args: [[settings, TestgenSettings], [words, list<string>]]
+    return: list<string>
+    body:
+      - decl: [out, list<string>]
+      - decl: [scores, list<i32>]
+      - if: { condition: { "||": [{ eq: [words.len, 0] }, { eq: [settings.corpus_texts.len, 0] }] }, then: [{ return: out }] }
+      - decl: [tix, i32, 0]
+      - while:
+          condition: { lt: [tix, settings.corpus_texts.len] }
+          body:
+            - decl: [text, string, { at: [settings.corpus_texts, tix] }]
+            - set: [tix, { "+": [tix, 1] }]
+            - decl: [score, i32, 0]
+            - decl: [wix, i32, 0]
+            - while:
+                condition: { lt: [wix, words.len] }
+                body:
+                  - if: { condition: { gte: [{ call: [text.index_of, { at: [words, wix] }] }, 0] }, then: [{ set: [score, { "+": [score, 1] }] }] }
+                  - set: [wix, { "+": [wix, 1] }]
+            # kept sorted, best first, at most corpus_pick
+            - if:
+                condition: { gte: [score, 2] }
+                then:
+                  - decl: [slot, i32, 0]
+                  - while:
+                      condition: { "&&": [{ lt: [slot, scores.len] }, { gte: [{ at: [scores, slot] }, score] }] }
+                      body:
+                        - set: [slot, { "+": [slot, 1] }]
+                  - if:
+                      condition: { lt: [slot, settings.corpus_pick] }
+                      then:
+                        - call: [out.insert, slot, text]
+                        - call: [scores.insert, slot, score]
+                        - if: { condition: { gt: [out.len, settings.corpus_pick] }, then: [{ call: [out.pop] }, { call: [scores.pop] }] }
       - return: out
