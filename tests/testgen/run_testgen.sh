@@ -460,7 +460,8 @@ grep -q 'cells not run after 2 timeouts' "$WORK/hangs/record.txt" || fail "hangs
 # testgen.fixture_header, its null source still filled; base 5
 mkdir -p "$WORK/own"
 printf 'inline Station &test_station() { static Station station(5); return station; }\n' > "$WORK/own/own_fixtures.hpp"
-printf '{ "testgen": { "fixtures": { "Station": "test_station()" }, "fixture_header": "own_fixtures.hpp", "texts": ["say \\"hi\\"\\\\n"], "text_files": ["sample_input.txt"], "corpus": ["corpus/*.txt"] } }\n' > "$WORK/own/oculus.json"
+printf 'inline EmitContext &test_context() { static int level = 0; static EmitContext context(level); return context; }\n' >> "$WORK/own/own_fixtures.hpp"
+printf '{ "testgen": { "fixtures": { "Station": "test_station()", "EmitContext": "test_context()" }, "fixture_header": "own_fixtures.hpp", "texts": ["say \\"hi\\"\\\\n"], "text_files": ["sample_input.txt"], "corpus": ["corpus/*.txt"] } }\n' > "$WORK/own/oculus.json"
 printf 'from a file\n' > "$WORK/own/sample_input.txt"
 mkdir -p "$WORK/own/corpus"
 printf 'pipeline: build\nstages: 3\ntimeout: 5\n' > "$WORK/own/corpus/a_keys.txt"
@@ -476,6 +477,11 @@ sed -n '/^  count_spaces:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -qF '"
     "$WORK/own/shapes_harness.cpp" "$WORK/shapes/oc_testrt.o" -o "$WORK/own/shapes_test" || fail "own fixtures: build"
 (cd "$WORK/own" && ./shapes_test --suite shapes.yaml --record --quiet) || fail "own fixtures: record: exit $?"
 sed -n '/^  station_reading:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q 'returns: \[-2147483643, 5, ' || fail "own fixtures: station_reading"
+# a reference member built from a fixture (Emitter::ctx): the fields the
+# method reads are leaves of that fixture (one at a time: they do not change
+# the combination, so strict and drops together are not reached)
+sed -n '/^  Emitter::emit:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q 'oc_fix_EmitContext().strict: { bounds: \[0, 1\] }' || fail "own fixtures: no fixture state leaf for the reference member Emitter::ctx"
+sed -n '/^  Emitter::emit:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -o 'value: [012] }' | sort -u | wc -l | grep -q '^3$' || fail "own fixtures: Emitter::emit does not reach strict"
 # a parameter naming a file to read gets the copy of each text file
 sed -n '/^  first_line_length:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q '"oc_texts/0_sample_input.txt"' || fail "own text files: no path for first_line_length"
 sed -n '/^  first_line_length:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q 'returns: \[.*, 11\]' || fail "own text files: first_line_length never reads the copy"

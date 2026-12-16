@@ -481,7 +481,11 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   (`oc_fix_Binding().owned: { bounds: [0, 1] }`). The leaves are set on the
   fixture's object before the call, so the branches
   behind the comparison are reached (`src/testgen/fixture_state.aiml`, at
-  most 8 per function).
+  most 8 per function). The same holds for the class of a non-const
+  reference member the function reads (`ctx` of `Compiler(CompilerContext&
+  ctx)`, whose object is built from `oc_fix_CompilerContext()`):
+  `oc_fix_CompilerContext().memV3: { bounds: [0, 1] }`. Such leaves do not
+  change the combination, so they vary one at a time.
 - **Subclasses**: a reference or pointer to a class that has no fixture (it
   is abstract through a pure method it inherits, `Expr` under `Node`, or has no
   usable constructor) gets the object of one of its concrete subclasses

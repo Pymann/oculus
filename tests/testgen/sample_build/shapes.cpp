@@ -566,3 +566,26 @@ private:
     bool active_ = false;
     int depth_;
 };
+
+// a member that is a reference to an object built from a fixture: its flags
+// are leaves oc_fix_EmitContext().<field>
+struct EmitContext {
+    explicit EmitContext(int &level) : depth(level) {}
+    int &depth;
+    bool strict = false;
+    bool drops = false;
+};
+
+class Emitter {
+public:
+    explicit Emitter(EmitContext &context) : ctx(context) {}
+    int emit(int value) {
+        if (ctx.strict) {
+            return ctx.drops ? 3 : 2;
+        }
+        return value > 0 ? 1 : 0;
+    }
+
+private:
+    EmitContext &ctx;
+};

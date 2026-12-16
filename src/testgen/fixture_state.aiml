@@ -45,7 +45,7 @@
 
           # The leaf of field `field_uid` when it is a public std::string the
           # function compares with a text, or a bool or enum, of a class whose
-          # fixture the unit has and that is no parameter's fixture; whether
+          # fixture the unit has and whose fields no parameter fills; whether
           # it was added.
           - def:
               name: add_state_field
@@ -69,7 +69,7 @@
                     body:
                       - decl: [other, ref<TestParam>, { at: [func.groups, gix] }]
                       - set: [gix, { "+": [gix, 1] }]
-                      - if: { condition: { eq: [other.ctype, owner] }, then: [{ return: false }] }
+                      - if: { condition: { "&&": [{ eq: [other.ctype, owner] }, { gt: [other.count, 0] }] }, then: [{ return: false }] }
                 - if: { condition: { eq: [is_text, false] }, then: [{ return: { call: [<.add_state_scalar, func, field, owner] } }] }
                 - decl: [words, TestAxis, { call: [<.text_axis, field] }]
                 - decl: [target, string, "${owner}().${field.name}"]
@@ -144,7 +144,30 @@
                             - decl: [target, i32, { call: [<.pointee_record, one.type_uid] }]
                             - if: { condition: { lt: [target, 0] }, then: [{ set: [target, { call: [<.value_record, one.type_uid] }] }] }
                             - if: { condition: { "&&": [{ gte: [target, 0] }, { eq: [{ call: [out.contains, target] }, false] }] }, then: [{ call: [out.push, target] }] }
+                      # a reference member (`ctx` of `Compiler(CompilerContext& ctx)`):
+                      # the object is built from the fixture of its class
+                      - if:
+                          condition: { "&&": [{ eq: [{ call: [regex.search, "^MemberExpr$", one.kind] }, 0] }, { call: [info_has_decl, <.info, one.ref_uid] }] }
+                          then:
+                            - decl: [target, i32, { call: [<.held_record, one.ref_uid] }]
+                            - if: { condition: { "&&": [{ gte: [target, 0] }, { eq: [{ call: [out.contains, target] }, false] }] }, then: [{ call: [out.push, target] }] }
                 - return: out
+
+          # The class a field `field_uid` of a non-const reference type refers
+          # to, or -1.
+          - def:
+              name: held_record
+              args: [[field_uid, i32]]
+              return: i32
+              body:
+                - decl: [field, IrDecl, { at: [<.info.decls, field_uid] }]
+                - if: { condition: { neq: [{ call: [regex.search, "^Field$", field.kind] }, 0] }, then: [{ return: -1 }] }
+                - if: { condition: { eq: [{ call: [info_has_type, <.info, field.type_uid] }, false] }, then: [{ return: -1 }] }
+                - decl: [written, IrType, { at: [<.info.types, field.type_uid] }]
+                - if: { condition: { "||": [{ lt: [{ call: [regex.search, "[^&] *&$", written.name] }, 0] }, { eq: [{ call: [regex.search, "^const ", written.name] }, 0] }] }, then: [{ return: -1 }] }
+                - decl: [held, i32, { call: [<.type_named, { call: [regex.replace, " *&$", written.name, ""] }] }]
+                - if: { condition: { lt: [held, 0] }, then: [{ return: -1 }] }
+                - return: { call: [<.value_record, held] }
 
           # Whether call node `at_idx` calls a stub: a function of the project
           # that the unit does not define (std::make_unique and the like do not
