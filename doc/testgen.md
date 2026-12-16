@@ -484,8 +484,11 @@ A C++ unit (from the frontend's language) gets a C++ harness. What changes:
   most 8 per function). The same holds for the class of a non-const
   reference member the function reads (`ctx` of `Compiler(CompilerContext&
   ctx)`, whose object is built from `oc_fix_CompilerContext()`):
-  `oc_fix_CompilerContext().memV3: { bounds: [0, 1] }`. Such leaves do not
-  change the combination, so they vary one at a time.
+  `oc_fix_CompilerContext().memV3: { bounds: [0, 1] }`. The leaves do not
+  count when the combination is chosen, but a function (not a lambda) with
+  `each` and two or more state leaves is combined `pairwise`, since two of
+  them often guard one branch together (`ctx.memV3 &&
+  ctx.lifetimeDropsEnabled`).
 - **Subclasses**: a reference or pointer to a class that has no fixture (it
   is abstract through a pure method it inherits, `Expr` under `Node`, or has no
   usable constructor) gets the object of one of its concrete subclasses

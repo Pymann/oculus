@@ -420,10 +420,10 @@ sed -n '/^  Builder::finish:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep 
 sed -n '/^  Builder::finish:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'this->speed: { enum: \[slow, fast' || fail "shapes: no object state leaf for Builder::speed"
 grep -q 'template struct oc_opener<oc_acc_Builder_finish_kind_, &Builder::kind_>;' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: the private field Builder::kind_ is not opened"
 grep -q 'template struct oc_opener_auto<oc_acc_Builder_finish_mode_, &Builder::mode_>;' "$WORK/shapes/shapes_harness.cpp" || fail "shapes: the field Builder::mode_ of a private type is not opened"
-sed -n '/^  Builder::finish:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -c 'value: [12345] }' | grep -q '^5$' || fail "shapes: Builder::finish does not reach all its branches"
+sed -n '/^  Builder::finish:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -o 'value: [12345] }' | sort -u | wc -l | grep -q '^5$' || fail "shapes: Builder::finish does not reach all its branches"
 sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'oc_fix_Binding().owned: { bounds: \[0, 1\] }' || fail "shapes: no fixture state leaf for the bool Binding::owned"
 sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'oc_fix_Binding().where: { enum: \[local, global' || fail "shapes: no fixture state leaf for the enum Binding::where"
-sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -c 'value: [45] }' | grep -q '^2$' || fail "shapes: binding_kind never returns 4 and 5"
+sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -o 'value: [45] }' | sort -u | wc -l | grep -q '^2$' || fail "shapes: binding_kind never returns 4 and 5"
 sed -n '/^  binding_kind:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'oc_fix_Binding().type_name: { strings: \["", "a", "process", "list<"' || fail "shapes: the fixture state leaf holds more than the compared texts"
 # a list of children: two slot leaves, and two Numbers give 12
 sed -n '/^  count_numbers:/,/^  [A-Za-z]/p' "$WORK/shapes/shapes.yaml" | grep -q 'call.args\[1\].kind: { enum: \[none, Token, Number, Word\] }' || fail "shapes: no slot leaves for Call::args"
@@ -478,10 +478,10 @@ sed -n '/^  count_spaces:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -qF '"
 (cd "$WORK/own" && ./shapes_test --suite shapes.yaml --record --quiet) || fail "own fixtures: record: exit $?"
 sed -n '/^  station_reading:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q 'returns: \[-2147483643, 5, ' || fail "own fixtures: station_reading"
 # a reference member built from a fixture (Emitter::ctx): the fields the
-# method reads are leaves of that fixture (one at a time: they do not change
-# the combination, so strict and drops together are not reached)
+# method reads are leaves of that fixture; two leaves are combined in pairs
+# (strict and drops together)
 sed -n '/^  Emitter::emit:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q 'oc_fix_EmitContext().strict: { bounds: \[0, 1\] }' || fail "own fixtures: no fixture state leaf for the reference member Emitter::ctx"
-sed -n '/^  Emitter::emit:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -o 'value: [012] }' | sort -u | wc -l | grep -q '^3$' || fail "own fixtures: Emitter::emit does not reach strict"
+sed -n '/^  Emitter::emit:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -o 'value: [0123] }' | sort -u | wc -l | grep -q '^4$' || fail "own fixtures: Emitter::emit does not reach all its branches"
 # a parameter naming a file to read gets the copy of each text file
 sed -n '/^  first_line_length:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q '"oc_texts/0_sample_input.txt"' || fail "own text files: no path for first_line_length"
 sed -n '/^  first_line_length:/,/^  [A-Za-z]/p' "$WORK/own/shapes.yaml" | grep -q 'returns: \[.*, 11\]' || fail "own text files: first_line_length never reads the copy"

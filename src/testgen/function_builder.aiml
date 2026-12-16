@@ -259,6 +259,10 @@
                 # after the choice: the leaves add values, not a cross product
                 - call: [<.add_fixture_state, func]
                 - if: { condition: is_method, then: [{ call: [<.add_object_state, func, rec.parent_uid] }] }
+                # but two state leaves often guard one branch together
+                # (`ctx.memV3 && ctx.lifetimeDropsEnabled`): pairs, not one at a
+                # time (not for a lambda: it inherits the leaves of its function)
+                - if: { condition: { "&&": [{ eq: [func.combine, "each"] }, { lt: [func.lambda_id, 0] }, { gte: [{ call: [<.state_leaves, func] }, 2] }] }, then: [{ set: [func.combine, "pairwise"] }] }
                 - return: func
 
           # Adds the group and leaves of one parameter; the reason when its type is

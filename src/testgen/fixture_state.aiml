@@ -153,6 +153,22 @@
                             - if: { condition: { "&&": [{ gte: [target, 0] }, { eq: [{ call: [out.contains, target] }, false] }] }, then: [{ call: [out.push, target] }] }
                 - return: out
 
+          # The number of fixture and object state leaves of `func`.
+          - def:
+              name: state_leaves
+              args: [[func, TestFunction]]
+              return: i32
+              body:
+                - decl: [count, i32, 0]
+                - decl: [idx, i32, 0]
+                - while:
+                    condition: { lt: [idx, func.params.len] }
+                    body:
+                      - decl: [axis, ref<TestAxis>, { at: [func.params, idx] }]
+                      - set: [idx, { "+": [idx, 1] }]
+                      - if: { condition: { eq: [{ call: [regex.search, "^(oc_fix_[A-Za-z0-9_]*\\(\\)\\.|this->)", axis.name] }, 0] }, then: [{ set: [count, { "+": [count, 1] }] }] }
+                - return: count
+
           # The class a field `field_uid` of a non-const reference type refers
           # to, or -1.
           - def:
